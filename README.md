@@ -16,7 +16,7 @@ Devices find the Mac over home Wi‑Fi automatically, over Bluetooth when there'
 ## Videos
 
 - **[See it in action](https://github.com/Mozaix/Musiplex/releases/download/v2.6/Musiplex-Demo.mp4)** (1 min): the library, search, the queue, choosing a speaker, the phone app, the notch, the mini player and Workload.
-- **[Tutorial: getting started](https://github.com/Mozaix/Musiplex/releases/download/v2.6/Musiplex-Tutorial.mp4)** (2 min, narrated): install, add music, pair your phone, choose where it plays, the notch, Workload and Toddle, listening away from home, and updates.
+- **[Tutorial: getting started](https://github.com/Mozaix/Musiplex/releases/download/v2.6/Musiplex-Tutorial.mp4)** (2 min, captioned): install, add music, pair your phone, choose where it plays, the notch, Workload and Toddle, listening away from home, and updates.
 
 Both were recorded with a demo library of made-up songs, so they show no one's music or devices.
 
