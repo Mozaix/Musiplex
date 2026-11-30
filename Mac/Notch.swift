@@ -241,8 +241,15 @@ final class NotchWindow {
             try? await Task.sleep(for: .seconds(delay))
             guard let self, !Task.isCancelled else { return }
             self.openTask = nil
-            if self.panel.frame.contains(NSEvent.mouseLocation), !self.state.expanded { self.setExpanded(true) }
+            if self.pointerInside, !self.state.expanded { self.setExpanded(true) }
         }
+    }
+
+    /// The pointer is on the notch. (NSRect.contains leaves out the top edge, which is exactly
+    /// where a pointer pushed up against the screen's edge rests, so allow a little slack.)
+    private var pointerInside: Bool {
+        let p = NSEvent.mouseLocation, f = panel.frame
+        return p.x >= f.minX - 1 && p.x <= f.maxX + 1 && p.y >= f.minY - 1 && p.y <= f.maxY + 2
     }
 
     private func mouseExited() {
@@ -255,7 +262,7 @@ final class NotchWindow {
             try? await Task.sleep(for: .milliseconds(350))
             guard let self, !Task.isCancelled else { return }
             self.collapseTask = nil
-            if !self.panel.frame.contains(NSEvent.mouseLocation) { self.setExpanded(false) }
+            if !self.pointerInside { self.setExpanded(false) }
         }
     }
 
@@ -273,7 +280,7 @@ final class NotchWindow {
             try? await Task.sleep(for: .seconds(8))
             guard let self, self.pinned else { return }
             self.pinned = false
-            if !self.panel.frame.contains(NSEvent.mouseLocation) { self.setExpanded(false) }
+            if !self.pointerInside { self.setExpanded(false) }
         }
     }
 
