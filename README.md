@@ -13,6 +13,13 @@ Turn a Mac, Windows PC or Linux computer into a music server, and play from it o
 
 Devices find the Mac over home Wi‑Fi automatically, over Bluetooth when there's no Wi‑Fi, and through [Tailscale](https://tailscale.com) when you're away from home.
 
+## Videos
+
+- **[See it in action](https://github.com/Mozaix/Musiplex/releases/download/v2.6/Musiplex-Demo.mp4)** (1 min): the library, search, the queue, choosing a speaker, the phone app, the notch, the mini player and Workload.
+- **[Tutorial: getting started](https://github.com/Mozaix/Musiplex/releases/download/v2.6/Musiplex-Tutorial.mp4)** (2 min, narrated): install, add music, pair your phone, choose where it plays, the notch, Workload and Toddle, listening away from home, and updates.
+
+Both were recorded with a demo library of made-up songs, so they show no one's music or devices.
+
 ## Download
 
 Everything is on the [latest release](https://github.com/Mozaix/Musiplex/releases/latest). Nothing personal is built into any of them: each server makes its own pairing PIN and key the first time it starts, and looks up its own addresses (home network and Tailscale) live.
@@ -230,6 +237,8 @@ You can't merge Bluetooth and Wi‑Fi into one faster connection: Bluetooth adds
 - **Layout:** tabs sit either side of the camera, with the battery on the right.
 - **Power:** click the battery to see watts coming into the Mac, watts the Mac is using, power flowing into or out of the battery, and each USB‑C port's power contract.
 - **Paused:** the notch shrinks back to normal size. Hover over it to open it.
+- **Hover delay:** in the notch's Settings tab, choose how long to rest the pointer on it before it opens, from instant to 3 seconds (Mac and Windows).
+- **Volume:** a small volume bar sits under the speaker's name in the Music tab.
 
 ## Project layout
 
