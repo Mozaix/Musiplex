@@ -146,6 +146,7 @@ body.desk .grid{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
 .ib{width:32px;height:32px;display:grid;place-items:center;border-radius:8px;font-size:17px;color:var(--dim)}.ib:hover{background:var(--hover);color:#fff}.ib.on{color:var(--accent)}
 .spk{display:flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;background:rgba(163,138,255,.15);color:var(--accent);font-size:12px;font-weight:600;max-width:170px}
 .spk span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nspk{display:flex;flex-direction:column;align-items:flex-end;gap:6px}.nspk .np-vol{width:120px;height:3px;accent-color:var(--accent)}
 #drawer{position:absolute;right:0;top:0;bottom:0;width:340px;background:var(--panel);border-left:1px solid var(--line);z-index:6;overflow-y:auto;transform:translateX(100%);transition:transform .25s}
 #drawer.open{transform:none}#drawer h3{margin:16px;font-size:17px}
 /* ---------------- sheets & menus ---------------- */
@@ -1083,6 +1084,7 @@ function viewSettings(c) {
       n.appendChild(toggleRow("Show the notch", p.notch, v => api.set_pref("notch", v), "A slim bar at the top of the screen. Hover over it for music, files, clipboard, notes, currency and battery."));
       n.appendChild(toggleRow("Hide the notch when nothing is playing", settings.notchIdle, v => { settings.notchIdle = v; saveSettings(); }));
       n.appendChild(toggleRow("Show battery in the notch", settings.notchBattery, v => { settings.notchBattery = v; saveSettings(); }));
+      n.appendChild(notchDelayRow());
       n.appendChild(toggleRow("Start Musiplex when Windows starts", p.startup, v => api.set_pref("startup", v)));
       const b = h(`<div class="btns" style="padding:8px 0 0"><button class="btn small">${icon("mini")} Open Mini Player</button></div>`); b.firstChild.onclick = () => api.toggle_mini(); n.appendChild(b);
     });
@@ -1108,7 +1110,7 @@ function viewSettings(c) {
     L.get("/local/update").then(show).catch(() => { line.textContent = "Couldn't reach GitHub."; });
   }
   const ab = card(c, "note", "About");
-  ab.appendChild(h(`<div class="note">Musiplex 2.5 · ${ANDROID ? "Android" : local && local.windows ? "Windows" : "Desktop"}. Nothing about you is built into the app: the server's PIN and key are made on it, and this ${myWord}'s ID is made here.</div>`));
+  ab.appendChild(h(`<div class="note">Musiplex 2.6 · ${ANDROID ? "Android" : local && local.windows ? "Windows" : "Desktop"}. Nothing about you is built into the app: the server's PIN and key are made on it, and this ${myWord}'s ID is made here.</div>`));
 }
 async function importFolder() {
   let path = null;
@@ -1486,7 +1488,18 @@ function viewCalendar(c) {
 setInterval(() => { if (route.v === "calendar" || (MODE === "notch" && notchOpen && notchTab === "calendar")) loadTasks(() => render()); }, 300000);
 
 // ======================================================================= notch window
-let notchOpen = false, notchTab = store.get("notchTab", "music"), notchTimer = null;
+let notchOpen = false, notchTab = store.get("notchTab", "music"), notchTimer = null, notchHold = null;
+const notchDelayText = v => v > 0 ? `${v.toFixed(v % 1 ? 2 : 0).replace(/0$/, "")} s` : "Instant";
+/** "Open after holding the pointer on the notch for": 0 (instant) to 3 seconds. */
+function notchDelayRow() {
+  const v = +(settings.notchDelay || 0);
+  const row = h(`<div style="padding:6px 0"><div style="display:flex;justify-content:space-between;font-size:13px"><span>Open after hovering for</span><b class="nd">${notchDelayText(v)}</b></div>
+    <input type="range" min="0" max="3" step="0.25" value="${v}" style="width:100%;accent-color:var(--accent)"></div>`);
+  const r = row.querySelector("input"), out = row.querySelector(".nd");
+  r.oninput = () => { out.textContent = notchDelayText(+r.value); };
+  r.onchange = () => { settings.notchDelay = +r.value; saveSettings(); };
+  return row;
+}
 const NTABS = [["music", "note", "Music"], ["calendar", "cal", "Calendar"], ["files", "box", "File Box"], ["clipboard", "clip", "Clipboard"], ["notes", "pen", "Notes"], ["money", "money", "Currency"], ["settings", "gear", "Settings"], ["power", "bolt", "Battery"]];
 const NLEFT = ["music", "calendar", "files", "clipboard", "notes"], NRIGHT = ["money", "settings", "power"];
 function buildNotch() {
@@ -1495,8 +1508,12 @@ function buildNotch() {
   $("root").innerHTML = `<div id="notch"><div class="pill" id="npill"><div class="art np-art"></div><span class="dim" id="nbat" style="font-size:11px;font-weight:600"></span><div class="bars" id="nbars"><i></i><i></i><i></i><i></i></div></div>
     <div class="head hidden" id="ntabs"><div class="grp">${NLEFT.map(tabBtn).join("")}</div><div class="gap"></div><div class="grp">${NRIGHT.map(tabBtn).join("")}</div><span class="bat" id="nbat2"></span></div><div class="body hidden" id="nbody"><div id="npane"></div></div></div>`;
   const n = $("notch");
-  n.onmouseenter = () => { clearTimeout(notchTimer); setNotch(true); };
-  n.onmouseleave = () => { clearTimeout(notchTimer); notchTimer = setTimeout(() => { if (!document.activeElement || !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || notchTab === "music") setNotch(false); }, 450); };
+  n.onmouseenter = () => {
+    clearTimeout(notchTimer); clearTimeout(notchHold);
+    const wait = notchOpen ? 0 : +(settings.notchDelay || 0) * 1000;
+    if (wait > 0) notchHold = setTimeout(() => setNotch(true), wait); else setNotch(true);
+  };
+  n.onmouseleave = () => { clearTimeout(notchHold); clearTimeout(notchTimer); notchTimer = setTimeout(() => { if (!document.activeElement || !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || notchTab === "music") setNotch(false); }, 450); };
   $("ntabs").querySelectorAll("button").forEach(b => b.onclick = () => { notchTab = b.dataset.t; store.set("notchTab", notchTab); drawNotch(); });
   addEventListener("storage", () => { settings = Object.assign(settings, store.get("settings", {})); drawNotchPill(); });
   setInterval(drawNotchPill, 30000);
@@ -1541,7 +1558,7 @@ function drawNotch() {
       if (!t) { p.innerHTML = `<div class="empty" style="padding:30px">${icon("note")}Nothing is playing</div>`; return; }
       p.innerHTML = `<div class="mus"><div class="art np-art"></div><div style="flex:1;min-width:0"><div class="np-title" style="font-size:16px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div><div class="np-artist dim" style="font-size:13px"></div>
         <div class="scrub" style="padding:6px 0"><div class="track" style="height:4px"><i class="np-fill" style="background:var(--grad)"></i></div></div><div class="times"><span class="np-pos"></span><span class="np-dur"></span></div>
-        <div style="display:flex;align-items:center;gap:10px">${controlsHTML(false).replace('class="ctl"', 'class="ctl" style="flex:1"')}<button class="spk">${icon("hifi")}<span></span></button></div></div></div>`;
+        <div style="display:flex;align-items:center;gap:10px">${controlsHTML(false).replace('class="ctl"', 'class="ctl" style="flex:1"')}<div class="nspk"><button class="spk">${icon("hifi")}<span></span></button><input type="range" min="0" max="1" step="0.01" class="np-vol" title="Volume"></div></div></div></div>`;
       wireControls(p);
       ["np-title", "np-artist", "np-art", "np-toggle", "np-shuffle", "np-repeat", "spk"].forEach(() => {});
       const save = notchDrawnFor; notchDrawnFor = ""; drawPlayerParts(p); notchDrawnFor = save;
@@ -1607,6 +1624,7 @@ function drawNotch() {
     s.appendChild(toggleRow("Hide when nothing is playing", settings.notchIdle, v => { settings.notchIdle = v; saveSettings(); }));
     s.appendChild(toggleRow("Show battery", settings.notchBattery, v => { settings.notchBattery = v; saveSettings(); drawNotchPill(); }));
     s.appendChild(toggleRow("Show the notch", true, v => { if (!v && api) api.set_pref("notch", false); }));
+    s.appendChild(notchDelayRow());
     const cf = h(`<div><div class="note" style="margin:6px 0 4px">CROSSFADE</div></div>`); crossfadePills(cf); s.appendChild(cf);
   } else if (notchTab === "power") {
     p.innerHTML = `<div id="pw" class="empty" style="padding:20px">…</div>`;

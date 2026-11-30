@@ -229,7 +229,11 @@ struct NotchMusic: View {
                         icon("forward.fill", size: 17) { model.send("next") }
                         icon(state.repeatMode == .one ? "repeat.1" : "repeat", active: state.repeatMode != .off) { model.send("repeat") }
                         Spacer(minLength: 0)
-                        SpeakerButton()
+                        VStack(alignment: .trailing, spacing: 5) {
+                            SpeakerButton()
+                            NotchVolume(value: state.volume) { model.send("volume", value: $0) }
+                                .frame(width: 120)
+                        }
                     }
                 }
             }
@@ -528,6 +532,7 @@ struct NotchSettingsView: View {
                     .toggleStyle(NotchSwitch()).font(.system(size: 12))
                 Toggle("Show the notch", isOn: Binding(get: { model.notchEnabled }, set: { model.notchEnabled = $0 }))
                     .toggleStyle(NotchSwitch())
+                NotchDelaySlider(settings: settings).font(.system(size: 12))
                 heading("CROSSFADE").padding(.top, 4)
                 CrossfadePicker(value: model.session.state.crossfade) { model.send("crossfade", value: $0) }.font(.system(size: 12))
             }
@@ -539,6 +544,26 @@ struct NotchSettingsView: View {
 
     private func heading(_ text: String) -> some View {
         Text(text).font(.system(size: 9, weight: .semibold, design: .monospaced)).kerning(1.5).foregroundStyle(Theme.dim)
+    }
+}
+
+/// "Open after hovering for": how long the pointer rests on the notch before it opens.
+struct NotchDelaySlider: View {
+    @Bindable var settings: NotchSettings
+
+    static func text(_ v: Double) -> String {
+        v <= 0 ? "Instant" : (v.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(v)) s" : String(format: "%g s", v))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Open after hovering for")
+                Spacer()
+                Text(Self.text(settings.openDelay)).fontWeight(.semibold).monospacedDigit()
+            }
+            Slider(value: $settings.openDelay, in: 0...3, step: 0.25).tint(Theme.accent).controlSize(.mini)
+        }
     }
 }
 
@@ -585,6 +610,39 @@ struct CrossfadePicker: View {
     }
 }
 
+
+/// A small volume bar under the speaker's name (Musiplex's own volume).
+struct NotchVolume: View {
+    let value: Double
+    let onChange: (Double) -> Void
+    @State private var drag: Double?
+
+    var body: some View {
+        let v = drag ?? value
+        HStack(spacing: 6) {
+            Image(systemName: v == 0 ? "speaker.slash.fill" : "speaker.fill")
+                .font(.system(size: 8)).foregroundStyle(.white.opacity(0.55)).frame(width: 10)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.white.opacity(0.18))
+                    Capsule().fill(Theme.gradient).frame(width: max(3, geo.size.width * v))
+                }
+                .frame(height: 3)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0)
+                    .onChanged { g in
+                        let x = min(max(g.location.x / max(geo.size.width, 1), 0), 1)
+                        drag = x
+                        onChange(x)
+                    }
+                    .onEnded { _ in drag = nil })
+            }
+            .frame(height: 12)
+        }
+        .help("Volume \(Int((v * 100).rounded()))%")
+    }
+}
 
 /// The notch's speaker button: pick where the music plays — one of this Mac's
 /// outputs (built-in speakers, AirPods and other Bluetooth headphones or

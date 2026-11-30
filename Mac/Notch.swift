@@ -70,6 +70,11 @@ final class NotchSettings {
     var showBattery = UserDefaults.standard.object(forKey: "notchBattery") as? Bool ?? true {
         didSet { UserDefaults.standard.set(showBattery, forKey: "notchBattery") }
     }
+    /// How long the pointer rests on the notch before it opens (0 = instant, up to 3 s).
+    var openDelay = UserDefaults.standard.double(forKey: "notchOpenDelay") {
+        didSet { UserDefaults.standard.set(openDelay, forKey: "notchOpenDelay") }
+    }
+    static var openDelay: Double { min(max(UserDefaults.standard.double(forKey: "notchOpenDelay"), 0), 3) }
     @ObservationIgnored var onChange: (() -> Void)?
 
     static func name(_ screen: NSScreen) -> String { screen.localizedName }
@@ -142,6 +147,7 @@ final class NotchWindow {
     private(set) var screenName: String
     private var screen: NSScreen
     private var collapseTask: Task<Void, Never>?
+    private var openTask: Task<Void, Never>?
     private var shrinkTask: Task<Void, Never>?
     /// Opened from the menu bar: stays open until the mouse visits and leaves (or 8 s).
     private var pinned = false
@@ -226,10 +232,22 @@ final class NotchWindow {
         pinned = false
         collapseTask?.cancel()
         collapseTask = nil
-        if !state.expanded { setExpanded(true) }
+        guard !state.expanded else { return }
+        let delay = NotchSettings.openDelay
+        guard delay > 0 else { setExpanded(true); return }
+        // Opens only if the pointer stays on the notch for the chosen time.
+        openTask?.cancel()
+        openTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, !Task.isCancelled else { return }
+            self.openTask = nil
+            if self.panel.frame.contains(NSEvent.mouseLocation), !self.state.expanded { self.setExpanded(true) }
+        }
     }
 
     private func mouseExited() {
+        openTask?.cancel()
+        openTask = nil
         guard state.expanded, !pinned else { return }
         collapseTask?.cancel()
         // Small grace period so brushing past the edge doesn't snap it shut.

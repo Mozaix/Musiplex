@@ -415,7 +415,8 @@ struct MusiplexApp: App {
     @State private var model = AppModel()
 
     var body: some Scene {
-        WindowGroup(id: "main") {
+        // One main window only (a window group let extra, stale copies appear that wouldn't close).
+        Window("Musiplex", id: "main") {
             RootView()
                 .environment(model)
                 .frame(minWidth: 980, minHeight: 640)

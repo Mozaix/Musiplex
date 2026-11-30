@@ -333,7 +333,26 @@ class NotchShape:
             self.hwnd = int(window.native.Handle.ToInt64())
         except Exception:
             self.hwnd = None
+        self.hide_from_taskbar()
         self.apply(self.size)
+
+    def hide_from_taskbar(self):
+        """The notch is part of the screen, not a window: keep it out of the taskbar and
+        Alt+Tab (there it showed up as a window you couldn't use or close)."""
+        if not (self.hwnd and user32):
+            return
+        try:
+            GWL_EXSTYLE, WS_EX_TOOLWINDOW, WS_EX_APPWINDOW = -20, 0x80, 0x40000
+            get = getattr(user32, "GetWindowLongPtrW", user32.GetWindowLongW)
+            put = getattr(user32, "SetWindowLongPtrW", user32.SetWindowLongW)
+            get.restype = ctypes.c_ssize_t
+            put.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_ssize_t]
+            style = get(ctypes.c_void_p(self.hwnd), GWL_EXSTYLE)
+            put(ctypes.c_void_p(self.hwnd), GWL_EXSTYLE, (style | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW)
+            # SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED
+            user32.SetWindowPos(ctypes.c_void_p(self.hwnd), None, 0, 0, 0, 0, 0x0002 | 0x0001 | 0x0004 | 0x0010 | 0x0020)
+        except Exception:
+            pass
 
     def screen(self):
         """(left, top, width, scale) of the primary monitor, in physical pixels."""

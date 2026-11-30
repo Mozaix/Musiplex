@@ -843,7 +843,8 @@ function makeHost() {
   }
   // Plain browser: the Musiplex app window on Linux (served by Musiplex on this computer),
   // or testing. Same-origin fetch, localStorage.
-  const onMusiplex = ["127.0.0.1", "localhost"].includes(location.hostname) && location.port === "7860";
+  const onMusiplex = ["127.0.0.1", "localhost"].includes(location.hostname) && /^\d+$/.test(location.port);   // any port (servers can run with a port offset)
+  const here = +location.port || 7860;
   const localJSON = async path => { const r = await fetch(path, { headers: { "X-Musiplex": "1" } }); if (!r.ok) throw new Error(r.status); return r.json(); };
   return {
     platform: "web", inlineNowPlaying: true,
@@ -857,7 +858,7 @@ function makeHost() {
     discover: async () => location.protocol.startsWith("http") ? [{ name: "This server", ip: location.hostname, http: +location.port || 80, ws: (+location.port || 80) + 1 }] : [],
     ...(onMusiplex ? {
       musiplexWorkload: () => localJSON("/local/workload"),
-      musiplexLocal: () => localJSON("/local/token").then(t => ({ token: t.token, name: t.name, http: 7860, ws: 7861 })),
+      musiplexLocal: () => localJSON("/local/token").then(t => ({ token: t.token, name: t.name, http: here, ws: here + 1 })),
       getDeviceName: () => localJSON("/local/token").then(t => t.computer || t.name),
     } : {}),
     deviceName: "This computer",
