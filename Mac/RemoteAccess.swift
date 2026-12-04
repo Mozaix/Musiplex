@@ -29,6 +29,26 @@ final class RemoteAccess {
         }
     }
 
+    /// The menu bar's "Stay awake" button: the Mac and its screen stay on until you turn it off.
+    var stayAwake = UserDefaults.standard.bool(forKey: "stayAwake") {
+        didSet {
+            UserDefaults.standard.set(stayAwake, forKey: "stayAwake")
+            applyStayAwake()
+        }
+    }
+    @ObservationIgnored private var displayAssertion: IOPMAssertionID = 0
+
+    func applyStayAwake() {
+        if stayAwake, displayAssertion == 0 {
+            IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleDisplaySleep as CFString,
+                                        IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                                        "Stay awake is on in Musiplex" as CFString, &displayAssertion)
+        } else if !stayAwake, displayAssertion != 0 {
+            IOPMAssertionRelease(displayAssertion)
+            displayAssertion = 0
+        }
+    }
+
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var assertion: IOPMAssertionID = 0
     @ObservationIgnored private var lastAttempt = Date.distantPast
@@ -38,6 +58,7 @@ final class RemoteAccess {
 
     func start() {
         applyKeepAwake()
+        applyStayAwake()
         check()
         timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.check() }

@@ -227,9 +227,14 @@ final class PhoneModel {
         self.browser = browser
     }
 
+    /// True while talking to the Mac through the USB cable.
+    var viaUSB: Bool { link == .wifi && host == USBLink.host }
+
     func setActive(_ on: Bool) {
         active = on
         if on {
+            USBLink.shared.onAvailable = { [weak self] in self?.reconnect() }
+            USBLink.shared.start()
             reconnect()
             appleMusic.schedule()
         }
@@ -247,7 +252,8 @@ final class PhoneModel {
             nearby.connect()
             return
         }
-        var candidates: [String] = []
+        // Plugged into the Mac with a cable: that comes first.
+        var candidates: [String] = USBLink.shared.available ? [USBLink.host] : []
         let auto = UserDefaults.standard.stringArray(forKey: "autoHosts") ?? []
         for h in [lanHost, UserDefaults.standard.string(forKey: "lastHost"), remoteHost.trimmingCharacters(in: .whitespaces)] + auto {
             if let h, !h.isEmpty, !candidates.contains(h) { candidates.append(h) }
@@ -512,7 +518,7 @@ final class PhoneModel {
         case "welcome":
             token = m.token
             UserDefaults.standard.set(m.token, forKey: "token")
-            if !viaNearby { UserDefaults.standard.set(host, forKey: "lastHost") }
+            if !viaNearby, host != USBLink.host { UserDefaults.standard.set(host, forKey: "lastHost") }
             if let hosts = m.hosts, !hosts.isEmpty {
                 UserDefaults.standard.set(hosts, forKey: "autoHosts")
                 tailscaleHosts = hosts

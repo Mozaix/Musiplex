@@ -277,7 +277,7 @@ struct PhoneRoot: View {
 
     private var linkLabel: String {
         switch model.link {
-        case .wifi: model.macName
+        case .wifi: model.viaUSB ? "\(model.macName) · USB" : model.macName
         case .nearby: "\(model.macName) · Bluetooth"
         case .connecting: "Connecting…"
         case .searching: "Searching…"
@@ -1180,7 +1180,7 @@ struct LinkSheet: View {
 
     private var status: String {
         switch model.link {
-        case .wifi: "Connected to \(model.macName)"
+        case .wifi: model.viaUSB ? "Connected to \(model.macName) over USB" : "Connected to \(model.macName)"
         case .nearby: "Connected to \(model.macName) over Bluetooth"
         case .connecting: "Connecting…"
         case .searching: "Looking for your Mac…"

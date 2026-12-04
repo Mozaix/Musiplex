@@ -88,7 +88,9 @@ final class HTTPServer: @unchecked Sendable {
 
     /// This Mac only (and through its own address, so web pages can't reach it).
     private func isLocal(_ conn: NWConnection, _ lines: [String]) -> Bool {
-        guard case .hostPort(let host, _) = conn.endpoint else { return false }
+        guard case .hostPort(let host, let port) = conn.endpoint else { return false }
+        // A phone plugged in over USB arrives from 127.0.0.1 too; it still needs its PIN.
+        if USBLink.shared.isTunnel(localPort: port.rawValue) { return false }
         let remote = "\(host)".split(separator: "%").first.map(String.init) ?? ""
         guard remote == "127.0.0.1" || remote == "::1" || remote == "::ffff:127.0.0.1" else { return false }
         let hostHeader = lines.first { $0.lowercased().hasPrefix("host:") }?.dropFirst(5).trimmingCharacters(in: .whitespaces) ?? ""

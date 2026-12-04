@@ -95,6 +95,7 @@ final class AppModel {
         }
         server.start()
         remote.start()
+        USBLink.shared.start()
         library.setUpSongsFolders()
         if linked.isLinked { linked.start() }
         // Workload: this Mac keeps tasks (and checks Toddle) when it's the hub; Workload on

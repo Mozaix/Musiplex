@@ -224,6 +224,12 @@ private struct QuickActions: View {
                    model.notchEnabled ? "Hide the notch" : "Show the notch", on: model.notchEnabled) {
                 model.notchEnabled.toggle()
             }
+            action(model.remote.stayAwake ? "cup.and.saucer.fill" : "cup.and.saucer",
+                   model.remote.stayAwake ? "Stay awake is on: the Mac and its screen won't sleep. Click to turn off"
+                                          : "Stay awake: keep the Mac and its screen from sleeping",
+                   on: model.remote.stayAwake) {
+                model.remote.stayAwake.toggle()
+            }
             Spacer()
             action("macwindow", "Open Musiplex") { openMain() }
             action("power", "Quit Musiplex") { NSApp.terminate(nil) }
