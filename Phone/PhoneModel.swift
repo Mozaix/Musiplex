@@ -258,6 +258,9 @@ final class PhoneModel {
         for h in [lanHost, UserDefaults.standard.string(forKey: "lastHost"), remoteHost.trimmingCharacters(in: .whitespaces)] + auto {
             if let h, !h.isEmpty, !candidates.contains(h) { candidates.append(h) }
         }
+        // Skip addresses that just hung, unless there's nothing else to try.
+        let fresh = candidates.filter { Date().timeIntervalSince(stalled[$0] ?? .distantPast) > 60 }
+        if !fresh.isEmpty { candidates = fresh }
         guard !candidates.isEmpty else {
             if link != .nearby { link = nearby.hasMacNearby ? .connecting : .searching }
             nearby.connect()
@@ -338,7 +341,19 @@ final class PhoneModel {
         task.resume()
         hello(pin: nil)
         receive(task)
+        // An address can answer /ping and still never finish the live link (a network that lets
+        // short requests through but holds long ones). Don't wait on it forever: give up after
+        // 12 s, skip that address for a minute and try the others.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(12))
+            guard let self, self.socket === task, self.link == .connecting else { return }
+            self.stalled[host] = Date()
+            self.dropped()
+        }
     }
+
+    /// Addresses whose live link hung recently, and when.
+    @ObservationIgnored private var stalled: [String: Date] = [:]
 
     private func receive(_ task: URLSessionWebSocketTask) {
         task.receive { [weak self] result in
