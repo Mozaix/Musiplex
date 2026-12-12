@@ -144,6 +144,11 @@ final class PhoneModel {
             return image
         }
 
+        // A downloaded song keeps its cover on this device, so it shows offline too.
+        downloads.onAdopted = { id in
+            Task { @MainActor in _ = await ArtCache.shared.image(id) }
+        }
+
         loadSavedCatalog()
 
         appleMusic.source = { [unowned self] in
@@ -644,6 +649,8 @@ final class PhoneModel {
                 if let data = try? JSONEncoder().encode(catalog) { try? data.write(to: file, options: .atomic) }
             }
         }
+        // New songs from the Mac: covers that were missing get another try.
+        if save, catalog.tracks.count != rawCatalog.tracks.count { ArtCache.shared.resetMisses() }
         rawCatalog = catalog
         history = catalog.history ?? history
         appleMusic.schedule()

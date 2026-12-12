@@ -37,7 +37,10 @@ final class ArtCache {
     static let shared = ArtCache()
     var loader: @Sendable (String) async -> PlatformImage? = { _ in nil }
     private let cache = NSCache<NSString, PlatformImage>()
-    private var misses = Set<String>()
+    /// Covers that weren't there, and when we asked. Asked again after a while: a song that's
+    /// new on the Mac, or a cover asked for while still connecting, shows up on its own.
+    private var misses: [String: Date] = [:]
+    static let retryNotification = Notification.Name("ArtCacheRetry")
 
     init() { cache.countLimit = 400 }
 
@@ -45,17 +48,22 @@ final class ArtCache {
 
     func image(_ id: String) async -> PlatformImage? {
         if let hit = cached(id) { return hit }
-        if misses.contains(id) { return nil }
+        if let missed = misses[id], Date().timeIntervalSince(missed) < 30 { return nil }
         let loader = self.loader
         guard let image = await Task.detached(operation: { await loader(id) }).value else {
-            misses.insert(id)
+            misses[id] = Date()
             return nil
         }
         cache.setObject(image, forKey: id as NSString)
         return image
     }
 
-    func resetMisses() { misses.removeAll() }
+    /// Forget the misses and let artwork showing a placeholder try again (after connecting,
+    /// or when the Mac sends a new song list).
+    func resetMisses() {
+        misses.removeAll()
+        NotificationCenter.default.post(name: Self.retryNotification, object: nil)
+    }
 
     /// Average colour of a track's artwork, used to tint backgrounds.
     func tint(_ id: String?) async -> Color {
@@ -98,11 +106,16 @@ struct ArtworkView: View {
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         }
         .aspectRatio(1, contentMode: .fit)
-        .task(id: id) {
-            guard let id else { image = nil; return }
-            image = ArtCache.shared.cached(id)
-            if image == nil { image = await ArtCache.shared.image(id) }
+        .task(id: id) { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: ArtCache.retryNotification)) { _ in
+            if image == nil { Task { await load() } }
         }
+    }
+
+    private func load() async {
+        guard let id else { image = nil; return }
+        image = ArtCache.shared.cached(id)
+        if image == nil { image = await ArtCache.shared.image(id) }
     }
 }
 

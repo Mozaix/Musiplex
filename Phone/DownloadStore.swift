@@ -241,7 +241,11 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
         files[track.id] = name
         byID[track.id] = track
         scheduleSave()
+        onAdopted?(track.id)
     }
+
+    /// Called when a song lands on this device (the app saves its cover next to it).
+    @ObservationIgnored var onAdopted: ((String) -> Void)?
 
     func remove(_ id: String) {
         removeQuietly(id)
