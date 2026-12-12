@@ -39,6 +39,7 @@ final class LibraryStore {
     private(set) var playlists: [LibraryPlaylist] = []
     private(set) var sources: [String] = UserDefaults.standard.stringArray(forKey: "sources") ?? []
     private(set) var scanning = false
+    @ObservationIgnored private var rescanAgain = false
     private(set) var scanStatus = ""
     /// Duplicates hidden from the library: hidden track ID → the copy that was kept.
     /// Files are never touched.
@@ -187,7 +188,9 @@ final class LibraryStore {
     }
 
     func rescan() {
-        guard !scanning else { return }
+        // Asked again mid-scan (a song landed in Floaters while scanning): scan once more
+        // afterwards, or that song wouldn't show up until something else triggers a scan.
+        guard !scanning else { rescanAgain = true; return }
         scanning = true
         scanStatus = "Scanning…"
         let sources = sources
@@ -323,6 +326,10 @@ final class LibraryStore {
                 self.install(final, save: true)
                 self.scanning = false
                 self.scanStatus = ""
+                if self.rescanAgain {
+                    self.rescanAgain = false
+                    self.rescan()
+                }
             }
         }
     }
