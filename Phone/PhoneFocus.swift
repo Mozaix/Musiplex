@@ -178,9 +178,12 @@ struct FocusPanel: View {
             section("\(model.deviceWord) apps", footer: nil) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Apple only lets paid developer apps block apps directly, so this uses a Shortcuts automation. Set it up once:")
-                    Text("1. Shortcuts → Automation → New Automation → App.")
-                    Text("2. Choose the apps to block, tick Is Opened, pick Run Immediately.")
-                    Text("3. Add the Focus Guard action (Musiplex) and save.")
+                    Text("1. Open Shortcuts and tap New Shortcut.")
+                    Text("2. Search for Automation, scroll down to Apps and tap App (it reads like “When Weather is opened or closed”).")
+                    Text("3. Tap the app name and pick the apps you want blocked.")
+                    Text("4. Tap “opened or closed” and choose Opened only.")
+                    Text("5. Pull up the bar at the bottom, search for Focus Guard and tap it.")
+                    Text("6. Turn off Notify so it doesn't show a banner each time.")
                     Text("While Focus is on, opening one of those apps brings you straight back here.")
                         .foregroundStyle(Theme.dim)
                 }
