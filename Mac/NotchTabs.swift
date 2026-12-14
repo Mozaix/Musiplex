@@ -263,8 +263,11 @@ struct NotchFileBox: View {
     var body: some View {
         let shelf = model.shelf
         if shelf.files.isEmpty {
-            DropHint(symbol: "tray.and.arrow.down.fill", title: "Drop files here",
-                     subtitle: "Park files in the notch, then drag them out wherever you need them.")
+            VStack(spacing: 10) {
+                DropHint(symbol: "tray.and.arrow.down.fill", title: "Drop files here",
+                         subtitle: "Park files in the notch, drag them out wherever you need them, or AirDrop them.")
+                airDropButtons
+            }
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -279,6 +282,7 @@ struct NotchFileBox: View {
                         .font(.system(size: 11)).foregroundStyle(Theme.dim)
                     Spacer()
                     Button("AirDrop All") { AirDrop.send(shelf.files) }
+                    if let url = currentSong { Button("AirDrop This Song") { AirDrop.send([url]) } }
                     Button("Clear") { shelf.clear() }
                 }
                 .buttonStyle(.plain)
@@ -287,6 +291,28 @@ struct NotchFileBox: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+    }
+}
+
+extension NotchFileBox {
+    fileprivate var currentSong: URL? {
+        model.currentTrack.flatMap { model.library.url(for: $0.id) }
+    }
+
+    @ViewBuilder fileprivate var airDropButtons: some View {
+        HStack(spacing: 10) {
+            Button("AirDrop Files…") {
+                let panel = NSOpenPanel()
+                panel.allowsMultipleSelection = true
+                panel.canChooseDirectories = true
+                NSApp.activate(ignoringOtherApps: true)
+                if panel.runModal() == .OK { AirDrop.send(panel.urls) }
+            }
+            if let url = currentSong {
+                Button("AirDrop This Song") { AirDrop.send([url]) }
+            }
+        }
+        .buttonStyle(PillButton(filled: false))
     }
 }
 
@@ -447,34 +473,6 @@ struct NotchMoney: View {
         }
         .labelsHidden()
         .frame(width: 84)
-    }
-}
-
-struct NotchAirDrop: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        VStack(spacing: 10) {
-            DropHint(symbol: "dot.radiowaves.up.forward", title: "Drop files to AirDrop",
-                     subtitle: "Drop anything here and pick a nearby iPhone, iPad or Mac.")
-            HStack(spacing: 10) {
-                Button("Choose Files…") {
-                    let panel = NSOpenPanel()
-                    panel.allowsMultipleSelection = true
-                    panel.canChooseDirectories = true
-                    NSApp.activate(ignoringOtherApps: true)
-                    if panel.runModal() == .OK { AirDrop.send(panel.urls) }
-                }
-                if !model.shelf.files.isEmpty {
-                    Button("AirDrop File Box (\(model.shelf.files.count))") { AirDrop.send(model.shelf.files) }
-                }
-                if let track = model.currentTrack, let url = model.library.url(for: track.id) {
-                    Button("AirDrop This Song") { AirDrop.send([url]) }
-                }
-            }
-            .buttonStyle(PillButton(filled: false))
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

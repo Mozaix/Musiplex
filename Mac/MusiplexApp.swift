@@ -144,6 +144,9 @@ final class AppModel {
         server.onSurprise = { [weak self] in self?.startSurprise() }
         server.onTaste = { [weak self] data in self?.recommender.merge(data) }
         server.tasteData = { [weak self] in self?.recommender.export() ?? Data() }
+        FocusController.shared.onChange = { [weak self] state in self?.server.sendFocus(state) }
+        FocusController.shared.start()
+        server.sendFocus(FocusController.shared.state)
         library.artistGenres = genreLookup.genres
         genreLookup.artists = { [library] in library.tracks.map(\.artist) }
         genreLookup.onUpdate = { [weak self] genres in

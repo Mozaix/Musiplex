@@ -18,7 +18,7 @@ struct MusiplexPhoneApp: App {
 }
 
 enum PhoneTab: String, CaseIterable, Identifiable {
-    case songs = "Songs", albums = "Albums", playlists = "Playlists", downloaded = "Downloaded", history = "History"
+    case songs = "Songs", albums = "Albums", playlists = "Playlists", downloaded = "Downloaded", history = "History", focus = "Focus"
     var id: String { rawValue }
 
     /// Short enough for five tabs on an iPhone; the iPad has room for the full word.
@@ -73,7 +73,7 @@ struct PhoneRoot: View {
                     .pickerStyle(.segmented)
                     .padding(.horizontal, 16).padding(.bottom, 12)
 
-                    if tab != .playlists, tab != .history {
+                    if tab != .playlists, tab != .history, tab != .focus {
                         HStack(spacing: 8) {
                             Image(systemName: "magnifyingglass").foregroundStyle(Theme.dim)
                             TextField("Search", text: $search).autocorrectionDisabled()
@@ -83,7 +83,7 @@ struct PhoneRoot: View {
                         .padding(.horizontal, 16).padding(.bottom, 10)
                     }
 
-                    if tab != .downloaded, tab != .history { DownloadAllBanner() }
+                    if tab != .downloaded, tab != .history, tab != .focus { DownloadAllBanner() }
 
                     content
                 }
@@ -143,6 +143,10 @@ struct PhoneRoot: View {
         }
         .sheet(isPresented: $showLink) {
             LinkSheet().presentationDetents([.medium, .large])
+        }
+        .fullScreenCover(isPresented: Binding(get: { PhoneFocus.shared.bounced },
+                                              set: { PhoneFocus.shared.bounced = $0 })) {
+            FocusBounceView()
         }
         .onChange(of: model.link) { _, link in
             if link == .needsPIN { showLink = true }
@@ -251,6 +255,8 @@ struct PhoneRoot: View {
             TrackRows(tracks: tracks)
         case .history:
             HistoryList()
+        case .focus:
+            FocusPanel()
         }
     }
 

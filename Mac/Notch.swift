@@ -3,18 +3,18 @@ import Observation
 import SwiftUI
 
 enum NotchTab: String, CaseIterable, Identifiable {
-    case music, calendar, files, clipboard, notes, money, airdrop, settings, power
+    case music, calendar, files, clipboard, notes, money, focus, settings, power
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .music: "Music"
         case .calendar: "Calendar"
-        case .files: "File Box"
+        case .files: "File Box & AirDrop"
         case .clipboard: "Clipboard"
         case .notes: "Notes"
         case .money: "Money"
-        case .airdrop: "AirDrop"
+        case .focus: "Focus"
         case .settings: "Settings"
         case .power: "Power"
         }
@@ -28,7 +28,7 @@ enum NotchTab: String, CaseIterable, Identifiable {
         case .clipboard: "doc.on.clipboard.fill"
         case .notes: "note.text"
         case .money: "dollarsign.circle.fill"
-        case .airdrop: "dot.radiowaves.up.forward"
+        case .focus: "scope"
         case .settings: "gearshape.fill"
         case .power: "bolt.fill"
         }
@@ -36,7 +36,7 @@ enum NotchTab: String, CaseIterable, Identifiable {
 
     /// Tabs either side of the camera notch.
     static let left: [NotchTab] = [.music, .calendar, .files, .clipboard, .notes]
-    static let right: [NotchTab] = [.money, .airdrop, .settings]
+    static let right: [NotchTab] = [.money, .focus, .settings]
 }
 
 @MainActor @Observable
@@ -534,7 +534,7 @@ struct ExpandedNotch: View {
                 case .clipboard: NotchClipboard()
                 case .notes: NotchNotes()
                 case .money: NotchMoney()
-                case .airdrop: NotchAirDrop()
+                case .focus: NotchFocus()
                 case .settings: NotchSettingsView()
                 case .power: NotchPower()
                 }
@@ -545,13 +545,11 @@ struct ExpandedNotch: View {
             .padding(.bottom, 14)
         }
         .foregroundStyle(.white)
-        // Files dragged onto any tab land in the File Box (or get AirDropped on that tab).
+        // Files dragged onto any tab land in the File Box (AirDrop them from there).
         .onDrop(of: [.fileURL], isTargeted: $state.dropTargeted) { providers in
             loadFileURLs(providers) { urls in
-                if state.tab == .airdrop { AirDrop.send(urls) } else {
-                    model.shelf.add(urls)
-                    state.tab = .files
-                }
+                model.shelf.add(urls)
+                state.tab = .files
             }
             return true
         }

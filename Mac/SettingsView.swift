@@ -9,6 +9,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 22) {
             Text("Settings").font(.system(size: 26, weight: .bold))
             SettingsCard(title: "Server", symbol: "antenna.radiowaves.left.and.right") { DevicesCard() }
+            FocusCard()
             TasteCard()
             FloatingCard()
             LinkedServerCard()
@@ -644,5 +645,119 @@ struct SettingsCard<Content: View>: View {
         .padding(18)
         .frame(maxWidth: 760, alignment: .leading)
         .background(Theme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+/// Focus mode: turn it on or off and edit what it blocks (also in the notch's Focus tab).
+struct FocusCard: View {
+    @State private var focus = FocusController.shared
+    @State private var newDomain = ""
+    @State private var badDomain = false
+
+    var body: some View {
+        let s = focus.state
+        SettingsCard(title: "Focus", symbol: "scope") {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 10) {
+                    Circle().fill(s.on ? Color.green : Color.gray).frame(width: 9, height: 9)
+                    Text(statusText).font(.callout.weight(.semibold))
+                    Spacer()
+                    if !s.on {
+                        Button("Turn On") { focus.turnOn() }
+                    } else if focus.canTurnOff {
+                        Button("Turn Off") { focus.turnOff() }
+                    } else {
+                        Label("Only \(s.ownerName) can turn it off", systemImage: "lock.fill")
+                            .font(.caption).foregroundStyle(Theme.dim)
+                    }
+                }
+
+                Text("Websites & IP addresses").font(.subheadline.weight(.semibold))
+                HStack {
+                    TextField("youtube.com, animewave.to or 1.2.3.4", text: $newDomain).onSubmit(add)
+                    Button("Add", action: add).disabled(newDomain.isEmpty)
+                }
+                if badDomain {
+                    Text("That isn't a website or an IP address.").font(.caption).foregroundStyle(.orange)
+                }
+                ForEach(s.domains, id: \.self) { d in
+                    item(Image(systemName: FocusMode.isIP(d) ? "number" : "globe"), d) { focus.removeDomain(d) }
+                }
+
+                Divider().overlay(Color.white.opacity(0.06))
+                HStack {
+                    Text("Apps").font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Button("Add App…", action: chooseApp)
+                }
+                if s.macApps.isEmpty {
+                    Text("No apps yet").font(.callout).foregroundStyle(Theme.dim)
+                }
+                ForEach(s.macApps) { app in
+                    item(Image(nsImage: NSWorkspace.shared.icon(forFile: app.path)).resizable(), app.name) {
+                        focus.removeApp(app)
+                    }
+                }
+
+                Divider().overlay(Color.white.opacity(0.06))
+                HStack {
+                    Text(focus.helperInstalled
+                         ? "Website blocker installed. It also keeps blocked apps closed if Musiplex quits."
+                         : focus.helperOutdated
+                            ? "The website blocker needs an update (blocks subdomains and sites that get past it)."
+                            : "Websites are only blocked once the website blocker is installed.")
+                        .font(.caption).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    if !focus.helperInstalled {
+                        Button(focus.installing ? "Installing…" : focus.helperOutdated ? "Update…" : "Install…") {
+                            focus.installHelper()
+                        }
+                        .disabled(focus.installing)
+                    } else if !s.on {
+                        Button("Remove Blocker…") { focus.uninstallHelper() }.disabled(focus.installing)
+                    }
+                }
+                if let error = focus.installError {
+                    Text(error).font(.caption).foregroundStyle(.orange)
+                }
+                Text("While Focus is on, only the device that turned it on can turn it off or take things off the lists.")
+                    .font(.caption).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var statusText: String {
+        let s = focus.state
+        guard s.on else { return "Focus is off" }
+        let time = Date(timeIntervalSince1970: s.since).formatted(date: .omitted, time: .shortened)
+        return "Focus is on since \(time), from \(s.owner == "mac" ? "this Mac" : s.ownerName)"
+    }
+
+    private func item(_ icon: Image, _ text: String, remove: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            icon.frame(width: 16, height: 16).foregroundStyle(Theme.dim)
+            Text(text).lineLimit(1)
+            Spacer()
+            if focus.canRemove {
+                Button(action: remove) { Image(systemName: "minus.circle.fill") }
+                    .buttonStyle(.plain).foregroundStyle(Theme.dim).help("Remove")
+            }
+        }
+        .contextMenu {
+            if focus.canRemove { Button("Remove", action: remove) }
+        }
+    }
+
+    private func add() {
+        badDomain = !focus.addDomain(newDomain)
+        if !badDomain { newDomain = "" }
+    }
+
+    private func chooseApp() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.application]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowsMultipleSelection = true
+        if panel.runModal() == .OK { panel.urls.forEach(focus.addApp) }
     }
 }

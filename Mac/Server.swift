@@ -171,6 +171,13 @@ final class Server {
         if notify { phones.forEach { send(Message(type: "library"), to: $0) } }
     }
 
+    /// Focus mode changed: every phone gets the new state.
+    func sendFocus(_ focus: FocusMode) {
+        http.setFocus(Data(focus.json.utf8))
+        let message = Message(type: "focus", text: focus.json)
+        phones.forEach { send(message, to: $0) }
+    }
+
     func broadcast(_ state: SessionState) {
         let targets = phones
         guard !targets.isEmpty else { return }
@@ -261,6 +268,7 @@ final class Server {
             var welcome = Message(type: "welcome", token: token, name: macName, state: session.snapshot, devices: devices)
             welcome.hosts = [tailscale, magicDNS].compactMap { $0 }
             send(welcome, to: clients[j])
+            send(Message(type: "focus", text: FocusController.shared.state.json), to: clients[j])
             devicesChanged()
         case "command":
             guard clients[i].authed, let command = m.command else { return }
@@ -304,6 +312,9 @@ final class Server {
         case "exportPlaylist":
             guard clients[i].authed, let id = m.text else { return }
             onExport?(id)
+        case "focus":
+            guard clients[i].authed, let text = m.text, let incoming = FocusMode(json: text) else { return }
+            FocusController.shared.receive(incoming, from: clients[i].deviceID)
         case "fetch":
             guard clients[i].authed, let peer = clients[i].peer else { return }
             serveNearby(m, to: peer, client: clients[i])

@@ -10,6 +10,7 @@ final class HTTPServer: @unchecked Sendable {
     private var listener: NWListener?
     private var paths: [String: String] = [:]
     private var library = Data("[]".utf8)
+    private var focus = Data("{}".utf8)
     /// Where Workload on this Mac should sync (the linked Linux server, or this Mac): set by the app.
     private var hub: [String: Any] = [:]
     /// Keys also accepted for /tasks: the linked server's, so a phone paired with it
@@ -28,6 +29,10 @@ final class HTTPServer: @unchecked Sendable {
         self.paths = paths
         self.library = library
         lock.unlock()
+    }
+
+    func setFocus(_ json: Data) {
+        lock.lock(); focus = json; lock.unlock()
     }
 
     func setHub(_ value: [String: Any], taskKeys keys: Set<String> = []) {
@@ -156,7 +161,10 @@ final class HTTPServer: @unchecked Sendable {
         }
         guard key == token else { return respond(conn, 401, "Unauthorized") }
 
-        if path == "/catalog" {
+        if path == "/focus" {
+            lock.lock(); let body = focus; lock.unlock()
+            respond(conn, 200, "OK", type: "application/json", body: body)
+        } else if path == "/catalog" {
             lock.lock(); let body = library; lock.unlock()
             respond(conn, 200, "OK", type: "application/json", body: body)
         } else if path.hasPrefix("/art/") {

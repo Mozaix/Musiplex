@@ -116,6 +116,9 @@ final class PhoneModel {
 
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         session.state.activeDevice = deviceID
+        PhoneFocus.shared.send = { [weak self] focus in
+            self?.transmit(Message(type: "focus", text: focus.json))
+        }
         session.resolveURL = { [unowned self] id in
             localCopy(id) ?? upcoming.url(for: id) ?? (link == .wifi ? remoteURL("file/\(id).\(track(id)?.ext ?? "m4a")") : nil)
         }
@@ -552,6 +555,7 @@ final class PhoneModel {
             // Swap listening history with the Mac (plays made offline go up, the Mac's come down).
             recommender.saveNow()
             transmit(Message(type: "taste", text: String(decoding: recommender.export(), as: UTF8.self)))
+            PhoneFocus.shared.connected()
             if viaNearby {
                 retryLater()
             } else if bluetoothBackup {
@@ -564,6 +568,8 @@ final class PhoneModel {
             } else {
                 nearby.disconnect()
             }
+        case "focus":
+            if let text = m.text, let focus = FocusMode(json: text) { PhoneFocus.shared.received(focus) }
         case "taste":
             if let text = m.text { recommender.merge(Data(text.utf8)) }
         case "denied":
