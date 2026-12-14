@@ -46,6 +46,7 @@ struct PhoneRoot: View {
     @State private var confirmDeleteAll = false
     @State private var syncResult: (removed: Int, added: Int)?
     @State private var reordering = false
+    @State private var showWalkthrough = Walkthrough.isDue
 
     private var syncTitle: String {
         guard let r = syncResult else { return "" }
@@ -137,6 +138,10 @@ struct PhoneRoot: View {
             Button("Cancel", role: .cancel) { newPlaylistName = "" }
         } message: {
             Text("It's saved on your Mac and shows up on all your devices.")
+        }
+        .sheet(isPresented: $showWalkthrough) {
+            WalkthroughView(pages: Walkthrough.pages(device: model.deviceWord)) { showWalkthrough = false }
+                .interactiveDismissDisabled()
         }
         .sheet(isPresented: $reordering) {
             ReorderPlaylistsSheet()
@@ -264,6 +269,10 @@ struct PhoneRoot: View {
         HStack {
             Text("Musiplex").font(.largeTitle.bold())
             Spacer()
+            Button { showWalkthrough = true } label: {
+                Image(systemName: "questionmark.circle").font(.title3).foregroundStyle(Theme.dim)
+            }
+            .accessibilityLabel("Walkthrough")
             Button { showLink = true } label: {
                 HStack(spacing: 6) {
                     if model.link == .nearby {

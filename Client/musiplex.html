@@ -57,6 +57,10 @@ svg{width:1em;height:1em;fill:currentColor;flex:none}
 .back{display:flex;align-items:center;gap:4px;color:var(--accent);padding:12px 12px 4px;font-size:17px}
 .hist{padding:10px 16px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:flex-start}
 .hist .t{flex:1;min-width:0}.hist b{color:var(--accent);margin-right:6px}.hist .ch{font-size:13.5px;color:var(--dim);margin-top:2px}
+.tour{padding:8px 22px 4px;text-align:center}.tour .ti{width:64px;height:64px;margin:10px auto 6px;border-radius:18px;background:var(--grad);display:flex;align-items:center;justify-content:center}.tour .ti svg{width:34px;height:34px;color:#fff}
+.tour h2{margin:6px 0 6px;font-size:22px}.tour .new{font-size:10px;font-weight:800;background:var(--accent);color:#000;border-radius:9px;padding:2px 7px;margin-left:6px;vertical-align:middle}
+.tour p{color:var(--dim);font-size:15px;margin:0 0 12px}.tour ul{text-align:left;margin:0;padding:12px 14px 12px 34px;background:rgba(255,255,255,.06);border-radius:12px;font-size:14px;line-height:1.45}.tour li{margin:4px 0}.tour li::marker{color:var(--accent)}
+.tour .dots{display:flex;gap:6px;justify-content:center;margin:14px 0 4px}.tour .dots i{width:6px;height:6px;border-radius:3px;background:rgba(255,255,255,.25)}.tour .dots i.on{background:#fff}
 .setcard{margin:0 16px 14px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
 .setcard h3{margin:0 0 10px;font-size:15px;display:flex;align-items:center;gap:8px}.setcard h3 svg{color:var(--accent)}
 .kv{display:flex;justify-content:space-between;gap:12px;padding:5px 0;font-size:14px}.kv span:first-child{color:var(--dim)}
@@ -1110,7 +1114,9 @@ function viewSettings(c) {
     L.get("/local/update").then(show).catch(() => { line.textContent = "Couldn't reach GitHub."; });
   }
   const ab = card(c, "note", "About");
-  ab.appendChild(h(`<div class="note">Musiplex 2.6 · ${ANDROID ? "Android" : local && local.windows ? "Windows" : "Desktop"}. Nothing about you is built into the app: the server's PIN and key are made on it, and this ${myWord}'s ID is made here.</div>`));
+  const tb = h(`<div class="btns" style="padding:0 0 8px"><button class="btn small">${icon("sparkles")} Walkthrough</button></div>`);
+  tb.firstChild.onclick = openTour; ab.appendChild(tb);
+  ab.appendChild(h(`<div class="note">Musiplex 2.7 · ${ANDROID ? "Android" : local && local.windows ? "Windows" : "Desktop"}. Nothing about you is built into the app: the server's PIN and key are made on it, and this ${myWord}'s ID is made here.</div>`));
 }
 async function importFolder() {
   let path = null;
@@ -1654,6 +1660,56 @@ function drawPlayerParts(root) {
   tick();
 }
 
+// ======================================================================= walkthrough
+// A short tour of what this app can do: shown once per release and from Settings → Walkthrough.
+const TOUR_VERSION = "2.7";
+function tourPages() {
+  const server = !!local, win = !!(local && local.windows), pc = win ? "PC" : "computer";
+  const P = [];
+  P.push({ ic: "home", t: "Welcome to Musiplex",
+    d: server ? `This ${pc} is your Musiplex server: your music library and player, and what your phones play from. Here's a quick look around.`
+      : ANDROID ? "Your whole music library from your Musiplex server (a Mac, Windows PC or Linux computer), on this phone."
+      : "Your Musiplex library, played from this browser.",
+    p: server ? ["Add music in Settings → Import Folder…, or drop songs into the Floaters folder (Settings → Open Floaters): they show up by themselves."]
+      : ["It finds your server by itself on your home Wi‑Fi. Away from home, turn on Tailscale on both.", "The status button at the top shows the connection. Tap it to pair or change server."] });
+  P.push({ ic: "sparkles", t: "For You", d: "Musiplex learns what you play, on every device.",
+    p: ["Surprise picks the next song as it plays.", "Guess makes a list for this moment of the day.",
+      server ? "Settings → Your Taste shows your genres, and Discover finds new songs that aren't in your library yet." : "Your server's Settings → Your Taste shows your genres and finds new songs to try."] });
+  P.push({ ic: "speaker", t: "Play it anywhere", d: `Pick where music plays from the speakers under the player: this ${myWord}, your server, or another device. The others become remotes.`,
+    p: ["The list button shows Up Next.", "Crossfade (in Settings → Playback) blends one song into the next."] });
+  if (ANDROID) P.push({ ic: "down", t: "Take it offline", d: "Tap the arrow next to a song, album or playlist to keep it on this phone.",
+    p: ["The Offline tab shows what's here and plays without your server.", "Sync downloads every song you don't have yet.", "Controls are on the lock screen, in the notification and in the Musiplex widgets."] });
+  if (win) P.push({ ic: "expand", t: "The notch", d: "Rest your pointer at the top of the screen to open a slim bar with small tools:",
+    p: ["Music: the song, controls and volume. Calendar: your Workload tasks.", "File Box, Clipboard history, Notes and a Currency converter.", "Battery, and Settings for how long to hover before it opens."] });
+  if (win) P.push({ ic: "mini", t: "Mini player and tray", d: "Musiplex keeps running in the tray, so your phones can always play.",
+    p: ["The tray icon has play/pause and next.", "Settings → Open Mini Player for a small player that stays on top.", "Settings → Open Browser for the built-in browser; downloads go to Floaters."] });
+  if (server) P.push({ ic: "phone", t: "Your phones", d: `Install Musiplex on your iPhone, iPad or Android phone. On your home Wi‑Fi it finds this ${pc} by itself.`,
+    p: ["The first time, enter the pairing PIN from Settings → Server.", `Away from home: install Tailscale on this ${pc} and the phone.`] });
+  P.push({ ic: "list", t: "Playlists and history", d: "Playlists you make anywhere show up on every device.",
+    p: ["The History tab lists every change (1.1, 1.2, …) and lets you go back.", "Rearrange playlists once and the new order shows everywhere."] });
+  P.push({ ic: "cal", t: "Workload", d: "Workload, the school tasks app that comes with Musiplex, keeps its list on your server.",
+    p: [`The calendar tab shows what's due${win ? ", and so does the notch's Calendar" : ""}.`, server ? "Link Toddle in Settings → Workload to bring your deadlines in." : "Link Toddle on your server (Settings → Workload) to bring your deadlines in.", "Tasks turn yellow, then red, as their due date gets close."] });
+  P.push({ ic: "check", t: "You're all set", d: "See this tour again any time from Settings → Walkthrough.", p: [] });
+  return P;
+}
+function openTour() {
+  const P = tourPages(); let i = 0;
+  store.set("walkthrough", TOUR_VERSION);
+  const draw = () => {
+    const pg = P[i], last = i === P.length - 1;
+    const box = sheet("tour", `<h3><span class="dim" style="font-size:13px;font-weight:600">${i + 1} of ${P.length}</span>${last ? "" : `<button class="x" data-close>Skip</button>`}</h3>
+      <div class="tour"><div class="ti">${icon(pg.ic)}</div><h2>${esc(pg.t)}${pg.isNew ? `<span class="new">NEW</span>` : ""}</h2><p>${esc(pg.d)}</p>
+      ${pg.p.length ? `<ul>${pg.p.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+      <div class="dots">${P.map((_, j) => `<i class="${j === i ? "on" : ""}"></i>`).join("")}</div></div>
+      <div class="btns">${i ? `<button class="btn" id="tback">Back</button>` : ""}<button class="btn primary" id="tnext">${last ? "Done" : "Next"}</button></div>`);
+    box.scrollTop = 0;
+    if (i) box.querySelector("#tback").onclick = () => { i--; draw(); };
+    box.querySelector("#tnext").onclick = () => { if (last) { closeSheet(); if (!host && !local) openLink(); } else { i++; draw(); } };
+  };
+  draw();
+}
+function maybeTour() { if (MODE === "full" && store.get("walkthrough", "") !== TOUR_VERSION) openTour(); }
+
 // ======================================================================= start
 function build() {
   if (MODE === "mini") buildMini();
@@ -1674,13 +1730,14 @@ async function boot() {
       if (r.ok) {
         local = await r.json(); tokens[host] = local.token; serverName = local.name;
         deviceName = PANEL ? (MODE === "mini" ? "Mini player" : "Notch") : local.computer || "This computer";
-        build(); start(host); return;
+        build(); start(host); maybeTour(); return;
       }
     } catch {}
-    start(host); return;   // opened from another computer: pairs with the PIN like a phone
+    start(host); maybeTour(); return;   // opened from another computer: pairs with the PIN like a phone
   }
   bridge && bridge.discover(true);
-  if (host) start(host); else setTimeout(() => { if (!host) openLink(); }, 1500);
+  maybeTour();
+  if (host) start(host); else setTimeout(() => { if (!host && sheetName !== "tour") openLink(); }, 1500);
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && !authed && host && !wantPin) start(host); });
 boot();

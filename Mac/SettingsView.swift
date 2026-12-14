@@ -7,7 +7,14 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            Text("Settings").font(.system(size: 26, weight: .bold))
+            HStack {
+                Text("Settings").font(.system(size: 26, weight: .bold))
+                Spacer()
+                Button { model.showWalkthrough = true } label: {
+                    Label("Walkthrough", systemImage: "questionmark.circle")
+                }
+            }
+            .frame(maxWidth: 760)
             SettingsCard(title: "Server", symbol: "antenna.radiowaves.left.and.right") { DevicesCard() }
             FocusCard()
             TasteCard()

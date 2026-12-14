@@ -18,6 +18,8 @@ final class AppModel {
     var route: Route = .home
     var search = ""
     var showQueue = false
+    /// The feature tour: shown once per release, and from Help → Musiplex Walkthrough.
+    var showWalkthrough = Walkthrough.isDue
     /// The "name this playlist" prompt (new or rename).
     var playlistPrompt: PlaylistPrompt?
     /// Short status message shown at the bottom of the window.
@@ -443,6 +445,9 @@ struct MusiplexApp: App {
                 }
                 Divider()
                 Toggle("Show Notch", isOn: Binding(get: { model.notchEnabled }, set: { model.notchEnabled = $0 }))
+            }
+            CommandGroup(replacing: .help) {
+                Button("Musiplex Walkthrough") { model.showWalkthrough = true }
             }
         }
 

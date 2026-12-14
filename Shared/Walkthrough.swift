@@ -1,0 +1,212 @@
+#if os(macOS) || os(iOS)
+import SwiftUI
+
+/// One page of the feature walkthrough.
+struct WalkthroughPage: Identifiable {
+    var id: String { title }
+    let symbol: String
+    let title: String
+    var isNew = false
+    let text: String
+    var points: [String] = []
+}
+
+/// A short tour of what Musiplex can do, shown once per release (so new features
+/// don't go unnoticed) and any time from Help (Mac) or the ? button (iPhone/iPad).
+enum Walkthrough {
+    /// Bump when the tour changes enough to show it again.
+    static let version = "2.7"
+    private static let key = "walkthroughSeen"
+
+    static var isDue: Bool { UserDefaults.standard.string(forKey: key) != version }
+    static func markSeen() { UserDefaults.standard.set(version, forKey: key) }
+
+    #if os(macOS)
+    static let pages: [WalkthroughPage] = [
+        WalkthroughPage(symbol: "music.note.house.fill", title: "Welcome to Musiplex",
+                        text: "Your music library and player, and the server your iPhone, iPad, Android and Apple Watch play from. Here's a quick look around.",
+                        points: ["Drag music onto the window, or use Import Files or Folder… (⌘O).",
+                                 "Songs saved to Documents → Songs → Floaters show up by themselves. File them into playlists from Settings → Floating."]),
+        WalkthroughPage(symbol: "sparkles", title: "For You",
+                        text: "Musiplex learns what you play, on every device.",
+                        points: ["Surprise (in the sidebar) picks the next song as it plays.",
+                                 "Guess makes a list for this moment of the day.",
+                                 "Settings → Your Taste shows your genres, songs you haven't played that fit them, and Discover for new songs that aren't in your library yet."]),
+        WalkthroughPage(symbol: "hifispeaker.and.homepod.fill", title: "Play it anywhere",
+                        text: "The speaker button in the player bar picks where music plays: this Mac, AirPods, Bluetooth or AirPlay speakers, or one of your phones.",
+                        points: ["The list button shows Up Next.",
+                                 "Playback → Crossfade blends one song into the next.",
+                                 "The mini player button shrinks Musiplex to a small player that floats on top."]),
+        WalkthroughPage(symbol: "rectangle.topthird.inset.filled", title: "The notch",
+                        text: "Rest your pointer at the top of the screen to open it. Each tab is a small tool:",
+                        points: ["Music: the song, controls and volume. Calendar: your Workload tasks.",
+                                 "File Box & AirDrop: park files, drag them out later, or AirDrop them.",
+                                 "Clipboard history, Notes, and Money (a currency converter).",
+                                 "Settings: how long to hover before it opens, and hiding it when nothing plays."]),
+        WalkthroughPage(symbol: "scope", title: "Focus mode", isNew: true,
+                        text: "Block distracting websites, IP addresses and apps while you work, on this Mac and your phone.",
+                        points: ["Add sites and apps in the notch's Focus tab or Settings → Focus, then Turn On.",
+                                 "Only the device that turned Focus on can turn it off, so you can't sneak around it from another one.",
+                                 "Install the website blocker once in Settings → Focus (it asks for your Mac password)."]),
+        WalkthroughPage(symbol: "menubar.rectangle", title: "Menu bar",
+                        text: "The Musiplex icon in the menu bar has the song, the controls and quick switches.",
+                        points: ["The cup keeps your screen awake while Musiplex is open.",
+                                 "Open the notch or its settings, or hide the notch."]),
+        WalkthroughPage(symbol: "iphone.gen3.radiowaves.left.and.right", title: "Your phone",
+                        text: "Install Musiplex on your iPhone, iPad or Android phone. It finds this Mac by itself.",
+                        points: ["At home it connects over Wi‑Fi. No Wi‑Fi? Bluetooth.",
+                                 "Plugged into this Mac with a cable, iPhone and iPad connect over USB, no network needed.",
+                                 "The first time, enter the pairing PIN from Settings → Server.",
+                                 "Away from home: turn on Tailscale (Settings → Listen From Anywhere)."]),
+        WalkthroughPage(symbol: "music.note.list", title: "Playlists everywhere",
+                        text: "Playlists you make anywhere show up on every device.",
+                        points: ["Every change is saved as a version. Settings → Playlist Versions shows what changed and lets you go back.",
+                                 "Send playlists to the Music app, or export them for Spotify."]),
+        WalkthroughPage(symbol: "checklist", title: "Workload",
+                        text: "Workload, the school tasks app that comes with Musiplex, keeps its list on this Mac.",
+                        points: ["The notch's Calendar tab shows what's due today and tomorrow.",
+                                 "Link Toddle in Settings → Workload to bring your deadlines in.",
+                                 "Tasks turn yellow, then red, as their due date gets close."]),
+        WalkthroughPage(symbol: "checkmark.circle.fill", title: "You're all set",
+                        text: "See this tour again any time from Help → Musiplex Walkthrough or Settings."),
+    ]
+    #else
+    static func pages(device: String) -> [WalkthroughPage] {
+        [
+            WalkthroughPage(symbol: "music.note.house.fill", title: "Welcome to Musiplex",
+                            text: "Your whole music library from your Mac, on this \(device). Here's a quick look around.",
+                            points: ["It finds your Mac by itself: home Wi‑Fi, Bluetooth when there's no Wi‑Fi, or a USB cable to the Mac.",
+                                     "Away from home, turn on Tailscale on both and it still connects.",
+                                     "The pill at the top shows how you're connected. Tap it to pair or change Mac."]),
+            WalkthroughPage(symbol: "hifispeaker.and.homepod.fill", title: "Play it anywhere",
+                            text: "Open the player and pick where music plays: this \(device), your Mac, or another device. The others become remotes.",
+                            points: ["Swipe down on the player to shrink it.",
+                                     "Up Next, shuffle, repeat and crossfade are all in the player."]),
+            WalkthroughPage(symbol: "arrow.down.circle.fill", title: "Take it offline",
+                            text: "Tap the arrow next to a song, album or playlist to keep it on this \(device).",
+                            points: ["Download Everything grabs your whole library.",
+                                     "The Offline tab shows what's here, and plays without your Mac.",
+                                     "Covers come along, so offline songs still look right."]),
+            WalkthroughPage(symbol: "music.note.list", title: "Playlists and history",
+                            text: "Make and edit playlists here and they show up on every device.",
+                            points: ["History lists every change (1.1, 1.2, …) and lets you go back.",
+                                     "Surprise picks songs as it plays, and Guess makes a list for this time of day."]),
+            WalkthroughPage(symbol: "scope", title: "Focus mode", isNew: true,
+                            text: "The Focus tab blocks distracting websites and apps on your Mac, and apps on this \(device).",
+                            points: ["Turn it on from here or the Mac. Only the device that turned it on can turn it off.",
+                                     "To block apps on this \(device), follow the Shortcuts steps in the Focus tab once."]),
+            WalkthroughPage(symbol: "mic.fill", title: "Siri and Shortcuts",
+                            text: "Say “Play something on Musiplex”, “Play music on Musiplex” or “Stop Musiplex”.",
+                            points: ["The same actions are in the Shortcuts app.",
+                                     "With an Apple Watch, Musiplex on the watch is a remote for whatever's playing."]),
+            WalkthroughPage(symbol: "checkmark.circle.fill", title: "You're all set",
+                            text: "See this tour again any time with the ? button at the top."),
+        ]
+    }
+    #endif
+}
+
+struct WalkthroughView: View {
+    let pages: [WalkthroughPage]
+    let done: () -> Void
+    @State private var index = 0
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("\(index + 1) of \(pages.count)").font(.caption.weight(.semibold)).foregroundStyle(Theme.dim)
+                Spacer()
+                if index < pages.count - 1 {
+                    Button("Skip", action: finish).buttonStyle(.plain).foregroundStyle(Theme.dim)
+                }
+            }
+            .padding(.horizontal, 24).padding(.top, 18)
+
+            #if os(iOS)
+            TabView(selection: $index) {
+                ForEach(pages.indices, id: \.self) { i in
+                    ScrollView { pageView(pages[i]) }.tag(i)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            #else
+            pageView(pages[index])
+                .id(index)
+                .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
+                                        removal: .opacity))
+                .frame(maxHeight: .infinity)
+            #endif
+
+            HStack(spacing: 6) {
+                ForEach(pages.indices, id: \.self) { i in
+                    Circle().fill(i == index ? Color.white : Color.white.opacity(0.25)).frame(width: 6, height: 6)
+                }
+            }
+            .padding(.bottom, 16)
+
+            HStack {
+                if index > 0 {
+                    Button("Back") { withAnimation { index -= 1 } }
+                        .buttonStyle(.plain).foregroundStyle(Theme.dim)
+                }
+                Spacer()
+                Button {
+                    if index < pages.count - 1 { withAnimation { index += 1 } } else { finish() }
+                } label: {
+                    Text(index < pages.count - 1 ? "Next" : "Done")
+                        .font(.headline).foregroundStyle(.black)
+                        .padding(.horizontal, 28).padding(.vertical, 11)
+                        .background(.white, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.defaultAction)
+            }
+            .padding(.horizontal, 24).padding(.bottom, 22)
+        }
+        .foregroundStyle(.white)
+        .background(Theme.bg.ignoresSafeArea())
+        .preferredColorScheme(.dark)
+    }
+
+    private func pageView(_ page: WalkthroughPage) -> some View {
+        VStack(spacing: 16) {
+            Image(systemName: page.symbol)
+                .font(.system(size: 54, weight: .semibold))
+                .foregroundStyle(Theme.gradient)
+                .padding(.top, 20)
+            HStack(spacing: 8) {
+                Text(page.title).font(.title.bold())
+                if page.isNew {
+                    Text("NEW").font(.caption2.weight(.heavy))
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Theme.accent, in: Capsule()).foregroundStyle(.black)
+                }
+            }
+            .multilineTextAlignment(.center)
+            Text(page.text).font(.body).foregroundStyle(Theme.dim).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            if !page.points.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(page.points, id: \.self) { point in
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent).font(.callout)
+                            Text(point).font(.callout).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+        }
+        .padding(.horizontal, 28)
+        .frame(maxWidth: 560)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func finish() {
+        Walkthrough.markSeen()
+        done()
+    }
+}
+#endif

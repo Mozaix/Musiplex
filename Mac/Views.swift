@@ -25,6 +25,10 @@ struct RootView: View {
             model.library.add(urls)
             return true
         }
+        .sheet(isPresented: Binding(get: { model.showWalkthrough }, set: { model.showWalkthrough = $0; if !$0 { Walkthrough.markSeen() } })) {
+            WalkthroughView(pages: Walkthrough.pages) { model.showWalkthrough = false }
+                .frame(width: 640, height: 560)
+        }
         .overlay(alignment: .bottom) {
             if let toast = model.toast {
                 Text(toast)
