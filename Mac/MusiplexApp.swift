@@ -8,6 +8,7 @@ enum Route: Hashable {
     case artist(String)
     case playlist(String)
     case settings
+    case sound
 }
 
 @MainActor @Observable
@@ -73,6 +74,7 @@ final class AppModel {
         session.resolveURL = { library.url(for: $0) }
         session.durationOf = { library.track($0)?.duration ?? 0 }
         session.state.crossfade = UserDefaults.standard.object(forKey: "crossfade") as? Double ?? 0
+        SoundTuning.shared.pauseMusic = { session.perform(Command(action: "pause")) }
         let artDir = library.artDir
         ArtCache.shared.loader = { id in NSImage(contentsOf: artDir.appendingPathComponent("\(id).jpg")) }
 

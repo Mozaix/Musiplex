@@ -74,6 +74,7 @@ struct Sidebar: View {
             nav("Songs", "music.note", .songs)
             nav("Albums", "square.stack.fill", .albums)
             nav("Artists", "music.mic", .artists)
+            nav("Sound", "slider.vertical.3", .sound)
             nav("Settings", "gearshape.fill", .settings)
             Button { openWindow(id: "browser") } label: {
                 HStack(spacing: 12) {
@@ -426,6 +427,8 @@ struct MainView: View {
                 }
             case .settings:
                 SettingsView()
+            case .sound:
+                SoundView()
             case .playlist("auto-surprise"):
                 SurpriseView()
             case .playlist("auto-guess"):

@@ -205,6 +205,20 @@ body.n{background:transparent}
 .task span:nth-child(2){flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.task span:last-child{color:var(--dim);font-size:12.5px;white-space:nowrap}
 .taskday{font:600 10.5px ui-monospace,Consolas,monospace;letter-spacing:.12em;color:var(--dim);padding:12px 16px 2px}
 #notch .task{padding:3px 0;font-size:12.5px}#notch .taskday{padding:8px 0 2px;font-size:9px}
+.eq{display:flex;gap:2px;align-items:flex-start;padding:4px 0 8px}
+.eqs{display:flex;flex-direction:column;justify-content:space-between;height:160px;font-size:10px;color:var(--dim);text-align:right;padding-right:4px}
+.eqb{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:6px}
+.eqb .tr{position:relative;width:100%;height:160px;touch-action:none;cursor:ns-resize}
+.eqb .tr::before{content:"";position:absolute;left:50%;top:0;bottom:0;width:6px;margin-left:-3px;border-radius:3px;background:rgba(255,255,255,.08)}
+.eqb .tr::after{content:"";position:absolute;left:50%;top:50%;width:12px;height:1px;margin-left:-6px;background:rgba(255,255,255,.25)}
+.eqb .fill{position:absolute;left:50%;width:6px;margin-left:-3px;border-radius:3px;background:var(--grad)}
+.eqb .knob{position:absolute;left:50%;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.5)}
+.eqb span{font-size:10.5px;color:var(--dim);font-weight:600;white-space:nowrap}
+.rng{flex:1;width:100%;padding:0;background:none;accent-color:var(--accent)}
+.meter{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--dim);font-weight:700}.meter div{flex:1;height:6px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden}
+.meter i{display:block;height:100%;width:0;background:var(--grad);transition:width .1s linear}
+.ans{display:flex;gap:10px}.ans button{flex:1;padding:14px 0;border-radius:12px;background:rgba(163,138,255,.18);font-weight:700;font-size:15px}.ans button:hover{background:rgba(163,138,255,.28)}.ans button.same{background:var(--raised)}
+.chipx{display:inline-block;font-size:12px;font-weight:600;padding:4px 8px;border-radius:999px;background:var(--raised);margin:0 4px 4px 0}
 .clip{display:block;width:100%;text-align:left;padding:6px 8px;border-radius:8px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.clip:hover{background:var(--raised)}
 </style></head>
 <body>
@@ -254,6 +268,7 @@ body.n{background:transparent}
 <symbol id="i-link" viewBox="0 0 24 24"><path d="M14 3h7v7h-2V6.4l-8.3 8.3-1.4-1.4L17.6 5H14zM5 5h6v2H5v12h12v-6h2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></symbol>
 <symbol id="i-copy" viewBox="0 0 24 24"><path d="M8 3h11a2 2 0 0 1 2 2v11h-2V5H8zM5 7h11a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zm0 2v11h11V9z"/></symbol>
 <symbol id="i-cal" viewBox="0 0 24 24"><path d="M7 2h2v2h6V2h2v2h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2zM5 10v10h14V10zm2 2h4v4H7z"/></symbol>
+<symbol id="i-eq" viewBox="0 0 24 24"><path d="M5 3h2v6h2v2H7v10H5V11H3V9h2zm6 0h2v12h2v2h-2v4h-2v-4H9v-2h2zm6 0h2v4h2v2h-2v12h-2V9h-2V7h2z"/></symbol>
 <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
 </svg>
 
@@ -374,6 +389,7 @@ function handle(m) {
       serverName = m.name || host; store.set("serverName", serverName);
       noSpeaker = !!m.noSpeaker || /\((Linux|Windows)\)$/.test(serverName);
       devices = m.devices || [];
+      if (sound.enabled) fxProbe(base());
       setState(m.state); drawStatus(); loadCatalog();
       closeSheet("link"); setMsg("");
       if (local && local.version) fetch("/local/token", { cache: "no-store" }).then(r => r.json()).then(t => { if (t.version && t.version !== local.version) location.reload(); }).catch(() => {});  // updated: load the new version
@@ -576,7 +592,10 @@ function syncAudio() {
     loaded = id;
     pi = 1 - pi; const a = P();
     const at = state.position || 0, wasAt = stateAt;
-    a.src = dl ? dl.url : `${base()}/file/${id}.${(t && t.ext) || "m4a"}?t=${tok()}`;
+    const url = dl ? dl.url : `${base()}/file/${id}.${(t && t.ext) || "m4a"}?t=${tok()}`;
+    fxPrepareLoad(a, url);
+    a.src = url;
+    if (sound.enabled) fxAttach();
     a.volume = fade > 0 && !old.paused ? 0 : vol();
     a.addEventListener("loadedmetadata", () => { a.currentTime = Math.max(0, at + (state.isPlaying && linked() ? (Date.now() - wasAt) / 1000 : 0)); }, { once: true });
     if (state.isPlaying) a.play().catch(() => {});
@@ -591,6 +610,407 @@ function syncAudio() {
   if (!state.isPlaying) players.forEach(a => { if (!a.paused) a.pause(); });
 }
 setInterval(() => { if (state && cur()) { lastPos = position(); } }, 1000);
+
+// ======================================================================= Sound tab: equalizer, volume boost, balance, left–right check
+// Same features and maths as the Mac and iPhone (Shared/SoundDSP.swift). Saved on this
+// device only. Nothing is routed through Web Audio until sound tuning is first turned on,
+// so with it off the players work exactly as before.
+const SOUND_BANDS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+const SOUND_LABELS = ["32", "64", "125", "250", "500", "1K", "2K", "4K", "8K", "16K"];
+const SOUND_MAX_BOOST = 2.5;
+const SOUND_PRESETS = [
+  ["Flat", [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]], ["Bass Boost", [6, 5, 4, 2, 0, 0, 0, 0, 0, 0]], ["Bass Reducer", [-6, -5, -4, -2, 0, 0, 0, 0, 0, 0]],
+  ["Treble Boost", [0, 0, 0, 0, 0, 1, 2, 4, 5, 6]], ["Vocal", [-2, -2, -1, 0, 2, 3, 3, 2, 0, -1]], ["Loudness", [5, 4, 2, 0, -1, -1, 0, 2, 4, 5]],
+  ["Acoustic", [3, 3, 2, 1, 1, 1, 2, 2, 2, 1]], ["Rock", [4, 3, 2, 0, -1, -1, 1, 2, 3, 4]], ["Electronic", [4, 4, 2, 0, -2, 0, 1, 2, 4, 4]],
+  ["Hip-Hop", [5, 4, 2, 3, -1, -1, 1, 0, 2, 3]], ["Podcast", [-4, -3, -1, 1, 3, 4, 3, 1, -1, -3]]];
+const soundDefaults = () => ({ enabled: false, eq: Array(10).fill(0), preset: "Flat", boost: 1, balance: 0, fix: { left: [0, 0, 0], right: [0, 0, 0] }, fixOn: false });
+let sound = (() => {
+  const s = Object.assign(soundDefaults(), store.get("sound", {}));
+  if (!Array.isArray(s.eq) || s.eq.length !== 10) s.eq = Array(10).fill(0);
+  if (!s.fix || !Array.isArray(s.fix.left) || !Array.isArray(s.fix.right)) s.fix = soundDefaults().fix;
+  return s;
+})();
+function soundChange(edit) {
+  edit(sound); sound.enabled = true;
+  store.set("sound", sound); fxApply();
+}
+
+// ---- the limiter: looks 2 ms ahead and turns the level down before a loud peak arrives,
+// so volume past 100 % doesn't clip. Also runs inside the AudioWorklet (copied in as text).
+function makeLimiter(rate) {
+  const ceiling = 0.944, look = Math.max(16, Math.round(rate * 0.002)), release = 1 - Math.exp(-1 / (0.15 * rate));
+  const dl = new Float32Array(look), dr = new Float32Array(look);
+  // Lowest gain needed by any sample still in the look-ahead (a sliding-window minimum).
+  const cap = look + 2, qv = new Float64Array(cap), qi = new Float64Array(cap);
+  let qh = 0, qt = 0, n = 0, at = 0, env = 1, attackStep = 0, minEnv = 1;
+  return {
+    run(l, r, out) {
+      const peak = Math.max(Math.abs(l), Math.abs(r)), need = peak > ceiling ? ceiling / peak : 1;
+      while (qt !== qh && qv[(qt - 1 + cap) % cap] >= need) qt = (qt - 1 + cap) % cap;
+      qv[qt] = need; qi[qt] = n; qt = (qt + 1) % cap;
+      while (qi[qh] < n - look) qh = (qh + 1) % cap;
+      const target = qv[qh]; n++;
+      // Glide down so the gain is there when the peak comes out; come back up slowly.
+      if (target < env) { attackStep = Math.max(attackStep, (env - target) / look); env = Math.max(target, env - attackStep); }
+      else { attackStep = 0; env += (target - env) * release; }
+      if (env < minEnv) minEnv = env;
+      const ol = dl[at], or = dr[at]; dl[at] = l; dr[at] = r; at = at + 1 === look ? 0 : at + 1;
+      out[0] = Math.min(Math.max(ol * env, -ceiling), ceiling); out[1] = Math.min(Math.max(or * env, -ceiling), ceiling);
+    },
+    takeReduction() { const db = -20 * Math.log10(Math.max(minEnv, 1e-4)); minEnv = 1; return db; }
+  };
+}
+const LIMITER_WORKLET = `${makeLimiter.toString()}
+class MusiplexLimiter extends AudioWorkletProcessor {
+  constructor() { super(); this.lim = makeLimiter(sampleRate); this.o = [0, 0]; this.n = 0; }
+  process(inputs, outputs) {
+    const i = inputs[0], o = outputs[0]; if (!o || !o.length) return true;
+    const il = i && i[0], ir = i && (i[1] || i[0]), ol = o[0], or = o[1] || o[0], len = ol.length;
+    for (let k = 0; k < len; k++) { this.lim.run(il ? il[k] : 0, ir ? ir[k] : 0, this.o); ol[k] = this.o[0]; or[k] = this.o[1]; }
+    this.n += len; if (this.n >= sampleRate / 10) { this.n = 0; this.port.postMessage(this.lim.takeReduction()); }
+    return true;
+  }
+}
+registerProcessor("musiplex-limiter", MusiplexLimiter);`;
+
+// ---- the left–right check (same as EarCheck in SoundDSP.swift)
+const EAR_TONES = [250, 1000, 4000], EAR_MAX = 18;
+function earCheck() { return { stage: 0, offset: 0, step: 4, last: 0, answers: 0, results: [] }; }
+function earAnswer(c, a) {           // a: "left" | "same" | "right" (which side sounds louder)
+  if (c.stage >= EAR_TONES.length) return c;
+  c.answers++;
+  const finish = () => { c.results.push(c.offset); c.stage++; c.step = 4; c.last = 0; c.answers = 0; };
+  if (a === "same") { finish(); return c; }
+  const dir = a === "left" ? 1 : -1;  // left louder → the right side needs more
+  if (c.last && dir !== c.last) c.step /= 2;
+  c.last = dir;
+  c.offset = Math.min(Math.max(c.offset + dir * c.step, -EAR_MAX), EAR_MAX);
+  if (c.step < 0.75 || c.answers >= 10) finish();
+  return c;
+}
+function earVerdict(results) {
+  const avg = results.reduce((a, b) => a + b, 0) / results.length;
+  const balanced = results.every(d => Math.abs(d) < 1.5);
+  const side = balanced ? null : avg > 0 ? "right" : "left";
+  const clip = results.map(d => Math.min(Math.max(d, -EAR_MAX), EAR_MAX));
+  const fix = { left: clip.map(d => -d / 2), right: clip.map(d => d / 2) };
+  let text;
+  if (!side) text = "Both sides sound even. Nothing needs fixing.";
+  else {
+    const db = Math.abs(avg), sign = avg > 0 ? 1 : -1, low = results[0] * sign, high = results[2] * sign;
+    text = `The ${side} side is ${db < 3 ? "a little" : db < 6 ? "noticeably" : "a lot"} quieter (about ${db.toFixed(1)} dB).`;
+    if (high - low > 3) text += ` It's mostly the high notes, which is what earwax or dust in the ${side} earbud's mesh usually does. Cleaning it gently may fix it for good.`;
+    else if (low - high > 3) text += ` It's mostly the bass, which usually means the ${side} ear tip isn't sealing. Try a different tip size or reseating it.`;
+    if (db > 10) text += ` That's a big difference: the fix helps, but the ${side} speaker may be damaged.`;
+  }
+  return { results, avg, balanced, side, fix, text };
+}
+
+// ---- the Web Audio graph: players → equalizer → per-side fix + level → limiter → speakers
+const fx = { ctx: null, n: null, attached: new Map(), cors: {}, reduction: 0, why: "", tone: null, check: null, verdict: null };
+function fxGraph() {
+  if (fx.ctx) return fx.ctx;
+  if (PANEL) return null;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) { fx.why = "This browser can't process sound, so the Sound settings can't be used here."; return null; }
+  const ctx = fx.ctx = new AC({ latencyHint: "playback" });
+  const input = ctx.createGain();
+  input.channelCount = 2; input.channelCountMode = "explicit"; input.channelInterpretation = "speakers";   // mono songs → both sides
+  const eq = SOUND_BANDS.map(f => { const b = ctx.createBiquadFilter(); b.type = "peaking"; b.frequency.value = Math.min(f, ctx.sampleRate * 0.45); b.Q.value = 1.41; b.gain.value = 0; return b; });
+  let last = input; eq.forEach(b => { last.connect(b); last = b; });
+  const split = ctx.createChannelSplitter(2), merge = ctx.createChannelMerger(2);
+  last.connect(split);
+  const sides = [0, 1].map(k => {
+    const low = ctx.createBiquadFilter(); low.type = "lowshelf"; low.frequency.value = 400; low.gain.value = 0;
+    const high = ctx.createBiquadFilter(); high.type = "highshelf"; high.frequency.value = 2500; high.gain.value = 0;
+    const gain = ctx.createGain();
+    split.connect(low, k); low.connect(high); high.connect(gain); gain.connect(merge, 0, k);
+    return { low, high, gain };
+  });
+  // Limiter: the AudioWorklet one where it's available, the built-in compressor otherwise.
+  const comp = ctx.createDynamicsCompressor();
+  comp.knee.value = 0; comp.ratio.value = 20; comp.attack.value = 0.002; comp.release.value = 0.15; comp.threshold.value = -1.5;
+  const out = ctx.createGain();
+  merge.connect(comp); comp.connect(out); out.connect(ctx.destination);
+  const msplit = ctx.createChannelSplitter(2), meters = [ctx.createAnalyser(), ctx.createAnalyser()];
+  out.connect(msplit); meters.forEach((m, k) => { m.fftSize = 1024; msplit.connect(m, k); });
+  fx.n = { input, eq, sides, comp, merge, out, meters, buf: new Float32Array(1024) };
+  if (ctx.audioWorklet && window.Blob && window.URL) {
+    const url = URL.createObjectURL(new Blob([LIMITER_WORKLET], { type: "application/javascript" }));
+    ctx.audioWorklet.addModule(url).then(() => {
+      const lim = new AudioWorkletNode(ctx, "musiplex-limiter", { outputChannelCount: [2] });
+      lim.port.onmessage = e => { fx.reduction = Math.max(fx.reduction, e.data || 0); };
+      merge.disconnect(); merge.connect(lim); lim.connect(out); comp.disconnect();
+      fx.n.lim = lim;
+    }).catch(() => {}).finally(() => URL.revokeObjectURL(url));
+  }
+  if (sinkId && ctx.setSinkId) ctx.setSinkId(sinkId).catch(() => {});
+  ctx.onstatechange = () => fxAttach();
+  // Browsers start sound only after a click or key press: resume then.
+  const wake = () => { if (ctx.state !== "running") ctx.resume().then(fxAttach).catch(() => {}); };
+  ["pointerdown", "keydown", "touchend"].forEach(ev => addEventListener(ev, wake, { capture: true }));
+  wake();
+  fxApply();
+  return ctx;
+}
+// Can this player's sound be processed? Web Audio hears only silence from a song it isn't
+// allowed to read: song files from another address need the server's permission (CORS),
+// and on Android the downloaded files need the app's file access. So nothing is routed
+// through the effects until everything the players may load is known to be readable.
+function fxReadable(a) {
+  const src = a.currentSrc || a.src; if (!src) return false;
+  if (/^file:/i.test(src)) return fx.fileOK === true;
+  let o; try { o = new URL(src, location.href).origin; } catch { return false; }
+  if (o === location.origin && o !== "null") return true;
+  return a.crossOrigin === "anonymous";
+}
+function fxProbe(origin) {           // does the server allow it? (/ping answers with CORS)
+  if (!origin || (origin === location.origin && origin !== "null") || fx.cors[origin] !== undefined) return;
+  fx.cors[origin] = null;
+  fetch(`${origin}/ping`, { mode: "cors", cache: "no-store" }).then(r => { fx.cors[origin] = r.ok; }, () => { fx.cors[origin] = false; })
+    .then(() => { fxAttach(); if (route.v === "sound") render(); });
+}
+function fxProbeFiles() {            // Android: may this page read the downloaded songs?
+  if (fx.fileOK !== undefined) return;
+  fx.fileOK = null;
+  const done = ok => { fx.fileOK = ok; fxAttach(); if (route.v === "sound") render(); };
+  try { const x = new XMLHttpRequest(); x.open("GET", location.href); x.onload = () => done(true); x.onerror = () => done(false); x.send(); } catch { done(false); }
+}
+const fxServer = () => linked() && wsHost ? base() : null;
+function fxBlocked() {               // "" when ready, null while still finding out, else why not
+  if (ANDROID && /^file:/i.test(location.href)) {
+    fxProbeFiles();
+    if (fx.fileOK !== true) return fx.fileOK === false ? "The Sound settings can't reach this phone's downloaded songs." : null;
+  }
+  const so = fxServer();
+  if (so && !(so === location.origin && so !== "null")) {
+    fxProbe(so);
+    if (fx.cors[so] !== true) return fx.cors[so] === false ? "Update Musiplex on your server to use the Sound settings while streaming from it." : null;
+  }
+  return "";
+}
+// Called just before a player loads a song: ask for the server's permission when it has it.
+function fxPrepareLoad(a, url) {
+  if (PANEL) return;
+  if (/^file:/i.test(url)) { a.removeAttribute("crossorigin"); return; }
+  let o; try { o = new URL(url, location.href).origin; } catch { return; }
+  const want = !(o === location.origin && o !== "null") && (sound.enabled || fx.attached.has(a));
+  if (want) fxProbe(o);
+  if (want && fx.cors[o]) a.crossOrigin = "anonymous"; else a.removeAttribute("crossorigin");
+}
+// Reload the song with permission to read it, at the same spot (turning tuning on mid-song).
+function fxReload(a) {
+  const src = a.currentSrc || a.src; if (!src || /^file:/i.test(src)) return false;
+  let o; try { o = new URL(src, location.href).origin; } catch { return false; }
+  if (!fx.cors[o]) return false;
+  const at = a.currentTime, playing = !a.paused;
+  a.crossOrigin = "anonymous"; a.src = src;
+  a.addEventListener("loadedmetadata", () => { a.currentTime = at; }, { once: true });
+  if (playing) a.play().catch(() => {});
+  return true;
+}
+function fxAttach() {
+  if (!sound.enabled || PANEL) return;
+  const blocked = fxBlocked();
+  if (blocked !== "") { fx.why = blocked || ""; return; }
+  const ctx = fxGraph(); if (!ctx || ctx.state !== "running") return;
+  for (const a of players) {
+    if (fx.attached.has(a) || !(a.currentSrc || a.src)) continue;
+    if (!fxReadable(a) && !fxReload(a)) continue;
+    try { const src = ctx.createMediaElementSource(a); src.connect(fx.n.input); fx.attached.set(a, src); } catch {}
+  }
+  fx.why = "";
+}
+function fxApply() {
+  if (sound.enabled) fxAttach();
+  const n = fx.n, ctx = fx.ctx; if (!n) return;
+  const on = sound.enabled, t = ctx.currentTime, set = (p, v) => p.setTargetAtTime(v, t, 0.03);
+  const lift = on ? Math.max(0, ...sound.eq) : 0, pre = Math.pow(10, -0.5 * lift / 20);
+  set(n.input.gain, on ? pre * Math.min(Math.max(sound.boost, 0), SOUND_MAX_BOOST) : 1);
+  n.eq.forEach((b, i) => set(b.gain, on ? sound.eq[i] || 0 : 0));
+  const b = Math.min(Math.max(sound.balance, -1), 1);
+  [sound.fix.left, sound.fix.right].forEach((ear, k) => {
+    const fixed = on && sound.fixOn && ear.length === 3, s = n.sides[k];
+    set(s.low.gain, fixed ? ear[0] - ear[1] : 0); set(s.high.gain, fixed ? ear[2] - ear[1] : 0);
+    const level = (fixed ? Math.pow(10, ear[1] / 20) : 1) * (on ? (k === 0 ? (b > 0 ? 1 - b : 1) : (b < 0 ? 1 + b : 1)) : 1);
+    set(s.gain.gain, level);
+  });
+  // The fallback compressor only works as a limiter while tuning is on.
+  n.comp.ratio.value = on ? 20 : 1; n.comp.threshold.value = on ? -1.5 : 0;
+}
+function fxMeters() {
+  const n = fx.n; if (!n || !fx.attached.size) return { left: 0, right: 0, limiting: 0 };
+  const rms = m => { m.getFloatTimeDomainData(n.buf); let s = 0; for (const v of n.buf) s += v * v; return Math.sqrt(s / n.buf.length); };
+  const lim = n.lim ? fx.reduction : -(n.comp.reduction.value !== undefined ? n.comp.reduction.value : n.comp.reduction || 0);
+  fx.reduction = 0;
+  return { left: rms(n.meters[0]), right: rms(n.meters[1]), limiting: Math.max(0, lim) };
+}
+
+// ---- test tone for the left–right check: left, right, left, right… (bypasses the settings)
+function toneStart() {
+  const ctx = fxGraph(); if (!ctx) return toast("This browser can't play the test tone.");
+  ctx.resume().catch(() => {});
+  toneStop();
+  const osc = ctx.createOscillator(), merge = ctx.createChannelMerger(2), gl = ctx.createGain(), gr = ctx.createGain();
+  gl.gain.value = 0; gr.gain.value = 0;
+  osc.connect(gl); osc.connect(gr); gl.connect(merge, 0, 0); gr.connect(merge, 0, 1); merge.connect(ctx.destination);
+  osc.start();
+  const tone = fx.tone = { osc, merge, gl, gr, next: ctx.currentTime + 0.1 };
+  const pulse = (g, at, level) => { g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(level, at + 0.015); g.gain.setValueAtTime(level, at + 0.335); g.gain.linearRampToValueAtTime(0, at + 0.35); };
+  const schedule = () => {
+    if (fx.tone !== tone || !fx.check) return;
+    const c = fx.check, base = 0.05;   // about −26 dBFS
+    osc.frequency.setValueAtTime(EAR_TONES[Math.min(c.stage, 2)], ctx.currentTime);
+    while (tone.next < ctx.currentTime + 1.2) {
+      pulse(gl, tone.next, base * Math.pow(10, (-c.offset / 2) / 20));
+      pulse(gr, tone.next + 0.5, base * Math.pow(10, (c.offset / 2) / 20));
+      tone.next += 1;
+    }
+  };
+  tone.reschedule = () => {   // new level: drop what's queued, start the next cycle cleanly
+    [gl, gr].forEach(g => { g.gain.cancelScheduledValues(ctx.currentTime); g.gain.setTargetAtTime(0, ctx.currentTime, 0.01); });
+    tone.next = ctx.currentTime + 0.25; schedule();
+  };
+  tone.timer = setInterval(schedule, 400); schedule();
+}
+function toneStop() {
+  const t = fx.tone; if (!t) return; fx.tone = null;
+  clearInterval(t.timer);
+  try { t.osc.stop(); t.osc.disconnect(); t.merge.disconnect(); } catch {}
+}
+function checkStart() {
+  if (state && state.isPlaying) command("pause");
+  fx.verdict = null; fx.check = earCheck(); toneStart(); render();
+}
+function checkAnswer(a) {
+  const c = fx.check; if (!c) return;
+  earAnswer(c, a);
+  if (c.stage >= EAR_TONES.length) { fx.check = null; toneStop(); fx.verdict = earVerdict(c.results); }
+  if (fx.tone && fx.tone.reschedule) fx.tone.reschedule();
+  render();
+}
+function checkStop() { fx.check = null; toneStop(); }
+
+// ---- the Sound page
+function viewSound(c) {
+  if (!wide()) c.appendChild(h(`<div style="height:4px"></div>`));
+  title(c, "Sound");
+  const s = sound;
+  const top = card(c, "eq", "Sound tuning");
+  const tog = toggleRow(s.enabled ? `On for music playing on this ${myWord}.` : "Off: music plays untouched.", s.enabled, v => {
+    sound.enabled = v; store.set("sound", sound); fxApply(); render();
+  }, "Changing anything below turns it on.");
+  tog.id = "sndtog"; top.appendChild(tog);
+  if (s.enabled && fx.ctx && fx.ctx.state !== "running") top.appendChild(h(`<div class="note">Click or tap anywhere to start the sound settings.</div>`));
+  if (s.enabled && fx.why) top.appendChild(h(`<div class="note">${esc(fx.why)}</div>`));
+  if (linked() && state && state.activeDevice && state.activeDevice !== deviceID)
+    top.appendChild(h(`<div class="note">Music is playing on ${esc(nameOf(state.activeDevice))} right now. These settings apply when it plays on this ${myWord}.</div>`));
+
+  // Equalizer
+  const e = card(c, "eq", "Equalizer");
+  const bar = h(`<div style="display:flex;gap:10px;align-items:center;margin-bottom:8px"><select id="snd-preset">${SOUND_PRESETS.map(p => `<option>${p[0]}</option>`).join("")}<option disabled>Custom</option></select><span style="flex:1"></span><button class="btn small">Flat</button></div>`);
+  const sel = bar.querySelector("select"); sel.value = s.preset;
+  sel.onchange = () => { const p = SOUND_PRESETS.find(x => x[0] === sel.value); if (p) { soundChange(x => { x.eq = p[1].slice(); x.preset = p[0]; }); render(); } };
+  bar.querySelector("button").onclick = () => { soundChange(x => { x.eq = Array(10).fill(0); x.preset = "Flat"; }); render(); };
+  e.appendChild(bar);
+  const eq = h(`<div class="eq"><div class="eqs"><span>+12</span><span>0</span><span>−12</span></div></div>`);
+  SOUND_BANDS.forEach((_, i) => eq.appendChild(eqBar(i, sel)));
+  e.appendChild(eq);
+  e.appendChild(h(`<div class="note">Drag a bar up or down. Boosting bands lowers the overall level a little to leave room, so loud songs stay clean.</div>`));
+
+  // Volume boost
+  const b = card(c, "speaker", "Volume Boost");
+  const boost = h(`<div><div class="vol" style="color:var(--dim)">${icon("speaker")}<input class="rng" type="range" min="100" max="${SOUND_MAX_BOOST * 100}" step="5"><b style="min-width:52px;text-align:right;color:#fff;font-variant-numeric:tabular-nums"></b></div>
+    <div class="note" id="snd-lim"></div><div class="note" id="snd-warn"></div></div>`);
+  const br = boost.querySelector("input"), bl = boost.querySelector("b");
+  const showBoost = () => { bl.textContent = `${Math.round(sound.boost * 100)} %`; boost.querySelector("#snd-warn").textContent = sound.boost > 1 ? "Loud sound for a long time can hurt your hearing. Turn the boost back down when you don't need it." : ""; };
+  br.value = Math.round(s.boost * 100); showBoost();
+  br.oninput = () => { soundChange(x => { x.boost = +br.value / 100; }); showBoost(); syncToggle(); };
+  b.appendChild(boost);
+
+  // Balance
+  const l = card(c, "head", "Left / Right Balance");
+  const bal = h(`<div><div class="vol"><b>L</b><input class="rng" type="range" min="-100" max="100" step="2"><b>R</b></div>
+    <div style="display:flex;align-items:center;gap:10px;margin:6px 0 10px"><span class="note" style="flex:1;margin:0"></span><button class="btn small">Centre</button></div>
+    <div class="meter">L<div><i id="snd-ml"></i></div></div><div class="meter" style="margin-top:6px">R<div><i id="snd-mr"></i></div></div></div>`);
+  const rr = bal.querySelector("input"), rt = bal.querySelector(".note");
+  const showBal = () => { const v = sound.balance, p = Math.round(Math.abs(v) * 100); rt.textContent = !v ? "Both sides at the same level." : v > 0 ? `Right louder: left side turned down ${p} %.` : `Left louder: right side turned down ${p} %.`; };
+  rr.value = Math.round(s.balance * 100); showBal();
+  rr.oninput = () => { let v = +rr.value / 100; if (Math.abs(v) < 0.04) v = 0; soundChange(x => { x.balance = v; }); showBal(); syncToggle(); };
+  bal.querySelector("button").onclick = () => { rr.value = 0; soundChange(x => { x.balance = 0; }); showBal(); syncToggle(); };
+  l.appendChild(bal);
+
+  // Left–right check
+  const k = card(c, "head", "Left–Right Check");
+  if (fx.check) {
+    const ck = fx.check;
+    const run = h(`<div><div class="kv"><span><b style="color:#fff">Tone ${ck.stage + 1} of 3</b> · ${["low", "middle", "high"][ck.stage]} pitch</span><button class="btn small">Stop</button></div>
+      <h3 style="margin:10px 0 12px;font-size:18px">Which side sounds louder?</h3>
+      <div class="ans"><button data-a="left">Left</button><button data-a="same" class="same">Same</button><button data-a="right">Right</button></div>
+      <div class="note" style="margin-top:10px">Keep your volume where you normally listen. If you can't tell, choose Same.</div></div>`);
+    run.querySelector(".kv button").onclick = () => { checkStop(); render(); };
+    run.querySelectorAll(".ans button").forEach(x => x.onclick = () => checkAnswer(x.dataset.a));
+    k.appendChild(run);
+  } else if (fx.verdict) {
+    const v = fx.verdict;
+    const res = h(`<div><div style="font-size:14.5px;margin-bottom:10px">${esc(v.text)}</div>
+      <div>${v.results.map((d, i) => `<span class="chipx">${["Low", "Middle", "High"][i]}: ${Math.abs(d) < 0.25 ? "even" : `${d > 0 ? "R" : "L"} ${Math.abs(d).toFixed(1)} dB`}</span>`).join("")}</div>
+      <div class="btns" style="padding:10px 0 0">${v.balanced ? "" : `<button class="btn primary" data-b="fix">${icon("wand")}Fix It</button>`}<button class="btn" data-b="no">${v.balanced ? "Done" : "Not Now"}</button><button class="btn" data-b="again">Check Again</button></div></div>`);
+    res.querySelectorAll("[data-b]").forEach(x => x.onclick = () => {
+      if (x.dataset.b === "fix") { soundChange(z => { z.fix = v.fix; z.fixOn = true; }); toast("Fixed: both sides should sound even now."); }
+      if (x.dataset.b === "again") return checkStart();
+      fx.verdict = null; render();
+    });
+    k.appendChild(res);
+  } else {
+    const where = ANDROID ? "Also worth checking: your phone's Settings › Accessibility › Audio balance."
+      : /Windows/i.test(navigator.userAgent) ? "Also worth checking: Windows Settings › System › Sound › your speakers or headphones › Left and Right channel."
+      : "Also worth checking: your computer's sound settings for a left–right balance.";
+    const intro = h(`<div><div style="font-size:14.5px;color:var(--dim)">Finds out if one side of your headphones or speakers is quieter. A soft tone switches between left and right at three pitches. Tell it which side sounds louder until they match. Then it can fix the difference in one click. Music pauses while it runs.</div>
+      <div class="note" style="margin:8px 0 12px">${esc(where)}</div><button class="btn primary" style="flex:none">${icon("play")}Check Left and Right</button></div>`);
+    intro.querySelector("button").onclick = checkStart;
+    k.appendChild(intro);
+  }
+  const f = s.fix, fixed = f.left.concat(f.right).some(x => Math.abs(x) >= 0.05);
+  if (fixed || s.fixOn) {
+    const side = (n, v) => `${n} ${v[1] >= 0 ? "+" : "−"}${Math.abs(v[1]).toFixed(1)} dB`;
+    k.appendChild(h(`<hr style="border:0;border-top:1px solid var(--line);margin:12px 0 4px">`));
+    k.appendChild(toggleRow("Left–right fix", s.fixOn, v => { soundChange(x => { x.fixOn = v; }); syncToggle(); },
+      `${side("Left", f.left)}, ${side("Right", f.right)} (lows and highs adjusted separately).`));
+  }
+  if (!wide()) c.appendChild(h(`<div style="padding:0 16px 12px"><button class="btn red" id="snd-reset">Reset All Sound Settings</button></div>`));
+  else c.appendChild(h(`<div class="btns"><button class="btn red" id="snd-reset" style="flex:none">Reset All Sound Settings</button></div>`));
+  $("snd-reset").onclick = () => { const on = sound.enabled; sound = soundDefaults(); sound.enabled = on; store.set("sound", sound); fxApply(); render(); };
+  soundMeters();
+}
+function syncToggle() { const t = document.querySelector("#sndtog .toggle"); if (t) t.classList.toggle("yes", sound.enabled); }
+function eqBar(i, sel) {
+  const el = h(`<div class="eqb"><div class="tr"><i class="fill"></i><i class="knob"></i></div><span>${SOUND_LABELS[i]}</span></div>`);
+  const tr = el.firstChild, fill = tr.children[0], knob = tr.children[1];
+  const draw = () => { const y = (12 - sound.eq[i]) / 24 * 100; knob.style.top = y + "%"; fill.style.top = Math.min(y, 50) + "%"; fill.style.height = `max(2px, ${Math.abs(y - 50)}%)`; };
+  const setFrom = ev => {
+    const r = tr.getBoundingClientRect(), k = Math.min(Math.max((ev.clientY - r.top) / r.height, 0), 1), v = Math.round((12 - k * 24) * 2) / 2;
+    if (v === sound.eq[i] && sound.enabled) return;
+    soundChange(x => { x.eq[i] = v; const p = SOUND_PRESETS.find(q => q[1].every((g, j) => g === x.eq[j])); x.preset = p ? p[0] : "Custom"; });
+    draw(); sel.value = sound.preset; syncToggle();
+  };
+  tr.onpointerdown = ev => { ev.preventDefault(); try { tr.setPointerCapture(ev.pointerId); } catch {} setFrom(ev); tr.onpointermove = setFrom; };
+  tr.onpointerup = tr.onpointercancel = () => { tr.onpointermove = null; };
+  draw();
+  return el;
+}
+let soundMeterTimer = null;
+function soundMeters() {
+  clearInterval(soundMeterTimer);
+  soundMeterTimer = setInterval(() => {
+    const ml = $("snd-ml"), mr = $("snd-mr"), lim = $("snd-lim");
+    if (!ml) { clearInterval(soundMeterTimer); return; }
+    const m = fxMeters(), w = v => Math.min(Math.max((20 * Math.log10(Math.max(v, 1e-5)) + 60) / 60, 0), 1) * 100 + "%";
+    ml.style.width = w(m.left); mr.style.width = w(m.right);
+    if (lim) lim.textContent = m.limiting > 0.5 ? `Limiter is evening out peaks (${m.limiting.toFixed(1)} dB), so it stays clean.` : "Past 100 %, a limiter catches loud peaks instead of letting them crackle.";
+  }, 100);
+}
+
 
 // Native lock-screen player, widgets and notification (Android).
 let npAt = 0;
@@ -646,6 +1066,7 @@ async function outputs() {
 async function setOutput(id) {
   sinkId = id; store.set("sinkId", id);
   for (const a of players) if (a.setSinkId) await a.setSinkId(id).catch(() => {});
+  if (fx.ctx && fx.ctx.setSinkId) await fx.ctx.setSinkId(id).catch(() => {});
   if (state && state.activeDevice !== deviceID) pickDevice(deviceID);
   drawPlayer();
 }
@@ -809,15 +1230,16 @@ function render() {
   const c = $("content"); if (!c) return;
   c.innerHTML = "";
   if ($("phone")) {
-    const tabbed = ["songs", "albums", "playlists", "offline", "history", "calendar"].includes(route.v);
+    const tabbed = ["songs", "albums", "playlists", "offline", "history", "calendar", "sound"].includes(route.v);
     $("seg").classList.toggle("hidden", !tabbed);
-    $("searchbox").classList.toggle("hidden", !tabbed || route.v === "playlists" || route.v === "history" || route.v === "calendar");
+    $("searchbox").classList.toggle("hidden", !tabbed || ["playlists", "history", "calendar", "sound"].includes(route.v));
     document.querySelectorAll("#seg button").forEach(x => x.classList.toggle("on", x.dataset.tab === route.v));
   }
+  if (route.v !== "sound" && fx.check) checkStop();   // left the Sound page mid-check: stop the tone
   const q = query.trim().toLowerCase();
   if (wide() && q) return viewSearch(c, q);
   const V = { home: viewHome, songs: viewSongs, albums: viewAlbums, artists: viewArtists, playlists: viewPlaylists, offline: viewOffline,
-    history: viewHistory, settings: viewSettings, list: viewList, surprise: viewSurprise, calendar: viewCalendar }[route.v] || viewSongs;
+    history: viewHistory, settings: viewSettings, list: viewList, surprise: viewSurprise, calendar: viewCalendar, sound: viewSound }[route.v] || viewSongs;
   V(c, q);
 }
 function title(c, t, n) { if (wide()) c.appendChild(h(`<h1>${esc(t)}${n != null ? ` <small>${n}</small>` : ""}</h1>`)); }
@@ -1290,7 +1712,7 @@ function buildPhone() {
   $("root").innerHTML = `
   <div id="phone">
     <header><h1>Musiplex</h1><button class="status" id="status"><i class="statusdot"></i><span class="statuslabel">Searching…</span></button><button class="gear" id="gear">${icon("gear")}</button></header>
-    <div class="seg" id="seg"><button data-tab="songs">Songs</button><button data-tab="albums">Albums</button><button data-tab="playlists">Playlists</button>${ANDROID ? `<button data-tab="offline">Offline</button>` : ""}<button data-tab="history">History</button><button data-tab="calendar">${icon("cal")}</button></div>
+    <div class="seg" id="seg"><button data-tab="songs">Songs</button><button data-tab="albums">Albums</button><button data-tab="playlists">Playlists</button>${ANDROID ? `<button data-tab="offline">Offline</button>` : ""}<button data-tab="history">History</button><button data-tab="calendar">${icon("cal")}</button><button data-tab="sound" title="Sound">EQ</button></div>
     <div class="search" id="searchbox">${icon("search")}<input id="search" placeholder="Search" type="search" autocomplete="off"></div>
     <div id="content"></div>
   </div>
@@ -1356,7 +1778,7 @@ function buildDesk() {
 }
 function drawSidebar() {
   const s = $("sidebar"); if (!s) return;
-  const navs = [["home", "Home", "home"], ["songs", "Songs", "note"], ["albums", "Albums", "stack"], ["artists", "Artists", "mic"], ["settings", "Settings", "gear"]];
+  const navs = [["home", "Home", "home"], ["songs", "Songs", "note"], ["albums", "Albums", "stack"], ["artists", "Artists", "mic"], ["sound", "Sound", "eq"], ["settings", "Settings", "gear"]];
   const guess = (catalog.playlists || []).find(p => p.id === "auto-guess");
   s.innerHTML = `<div class="logo"><b>${icon("note")}</b>Musiplex</div>
     <div class="search">${icon("search")}<input id="dsearch" placeholder="Search" type="search" autocomplete="off"></div>

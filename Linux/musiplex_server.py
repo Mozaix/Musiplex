@@ -1488,6 +1488,13 @@ class Server:
     async def run(self):
         self.client = ClientSession(timeout=ClientTimeout(total=None, connect=4, sock_read=30))
         http = web.Application(client_max_size=1 << 30)   # file box uploads
+
+        async def allow_player(request, response):
+            # /ping, artwork and songs may be read by the Musiplex page on other devices (its
+            # Sound tab processes the music, which needs CORS). Everything else stays same-origin.
+            if request.path == "/ping" or request.path.startswith(("/file/", "/art/")):
+                response.headers["Access-Control-Allow-Origin"] = "*"
+        http.on_response_prepare.append(allow_player)
         http.router.add_get("/ping", self.ping)
         http.router.add_get("/catalog", self.catalog)
         http.router.add_get("/art/{id}", self.art)

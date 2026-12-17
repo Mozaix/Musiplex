@@ -86,6 +86,9 @@ public class MainActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         s.setAllowFileAccess(true);   // downloaded songs play from the app's own storage
+        // The Sound tab (equalizer, boost, balance) processes the music with Web Audio, which
+        // needs the page to be allowed to read the downloaded files it plays.
+        s.setAllowFileAccessFromFileURLs(true);
         web.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {

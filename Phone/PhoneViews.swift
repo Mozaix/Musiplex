@@ -18,14 +18,20 @@ struct MusiplexPhoneApp: App {
 }
 
 enum PhoneTab: String, CaseIterable, Identifiable {
-    case songs = "Songs", albums = "Albums", playlists = "Playlists", downloaded = "Downloaded", history = "History", focus = "Focus"
+    case songs = "Songs", albums = "Albums", playlists = "Playlists", downloaded = "Downloaded", history = "History", focus = "Focus", sound = "Sound"
     var id: String { rawValue }
 
-    /// Short enough for five tabs on an iPhone; the iPad has room for the full word.
+    /// Short enough for all the tabs on an iPhone; the iPad has room for the full word.
     var label: String {
-        if self == .downloaded, UIDevice.current.userInterfaceIdiom == .phone { return "Offline" }
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            if self == .downloaded { return "Offline" }
+            if self == .sound { return "EQ" }
+        }
         return rawValue
     }
+
+    /// Tabs without the search field and the download banner.
+    var isTool: Bool { self == .history || self == .focus || self == .sound }
 }
 
 enum PhoneRoute: Hashable {
@@ -74,7 +80,7 @@ struct PhoneRoot: View {
                     .pickerStyle(.segmented)
                     .padding(.horizontal, 16).padding(.bottom, 12)
 
-                    if tab != .playlists, tab != .history, tab != .focus {
+                    if tab != .playlists, !tab.isTool {
                         HStack(spacing: 8) {
                             Image(systemName: "magnifyingglass").foregroundStyle(Theme.dim)
                             TextField("Search", text: $search).autocorrectionDisabled()
@@ -84,7 +90,7 @@ struct PhoneRoot: View {
                         .padding(.horizontal, 16).padding(.bottom, 10)
                     }
 
-                    if tab != .downloaded, tab != .history, tab != .focus { DownloadAllBanner() }
+                    if tab != .downloaded, !tab.isTool { DownloadAllBanner() }
 
                     content
                 }
@@ -262,6 +268,8 @@ struct PhoneRoot: View {
             HistoryList()
         case .focus:
             FocusPanel()
+        case .sound:
+            SoundView(showsTitle: false).padding(.horizontal, 16)
         }
     }
 

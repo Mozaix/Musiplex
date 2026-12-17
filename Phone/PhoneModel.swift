@@ -131,6 +131,7 @@ final class PhoneModel {
         session.durationOf = { [unowned self] in track($0)?.duration ?? 0 }
         nowPlaying = NowPlayingBridge { [unowned self] in send($0) }
         LiveControl.handler = { [unowned self] in send(Command(action: $0)) }
+        SoundTuning.shared.pauseMusic = { [unowned self] in send(Command(action: "pause")) }
         WidgetPlay.handler = { [unowned self] mode in
             await readyForSiri()
             if mode == "last" { playLastAlbum() } else { startSurprise() }

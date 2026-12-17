@@ -20,6 +20,11 @@ final class PlayerCore {
     var crossfade: Double = 0
     private(set) var loadedID: String?
 
+    init() { SoundTuning.shared.register(self) }
+
+    /// Songs loaded in either player (for the Sound tab to switch its effects on or off).
+    var items: [AVPlayerItem] { players.compactMap(\.currentItem) }
+
     var position: Double {
         let t = player.currentTime().seconds
         return t.isFinite ? max(0, t) : 0
@@ -52,6 +57,7 @@ final class PlayerCore {
         nearEnd = nil
 
         let item = AVPlayerItem(url: url)
+        SoundTuning.shared.prepare(item)   // equalizer, volume boost, balance, ear fix
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
         ) { [weak self] _ in

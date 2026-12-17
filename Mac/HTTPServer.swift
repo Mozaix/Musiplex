@@ -122,7 +122,9 @@ final class HTTPServer: @unchecked Sendable {
             range = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
         }
         let path = comps.path
-        if path == "/ping" { return respond(conn, 200, "OK", body: Data("musiplex".utf8)) }
+        // /ping, artwork and songs may be read by the Musiplex page on Windows, Linux and Android
+        // (its Sound tab processes the music, which needs CORS). Everything else stays same-origin.
+        if path == "/ping" { return respond(conn, 200, "OK", body: Data("musiplex".utf8), cors: true) }
 
         // Workload on this Mac: where to sync (no PIN), the task list, and the Toddle link.
         if path.hasPrefix("/local/") {
@@ -195,8 +197,9 @@ final class HTTPServer: @unchecked Sendable {
     }
 
     private func respond(_ conn: NWConnection, _ code: Int, _ reason: String,
-                         type: String = "text/plain", body: Data = Data()) {
-        var out = Data("HTTP/1.1 \(code) \(reason)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8)
+                         type: String = "text/plain", body: Data = Data(), cors: Bool = false) {
+        let allow = cors ? "Access-Control-Allow-Origin: *\r\n" : ""
+        var out = Data("HTTP/1.1 \(code) \(reason)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\n\(allow)Connection: close\r\n\r\n".utf8)
         out.append(body)
         conn.send(content: out, contentContext: .finalMessage, isComplete: true,
                   completion: .contentProcessed { _ in conn.cancel() })
@@ -226,7 +229,7 @@ final class HTTPServer: @unchecked Sendable {
             }
         }
         let length = max(0, end - start + 1)
-        var head = "HTTP/1.1 \(partial ? "206 Partial Content" : "200 OK")\r\nContent-Type: \(type)\r\nContent-Length: \(length)\r\nAccept-Ranges: bytes\r\nConnection: close\r\n"
+        var head = "HTTP/1.1 \(partial ? "206 Partial Content" : "200 OK")\r\nContent-Type: \(type)\r\nContent-Length: \(length)\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n"
         if partial { head += "Content-Range: bytes \(start)-\(end)/\(size)\r\n" }
         head += "\r\n"
         try? handle.seek(toOffset: UInt64(start))

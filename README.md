@@ -232,6 +232,21 @@ You can't merge Bluetooth and Wi‑Fi into one faster connection: Bluetooth adds
 - **Controls:** play, pause and skip are sent immediately. When the phone is the speaker, it pauses on its own without waiting for the Mac.
 - **Bluetooth headphones:** headphones on the Mac add about 0.2–0.3 s of delay of their own.
 
+## Sound (equalizer, boost, balance)
+
+**Sound** in the Mac sidebar, the **EQ** tab on iPhone, iPad and Android phones, and **Sound** in the Windows and Linux window. Each device keeps its own settings, because each has its own speakers and headphones. They apply to music playing on that device.
+
+- **Equalizer:** ten bands (32 Hz – 16 kHz, ±12 dB) and presets (Bass Boost, Vocal, Loudness, Podcast…).
+- **Volume boost:** up to 250 %. A look-ahead limiter turns loud peaks down just before they arrive, so the music gets louder without clipping or crackling.
+- **Left / right balance:** a slider for which side plays louder, with live level meters for each side.
+- **Left–right check:** finds out whether one side of your headphones or speakers is quieter.
+  - A soft tone switches between left and right at a low, middle and high pitch.
+  - You say which side sounds louder. It homes in on the point where both sound the same, using big steps first and smaller ones each time your answer flips.
+  - It tells you which side is quieter and by how much. If it's mostly the high notes, that's usually earwax or dust in the earbud's mesh. If it's mostly the bass, the ear tip usually isn't sealing.
+  - **Fix It** applies the correction in one click: half the difference up on the quiet side, half down on the loud side, with the lows and highs adjusted separately. On a Mac it also centres the system balance if it was off.
+- With **Sound tuning** off, music plays untouched.
+- On Windows, Linux and Android, the Sound tab needs a server from this version or newer when streaming, because the server has to allow the page to process its songs.
+
 ## Notch
 
 - **Layout:** tabs sit either side of the camera, with the battery on the right.
