@@ -154,7 +154,10 @@ function Start-Blocking {
             $fw = @($s.Ips + $found | Select-Object -Unique)
             if (($fw -join ',') -cne $lastFw) { Set-FirewallBlock $fw; $lastFw = $fw -join ',' }
             Close-Apps $s.Apps
-        } catch { $last = $null }                # try again in a moment
+        } catch {                                # say why, and try again in a moment
+            $last = $null
+            try { [IO.File]::WriteAllText((Join-Path $Home_ 'last-error.txt'), "$(Get-Date -Format s) $($_ | Out-String)") } catch { }
+        }
         Start-Sleep -Seconds 2
     }
 }

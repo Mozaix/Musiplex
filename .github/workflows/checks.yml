@@ -49,7 +49,7 @@ jobs:
         run: |
           set -eux
           mkdir -p ~/.local/share/applications /tmp/apps
-          cp /usr/bin/sleep /tmp/apps/testapp
+          echo 'unsigned sleep(unsigned); int main(void){ sleep(60); return 0; }' | cc -x c -o /tmp/apps/testapp -
           printf '[Desktop Entry]\nType=Application\nName=Test App\nExec=/tmp/apps/testapp %%U\n' > ~/.local/share/applications/test-app.desktop
           cat > /tmp/apps/t.py <<'P'
           import asyncio, subprocess, sys, tempfile, time
@@ -100,7 +100,7 @@ jobs:
           $list = "$env:APPDATA\Musiplex\focus-block.txt"; New-Item -ItemType Directory -Force (Split-Path $list) | Out-Null
           $hosts_ = "$env:SystemRoot\System32\drivers\etc\hosts"
           function Put($t) { [IO.File]::WriteAllText("$list.tmp", $t); Move-Item "$list.tmp" $list -Force }
-          function Until_($what, $test) { foreach ($i in 1..60) { if (& $test) { Write-Host "ok: $what"; return }; Start-Sleep -Milliseconds 500 }; Get-Content $hosts_ | Write-Host; throw "FAILED: $what" }
+          function Until_($what, $test) { foreach ($i in 1..60) { if (& $test) { Write-Host "ok: $what"; return }; Start-Sleep -Milliseconds 500 }; Get-Content $hosts_, "$env:ProgramFiles\Musiplex Focus\last-error.txt" -ErrorAction SilentlyContinue | Write-Host; Get-NetFirewallRule -Group 'Musiplex Focus' -ErrorAction SilentlyContinue | Out-String | Write-Host; throw "FAILED: $what" }
           function Opens($u) { & curl.exe -sS -m 10 -o NUL $u 2>&1 | Out-Null; $LASTEXITCODE -eq 0 }
           function Blocked { [bool]((Get-Content $hosts_) -match '0\.0\.0\.0 example\.com www\.example\.com') }
           function Running { (Get-ScheduledTask 'Musiplex Focus').State -eq 'Running' }
@@ -116,21 +116,21 @@ jobs:
           Put "on`ndomain example.com`nip 9.9.9.9`napp focusdummy.exe`n"
           schtasks /run /tn 'Musiplex Focus' | Out-Null
           Until_ 'hosts file' { Blocked }
-          Until_ 'firewall' { (Rules).Count -eq 1 }
+          Until_ 'firewall' { @(Rules).Count -eq 1 }
           Until_ 'the website''s addresses' { $a = @((Rules | Get-NetFirewallAddressFilter).RemoteAddress); Write-Host $a; $a.Count -gt 1 -and $a -contains '9.9.9.9' }
-          Until_ 'DNS rule' { (Nrpt).Count -ge 1 }
+          Until_ 'DNS rule' { @(Nrpt).Count -ge 1 }
           if (Opens https://example.com) { throw 'example.com still opens' }
           if (Opens https://9.9.9.9) { throw '9.9.9.9 still opens' }
           if (-not (Opens https://github.com)) { throw 'other sites stopped opening' }
           if (@(Resolve-DnsName sub.example.com -ErrorAction SilentlyContinue | Where-Object IPAddress).Count) { throw 'a subdomain still resolves' }
           Put "off`n"
           Until_ 'stops' { -not (Running) }
-          if ((Blocked) -or (Rules).Count -or (Nrpt).Count) { throw 'something was left behind' }
+          if ((Blocked) -or @(Rules).Count -or @(Nrpt).Count) { throw 'something was left behind' }
           Until_ 'example.com opens again' { Opens https://example.com }
           Put "on`ndomain example.com`n"; schtasks /run /tn 'Musiplex Focus' | Out-Null; Until_ 'on again' { Blocked }
           $sd = (New-Object -ComObject Schedule.Service); $sd.Connect(); Write-Host $sd.GetFolder('\').GetTask('Musiplex Focus').GetSecurityDescriptor(7)
           & $ps -NoProfile -ExecutionPolicy Bypass -File Windows\focus_blocker.ps1 -Remove
-          if ((Blocked) -or (Rules).Count -or (Nrpt).Count -or (Test-Path "$env:ProgramFiles\Musiplex Focus") -or (Get-ScheduledTask 'Musiplex Focus' -ErrorAction SilentlyContinue)) { throw 'not removed' }
+          if ((Blocked) -or @(Rules).Count -or @(Nrpt).Count -or (Test-Path "$env:ProgramFiles\Musiplex Focus") -or (Get-ScheduledTask 'Musiplex Focus' -ErrorAction SilentlyContinue)) { throw 'not removed' }
           Write-Host 'removed cleanly'
       - name: Closing apps
         shell: pwsh
