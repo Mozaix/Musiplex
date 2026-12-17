@@ -363,26 +363,35 @@ private final class ToneParams: @unchecked Sendable {
     struct Values: Sendable {
         var on = false, frequency = 1000.0, leftDB = 0.0, rightDB = 0.0
     }
-    private let lock = OSAllocatedUnfairLock(initialState: Values())
+    private let lock = OSAllocatedUnfairLock(initialState: (Values(), 0))
     // Only touched by the audio thread:
     private var last = Values()
+    private var round = 0
     private var phase = 0.0, time = 0.0
+    private var nowLeft = 0.0, nowRight = 0.0
 
-    func write(_ v: Values) { lock.withLock { $0 = v } }
+    /// New tone or levels. The left–right cycle starts over, so the change is heard right away.
+    func write(_ v: Values) { lock.withLock { $0 = (v, $0.1 &+ 1) } }
 
     /// 1 s cycle: left 0–0.35 s, gap, right 0.5–0.85 s, gap. 15 ms fades, so no clicks.
     func render(_ list: UnsafeMutableAudioBufferListPointer, frames: Int, rate: Double) {
-        if let v = lock.withLockIfAvailable({ $0 }) { last = v }
+        if let (v, r) = lock.withLockIfAvailable({ $0 }) {
+            last = v
+            if r != round { round = r; time = 0.88 }   // a short gap, then left again
+        }
         let p = last
         let left = list.count > 0 ? list[0].mData?.assumingMemoryBound(to: Float.self) : nil
         let right = list.count > 1 ? list[1].mData?.assumingMemoryBound(to: Float.self) : nil
         let base = 0.05   // about −26 dBFS: clearly audible, never loud
         let gl = base * pow(10, p.leftDB / 20), gr = base * pow(10, p.rightDB / 20)
+        let ease = 1 - exp(-1 / (0.004 * rate))   // starting over mid-beep fades instead of clicking
         for i in 0..<frames {
             let c = time.truncatingRemainder(dividingBy: 1)
-            let s = p.on ? sin(phase) : 0
-            left?[i] = Float(s * gl * Self.envelope(c, 0, 0.35))
-            right?[i] = Float(s * gr * Self.envelope(c, 0.5, 0.85))
+            let s = sin(phase)
+            nowLeft += ((p.on ? gl * Self.envelope(c, 0, 0.35) : 0) - nowLeft) * ease
+            nowRight += ((p.on ? gr * Self.envelope(c, 0.5, 0.85) : 0) - nowRight) * ease
+            left?[i] = Float(s * nowLeft)
+            right?[i] = Float(s * nowRight)
             phase += 2 * .pi * p.frequency / rate
             if phase > 2 * .pi { phase -= 2 * .pi }
             time += 1 / rate

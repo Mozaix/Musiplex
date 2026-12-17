@@ -21,13 +21,27 @@ enum PhoneTab: String, CaseIterable, Identifiable {
     case songs = "Songs", albums = "Albums", playlists = "Playlists", downloaded = "Downloaded", history = "History", focus = "Focus", sound = "Sound"
     var id: String { rawValue }
 
-    /// Short enough for all the tabs on an iPhone; the iPad has room for the full word.
+    /// The iPhone's pages are in the sidebar; the iPad shows them as tabs.
+    static var usesSidebar: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+
     var label: String {
-        if UIDevice.current.userInterfaceIdiom == .phone {
+        if Self.usesSidebar {
             if self == .downloaded { return "Offline" }
-            if self == .sound { return "EQ" }
+            if self == .sound { return "Sound & EQ" }
         }
         return rawValue
+    }
+
+    var symbol: String {
+        switch self {
+        case .songs: "music.note"
+        case .albums: "square.stack.fill"
+        case .playlists: "music.note.list"
+        case .downloaded: "arrow.down.circle.fill"
+        case .history: "clock.arrow.circlepath"
+        case .focus: "scope"
+        case .sound: "slider.vertical.3"
+        }
     }
 
     /// Tabs without the search field and the download banner.
@@ -53,6 +67,34 @@ struct PhoneRoot: View {
     @State private var syncResult: (removed: Int, added: Int)?
     @State private var reordering = false
     @State private var showWalkthrough = Walkthrough.isDue
+    @State private var menuOpen = false
+    @GestureState(resetTransaction: Transaction(animation: .spring(response: 0.35, dampingFraction: 0.85)))
+    private var menuDrag: CGFloat = 0
+
+    /// How far the iPhone's sidebar is out: 0 closed … 1 open.
+    private var menuProgress: CGFloat {
+        min(max((menuOpen ? 1 : 0) + menuDrag / PhoneSidebar.width, 0), 1)
+    }
+
+    /// Swipe in from the left edge to open the sidebar, swipe left to close it.
+    private var menuSwipe: some Gesture {
+        DragGesture(minimumDistance: 14, coordinateSpace: .global)
+            .updating($menuDrag) { g, drag, _ in
+                if swipesMenu(g) { drag = g.translation.width }
+            }
+            .onEnded { g in
+                guard swipesMenu(g) else { return }
+                let end = g.predictedEndTranslation.width
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                    menuOpen = menuOpen ? end > -PhoneSidebar.width / 3 : end > PhoneSidebar.width / 3
+                }
+            }
+    }
+
+    private func swipesMenu(_ g: DragGesture.Value) -> Bool {
+        guard PhoneTab.usesSidebar, path.isEmpty, abs(g.translation.width) > abs(g.translation.height) else { return false }
+        return menuOpen || (g.startLocation.x < 26 && g.translation.width > 0)
+    }
 
     private var syncTitle: String {
         guard let r = syncResult else { return "" }
@@ -73,12 +115,14 @@ struct PhoneRoot: View {
         NavigationStack(path: $path) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    header
-                    Picker("", selection: $tab) {
-                        ForEach(PhoneTab.allCases) { Text($0.label).tag($0) }
+                    if !PhoneTab.usesSidebar {
+                        header
+                        Picker("", selection: $tab) {
+                            ForEach(PhoneTab.allCases) { Text($0.label).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal, 16).padding(.bottom, 12)
                     }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 16).padding(.bottom, 12)
 
                     if tab != .playlists, !tab.isTool {
                         HStack(spacing: 8) {
@@ -96,7 +140,11 @@ struct PhoneRoot: View {
                 }
                 .padding(.bottom, 100)
             }
+            .id(PhoneTab.usesSidebar ? tab : .songs)   // a page picked in the sidebar starts at its top
             .scrollDismissesKeyboard(.immediately)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if PhoneTab.usesSidebar { header.background(Theme.bg) }   // stays while scrolling
+            }
             .background(Theme.bg.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: PhoneRoute.self) { route in
@@ -117,6 +165,17 @@ struct PhoneRoot: View {
                 MiniPlayer(space: playerSpace).onTapGesture { model.showPlayer = true }
             }
         }
+        .offset(x: 46 * menuProgress)
+        .simultaneousGesture(menuSwipe, including: menuOpen ? .subviews : .all)
+        .accessibilityHidden(menuOpen)
+        .overlay {
+            if PhoneTab.usesSidebar {
+                PhoneSidebar(tab: $tab, isOpen: $menuOpen, progress: menuProgress,
+                             showLink: { showLink = true }, showWalkthrough: { showWalkthrough = true })
+                    .simultaneousGesture(menuSwipe, including: menuOpen ? .all : .subviews)
+            }
+        }
+        .sensoryFeedback(.selection, trigger: tab)
         .overlay {
             if model.showPlayer {
                 NowPlayingView(space: playerSpace) { model.showPlayer = false }
@@ -274,13 +333,29 @@ struct PhoneRoot: View {
     }
 
     private var header: some View {
-        HStack {
-            Text("Musiplex").font(.largeTitle.bold())
-            Spacer()
-            Button { showWalkthrough = true } label: {
-                Image(systemName: "questionmark.circle").font(.title3).foregroundStyle(Theme.dim)
+        HStack(spacing: PhoneTab.usesSidebar ? 12 : 8) {
+            if PhoneTab.usesSidebar {
+                Button {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { menuOpen = true }
+                } label: {
+                    Image(systemName: "line.3.horizontal").font(.system(size: 18, weight: .semibold))
+                        .frame(width: 42, height: 42)
+                        .background(Theme.raised, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Menu")
+                Text(tab.label).font(.title.bold()).lineLimit(1).minimumScaleFactor(0.7).layoutPriority(1)
+                Spacer(minLength: 4)
+            } else {
+                Text("Musiplex").font(.largeTitle.bold())
+                Spacer()
+                Button { showWalkthrough = true } label: {
+                    Image(systemName: "questionmark.circle").font(.title3).foregroundStyle(Theme.dim)
+                }
+                .accessibilityLabel("Walkthrough")
             }
-            .accessibilityLabel("Walkthrough")
             Button { showLink = true } label: {
                 HStack(spacing: 6) {
                     if model.link == .nearby {
@@ -295,7 +370,7 @@ struct PhoneRoot: View {
                 .foregroundStyle(.white)
             }
         }
-        .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 14)
+        .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, PhoneTab.usesSidebar ? 10 : 14)
     }
 
     private var linkLabel: String {

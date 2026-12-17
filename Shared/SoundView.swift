@@ -201,9 +201,20 @@ struct SoundView: View {
                 answer("Same", "equal.circle.fill", .same)
                 answer("Right", "r.circle.fill", .right)
             }
-            Text("Keep your volume where you normally listen. If you can't tell, choose Same.")
+            CheckMarker(offset: c.offset)
+            Text(feedback(c)).font(.callout.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Choose Same when they match, or when you can't tell: that moves on to the next pitch. Keep your volume where you normally listen.")
                 .font(.caption).foregroundStyle(Theme.dim)
         }
+        .animation(.easeOut(duration: 0.2), value: c)
+    }
+
+    /// Says what the last answer did, so every press shows.
+    private func feedback(_ c: EarCheck) -> String {
+        if c.lastDirection > 0 { return "Left turned down, right turned up (\(c.answers)). Listen again: which is louder now?" }
+        if c.lastDirection < 0 { return "Right turned down, left turned up (\(c.answers)). Listen again: which is louder now?" }
+        return c.stage == 0 ? "Listen to a few beeps, then choose." : "Got it. Now the \(["low", "middle", "high"][min(c.stage, 2)]) pitch."
     }
 
     private func answer(_ title: String, _ icon: String, _ a: EarCheck.Answer) -> some View {
@@ -217,7 +228,7 @@ struct SoundView: View {
                         in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AnswerButtonStyle())
     }
 
     private func result(_ v: EarVerdict) -> some View {
@@ -273,6 +284,42 @@ struct SoundCard<Content: View>: View {
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+/// The check's buttons: they dip and light up when pressed.
+private struct AnswerButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .overlay(Color.white.opacity(configuration.isPressed ? 0.18 : 0).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)))
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+/// Where the check's tone sits between the two sides now; it moves with every answer.
+private struct CheckMarker: View {
+    let offset: Double
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text("L").font(.caption.weight(.bold))
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.1)).frame(height: 6)
+                    Rectangle().fill(Color.white.opacity(0.3)).frame(width: 1, height: 14).offset(x: g.size.width / 2)
+                    Circle().fill(Theme.gradient).frame(width: 16, height: 16)
+                        .offset(x: (g.size.width - 16) * CGFloat((offset / EarCheck.maxOffset + 1) / 2))
+                }
+                .frame(maxHeight: .infinity)
+            }
+            .frame(height: 18)
+            Text("R").font(.caption.weight(.bold))
+        }
+        .foregroundStyle(Theme.dim)
+        .accessibilityElement()
+        .accessibilityLabel("Tone balance")
+        .accessibilityValue(offset == 0 ? "centre" : "\(String(format: "%.0f", abs(offset))) decibels louder on the \(offset > 0 ? "right" : "left")")
     }
 }
 

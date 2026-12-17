@@ -82,6 +82,7 @@ svg{width:1em;height:1em;fill:currentColor;flex:none}
 .seg{display:flex;margin:0 16px 12px;background:var(--raised);border-radius:9px;padding:2px}
 .seg button{flex:1;padding:6px 0;border-radius:7px;font-size:13px;font-weight:500;color:var(--dim)}
 .seg button.on{background:#636366;color:#fff;font-weight:600}
+@media (max-width:420px){.seg button{flex:1 1 auto;padding:6px 3px;font-size:12px}}
 .search{display:flex;align-items:center;gap:8px;margin:0 16px 10px;background:var(--raised);border-radius:10px;padding:0 12px;color:var(--dim)}
 .search input{background:none;padding:9px 0}
 #mini{position:fixed;left:10px;right:10px;bottom:calc(8px + env(safe-area-inset-bottom));display:flex;align-items:center;gap:12px;padding:8px 10px;
@@ -217,7 +218,8 @@ body.n{background:transparent}
 .rng{flex:1;width:100%;padding:0;background:none;accent-color:var(--accent)}
 .meter{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--dim);font-weight:700}.meter div{flex:1;height:6px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden}
 .meter i{display:block;height:100%;width:0;background:var(--grad);transition:width .1s linear}
-.ans{display:flex;gap:10px}.ans button{flex:1;padding:14px 0;border-radius:12px;background:rgba(163,138,255,.18);font-weight:700;font-size:15px}.ans button:hover{background:rgba(163,138,255,.28)}.ans button.same{background:var(--raised)}
+.ans{display:flex;gap:10px}.ans button{flex:1;padding:14px 0;border-radius:12px;background:rgba(163,138,255,.18);font-weight:700;font-size:15px}.ans button:hover{background:rgba(163,138,255,.28)}.ans button.same{background:var(--raised)}.ans button:active{transform:scale(.95);background:rgba(163,138,255,.5)}
+.ckm{display:flex;align-items:center;gap:10px;margin:14px 0 10px;font-size:12px;font-weight:700;color:var(--dim)}.ckm div{position:relative;flex:1;height:6px;border-radius:3px;background:rgba(255,255,255,.1)}.ckm div::before{content:"";position:absolute;left:50%;top:-4px;width:1px;height:14px;background:rgba(255,255,255,.3)}.ckm i{position:absolute;top:-5px;width:16px;height:16px;margin-left:-8px;border-radius:50%;background:var(--grad)}
 .chipx{display:inline-block;font-size:12px;font-weight:600;padding:4px 8px;border-radius:999px;background:var(--raised);margin:0 4px 4px 0}
 .clip{display:block;width:100%;text-align:left;padding:6px 8px;border-radius:8px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.clip:hover{background:var(--raised)}
 </style></head>
@@ -684,8 +686,9 @@ function earAnswer(c, a) {           // a: "left" | "same" | "right" (which side
   const dir = a === "left" ? 1 : -1;  // left louder → the right side needs more
   if (c.last && dir !== c.last) c.step /= 2;
   c.last = dir;
+  const before = c.offset;
   c.offset = Math.min(Math.max(c.offset + dir * c.step, -EAR_MAX), EAR_MAX);
-  if (c.step < 0.75 || c.answers >= 10) finish();
+  if (c.step < 0.75 || c.offset === before || c.answers >= 10) finish();   // settled, as far as it goes, or taking too long
   return c;
 }
 function earVerdict(results) {
@@ -944,10 +947,15 @@ function viewSound(c) {
   const k = card(c, "head", "Left–Right Check");
   if (fx.check) {
     const ck = fx.check;
+    const said = ck.last > 0 ? `Left turned down, right turned up (${ck.answers}). Listen again: which is louder now?`   // every press shows
+      : ck.last < 0 ? `Right turned down, left turned up (${ck.answers}). Listen again: which is louder now?`
+      : ck.stage ? `Got it. Now the ${["low", "middle", "high"][ck.stage]} pitch.` : "Listen to a few beeps, then choose.";
     const run = h(`<div><div class="kv"><span><b style="color:#fff">Tone ${ck.stage + 1} of 3</b> · ${["low", "middle", "high"][ck.stage]} pitch</span><button class="btn small">Stop</button></div>
       <h3 style="margin:10px 0 12px;font-size:18px">Which side sounds louder?</h3>
       <div class="ans"><button data-a="left">Left</button><button data-a="same" class="same">Same</button><button data-a="right">Right</button></div>
-      <div class="note" style="margin-top:10px">Keep your volume where you normally listen. If you can't tell, choose Same.</div></div>`);
+      <div class="ckm">L<div><i style="left:${(ck.offset / EAR_MAX + 1) * 50}%"></i></div>R</div>
+      <div style="font-size:14.5px;font-weight:600">${said}</div>
+      <div class="note" style="margin-top:8px">Choose Same when they match, or when you can't tell: that moves on to the next pitch. Keep your volume where you normally listen.</div></div>`);
     run.querySelector(".kv button").onclick = () => { checkStop(); render(); };
     run.querySelectorAll(".ans button").forEach(x => x.onclick = () => checkAnswer(x.dataset.a));
     k.appendChild(run);
@@ -1538,7 +1546,7 @@ function viewSettings(c) {
   const ab = card(c, "note", "About");
   const tb = h(`<div class="btns" style="padding:0 0 8px"><button class="btn small">${icon("sparkles")} Walkthrough</button></div>`);
   tb.firstChild.onclick = openTour; ab.appendChild(tb);
-  ab.appendChild(h(`<div class="note">Musiplex 2.7 · ${ANDROID ? "Android" : local && local.windows ? "Windows" : "Desktop"}. Nothing about you is built into the app: the server's PIN and key are made on it, and this ${myWord}'s ID is made here.</div>`));
+  ab.appendChild(h(`<div class="note">Musiplex 2.8.5 · ${ANDROID ? "Android" : local && local.windows ? "Windows" : "Desktop"}. Nothing about you is built into the app: the server's PIN and key are made on it, and this ${myWord}'s ID is made here.</div>`));
 }
 async function importFolder() {
   let path = null;
@@ -2084,7 +2092,7 @@ function drawPlayerParts(root) {
 
 // ======================================================================= walkthrough
 // A short tour of what this app can do: shown once per release and from Settings → Walkthrough.
-const TOUR_VERSION = "2.7";
+const TOUR_VERSION = "2.8.5";
 function tourPages() {
   const server = !!local, win = !!(local && local.windows), pc = win ? "PC" : "computer";
   const P = [];
@@ -2099,6 +2107,8 @@ function tourPages() {
       server ? "Settings → Your Taste shows your genres, and Discover finds new songs that aren't in your library yet." : "Your server's Settings → Your Taste shows your genres and finds new songs to try."] });
   P.push({ ic: "speaker", t: "Play it anywhere", d: `Pick where music plays from the speakers under the player: this ${myWord}, your server, or another device. The others become remotes.`,
     p: ["The list button shows Up Next.", "Crossfade (in Settings → Playback) blends one song into the next."] });
+  P.push({ ic: "eq", t: "Sound", isNew: true, d: `${wide() ? "Sound in the sidebar" : "The EQ tab"} shapes how music sounds on this ${myWord}. Each device keeps its own settings.`,
+    p: ["A ten-band equalizer with presets such as Bass Boost, Vocal and Podcast.", "Volume Boost goes up to 250 %, with a limiter that keeps loud songs clean.", "One earbud quieter? The Left–Right Check finds out, and Fix It evens them out."] });
   if (ANDROID) P.push({ ic: "down", t: "Take it offline", d: "Tap the arrow next to a song, album or playlist to keep it on this phone.",
     p: ["The Offline tab shows what's here and plays without your server.", "Sync downloads every song you don't have yet.", "Controls are on the lock screen, in the notification and in the Musiplex widgets."] });
   if (win) P.push({ ic: "expand", t: "The notch", d: "Rest your pointer at the top of the screen to open a slim bar with small tools:",

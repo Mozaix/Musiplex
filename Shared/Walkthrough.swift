@@ -12,10 +12,10 @@ struct WalkthroughPage: Identifiable {
 }
 
 /// A short tour of what Musiplex can do, shown once per release (so new features
-/// don't go unnoticed) and any time from Help (Mac) or the ? button (iPhone/iPad).
+/// don't go unnoticed) and any time from Help (Mac), the sidebar (iPhone) or the ? button (iPad).
 enum Walkthrough {
     /// Bump when the tour changes enough to show it again.
-    static let version = "2.7"
+    static let version = "2.8.5"
     private static let key = "walkthroughSeen"
 
     static var isDue: Bool { UserDefaults.standard.string(forKey: key) != version }
@@ -37,13 +37,18 @@ enum Walkthrough {
                         points: ["The list button shows Up Next.",
                                  "Playback → Crossfade blends one song into the next.",
                                  "The mini player button shrinks Musiplex to a small player that floats on top."]),
+        WalkthroughPage(symbol: "slider.vertical.3", title: "Sound", isNew: true,
+                        text: "Sound in the sidebar shapes how music sounds on this Mac. Each device keeps its own settings.",
+                        points: ["A ten-band equalizer with presets such as Bass Boost, Vocal and Podcast.",
+                                 "Volume Boost goes up to 250 %, with a limiter that keeps loud songs clean.",
+                                 "One earbud quieter? The Left–Right Check finds out, and Fix It evens them out."]),
         WalkthroughPage(symbol: "rectangle.topthird.inset.filled", title: "The notch",
                         text: "Rest your pointer at the top of the screen to open it. Each tab is a small tool:",
                         points: ["Music: the song, controls and volume. Calendar: your Workload tasks.",
                                  "File Box & AirDrop: park files, drag them out later, or AirDrop them.",
                                  "Clipboard history, Notes, and Money (a currency converter).",
                                  "Settings: how long to hover before it opens, and hiding it when nothing plays."]),
-        WalkthroughPage(symbol: "scope", title: "Focus mode", isNew: true,
+        WalkthroughPage(symbol: "scope", title: "Focus mode",
                         text: "Block distracting websites, IP addresses and apps while you work, on this Mac and your phone.",
                         points: ["Add sites and apps in the notch's Focus tab or Settings → Focus, then Turn On.",
                                  "Only the device that turned Focus on can turn it off, so you can't sneak around it from another one.",
@@ -72,35 +77,47 @@ enum Walkthrough {
     ]
     #else
     static func pages(device: String) -> [WalkthroughPage] {
-        [
+        let phone = device == "iPhone"   // pages are in the sidebar there, in tabs on iPad
+        return [
             WalkthroughPage(symbol: "music.note.house.fill", title: "Welcome to Musiplex",
                             text: "Your whole music library from your Mac, on this \(device). Here's a quick look around.",
                             points: ["It finds your Mac by itself: home Wi‑Fi, Bluetooth when there's no Wi‑Fi, or a USB cable to the Mac.",
                                      "Away from home, turn on Tailscale on both and it still connects.",
                                      "The pill at the top shows how you're connected. Tap it to pair or change Mac."]),
+            WalkthroughPage(symbol: phone ? "sidebar.left" : "rectangle.split.3x1.fill", title: "Finding your way", isNew: phone,
+                            text: phone ? "Everything is in the new sidebar. Tap the menu button at the top left, or swipe in from the left edge."
+                                        : "The tabs at the top take you around.",
+                            points: ["Library: songs, albums, playlists, and what's saved for offline.",
+                                     "Tools: Sound, Focus and your playlist history."]),
             WalkthroughPage(symbol: "hifispeaker.and.homepod.fill", title: "Play it anywhere",
                             text: "Open the player and pick where music plays: this \(device), your Mac, or another device. The others become remotes.",
                             points: ["Swipe down on the player to shrink it.",
                                      "Up Next, shuffle, repeat and crossfade are all in the player."]),
+            WalkthroughPage(symbol: "slider.vertical.3", title: "Sound", isNew: true,
+                            text: "\(phone ? "Sound & EQ, in the sidebar," : "The Sound tab") shapes how music sounds on this \(device). Each device keeps its own settings.",
+                            points: ["A ten-band equalizer with presets such as Bass Boost, Vocal and Podcast.",
+                                     "Volume Boost goes up to 250 %, with a limiter that keeps loud songs clean.",
+                                     "One earbud quieter? The Left–Right Check finds out, and Fix It evens them out."]),
             WalkthroughPage(symbol: "arrow.down.circle.fill", title: "Take it offline",
                             text: "Tap the arrow next to a song, album or playlist to keep it on this \(device).",
                             points: ["Download Everything grabs your whole library.",
-                                     "The Offline tab shows what's here, and plays without your Mac.",
+                                     "\(phone ? "Offline, in the sidebar," : "The Downloaded tab") shows what's here, and plays without your Mac.",
                                      "Covers come along, so offline songs still look right."]),
             WalkthroughPage(symbol: "music.note.list", title: "Playlists and history",
                             text: "Make and edit playlists here and they show up on every device.",
                             points: ["History lists every change (1.1, 1.2, …) and lets you go back.",
                                      "Surprise picks songs as it plays, and Guess makes a list for this time of day."]),
-            WalkthroughPage(symbol: "scope", title: "Focus mode", isNew: true,
-                            text: "The Focus tab blocks distracting websites and apps on your Mac, and apps on this \(device).",
+            WalkthroughPage(symbol: "scope", title: "Focus mode",
+                            text: "Focus blocks distracting websites and apps on your Mac, and apps on this \(device).",
                             points: ["Turn it on from here or the Mac. Only the device that turned it on can turn it off.",
-                                     "To block apps on this \(device), follow the Shortcuts steps in the Focus tab once."]),
+                                     "To block apps on this \(device), follow the Shortcuts steps in Focus once."]),
             WalkthroughPage(symbol: "mic.fill", title: "Siri and Shortcuts",
                             text: "Say “Play something on Musiplex”, “Play music on Musiplex” or “Stop Musiplex”.",
                             points: ["The same actions are in the Shortcuts app.",
                                      "With an Apple Watch, Musiplex on the watch is a remote for whatever's playing."]),
             WalkthroughPage(symbol: "checkmark.circle.fill", title: "You're all set",
-                            text: "See this tour again any time with the ? button at the top."),
+                            text: phone ? "See this tour again any time: Walkthrough, at the bottom of the sidebar."
+                                        : "See this tour again any time with the ? button at the top."),
         ]
     }
     #endif

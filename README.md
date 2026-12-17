@@ -234,7 +234,7 @@ You can't merge Bluetooth and Wi‑Fi into one faster connection: Bluetooth adds
 
 ## Sound (equalizer, boost, balance)
 
-**Sound** in the Mac sidebar, the **EQ** tab on iPhone, iPad and Android phones, and **Sound** in the Windows and Linux window. Each device keeps its own settings, because each has its own speakers and headphones. They apply to music playing on that device.
+**Sound** in the Mac sidebar, **Sound & EQ** in the iPhone's sidebar, the **Sound** tab on iPad, the **EQ** tab on Android phones, and **Sound** in the Windows and Linux window. Each device keeps its own settings, because each has its own speakers and headphones. They apply to music playing on that device.
 
 - **Equalizer:** ten bands (32 Hz – 16 kHz, ±12 dB) and presets (Bass Boost, Vocal, Loudness, Podcast…).
 - **Volume boost:** up to 250 %. A look-ahead limiter turns loud peaks down just before they arrive, so the music gets louder without clipping or crackling.

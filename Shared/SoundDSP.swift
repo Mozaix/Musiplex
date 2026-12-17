@@ -304,8 +304,10 @@ struct EarCheck: Equatable, Sendable {
     /// dB added to the right side and taken from the left (split in half each way).
     private(set) var offset = 0.0
     private var step = 4.0
-    private var lastDirection = 0
-    private var answers = 0
+    /// What the last Left/Right answer at this pitch did: +1 right turned up, −1 left turned up, 0 nothing yet.
+    private(set) var lastDirection = 0
+    /// Left/Right answers given at this pitch.
+    private(set) var answers = 0
     /// Result per pitch: dB the right side needs over the left.
     private(set) var results: [Double] = []
 
@@ -326,9 +328,10 @@ struct EarCheck: Equatable, Sendable {
         }
         if lastDirection != 0, direction != lastDirection { step /= 2 }
         lastDirection = direction
+        let before = offset
         offset = min(max(offset + Double(direction) * step, -Self.maxOffset), Self.maxOffset)
-        // Settled: the steps got small enough, or it's taking too long.
-        if step < 0.75 || answers >= 10 { finishTone() }
+        // Settled: the steps got small enough, it's as far as it goes, or it's taking too long.
+        if step < 0.75 || offset == before || answers >= 10 { finishTone() }
     }
 
     private mutating func finishTone() {
