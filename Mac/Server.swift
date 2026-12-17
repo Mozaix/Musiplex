@@ -314,7 +314,8 @@ final class Server {
             onExport?(id)
         case "focus":
             guard clients[i].authed, let text = m.text, let incoming = FocusMode(json: text) else { return }
-            FocusController.shared.receive(incoming, from: clients[i].deviceID)
+            FocusController.shared.receive(incoming, from: clients[i].deviceID,
+                                            trusted: clients[i].kind == "server")
         case "fetch":
             guard clients[i].authed, let peer = clients[i].peer else { return }
             serveNearby(m, to: peer, client: clients[i])

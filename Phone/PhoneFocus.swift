@@ -150,7 +150,7 @@ struct FocusPanel: View {
         VStack(alignment: .leading, spacing: 18) {
             statusCard(s)
 
-            section("Websites & IP addresses", footer: "Blocked on your Mac (in every browser) while Focus is on.") {
+            section("Websites & IP addresses", footer: "Blocked on your computers (in every browser) while Focus is on.") {
                 HStack(spacing: 8) {
                     TextField("youtube.com or 1.2.3.4", text: $newDomain)
                         .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
@@ -210,7 +210,7 @@ struct FocusPanel: View {
                 if s.on {
                     Text("Since \(Date(timeIntervalSince1970: s.since).formatted(date: .omitted, time: .shortened)), from \(focus.ownedHere ? "this \(model.deviceWord)" : s.ownerName).")
                 } else {
-                    Text("Blocks the websites and apps below on your Mac and this \(model.deviceWord). Only the device that turns it on can turn it off.")
+                    Text("Blocks the websites and apps below on your computers and this \(model.deviceWord). Only the device that turns it on can turn it off.")
                 }
             }
             .font(.subheadline).foregroundStyle(Theme.dim).multilineTextAlignment(.center)

@@ -6,6 +6,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.net.Uri;
 import android.net.nsd.NsdManager;
@@ -35,8 +36,11 @@ import java.net.InetAddress;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -118,7 +122,8 @@ public class MainActivity extends Activity {
     private void handle(Intent intent) {
         String action = intent == null ? null : intent.getStringExtra("action");
         if (action != null && !action.equals("open")) {
-            js("window.remote && window.remote(" + JSONObject.quote(action) + ",null)");
+            String value = intent.getStringExtra("value");
+            js("window.remote && window.remote(" + JSONObject.quote(action) + "," + (value == null ? "null" : JSONObject.quote(value)) + ")");
             intent.removeExtra("action");
         }
     }
@@ -192,9 +197,17 @@ public class MainActivity extends Activity {
         if (multicast != null && multicast.isHeld()) multicast.release();
     }
 
+    void updateState(JSONObject state) {
+        js("window.onUpdate && window.onUpdate(" + JSONObject.quote(state.toString()) + ")");
+    }
+
     private static byte[] read(String url, int timeout) throws Exception {
+        return read(url, 5000, timeout);
+    }
+
+    static byte[] read(String url, int connect, int timeout) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        c.setConnectTimeout(5000);
+        c.setConnectTimeout(connect);
         c.setReadTimeout(timeout);
         try {
             if (c.getResponseCode() != 200) return null;
@@ -260,6 +273,76 @@ public class MainActivity extends Activity {
         public void openUrl(String url) {
             main.post(() -> {
                 try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception ignored) {}
+            });
+        }
+
+        // ---- updates from GitHub
+
+        @JavascriptInterface
+        public void checkUpdate() {
+            io.execute(() -> Updater.check(getApplicationContext(), MainActivity.this::updateState));
+        }
+
+        @JavascriptInterface
+        public void installUpdate() {
+            io.execute(() -> Updater.install(getApplicationContext(), MainActivity.this::updateState));
+        }
+
+        @JavascriptInterface
+        public void openInstallSettings() {
+            open(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+        }
+
+        // ---- Focus mode (FocusGuard does the blocking)
+
+        /** Whether Focus is on and which apps are on the list, for when Musiplex isn't open. */
+        @JavascriptInterface
+        public void setFocus(String json) {
+            FocusGuard.save(getApplicationContext(), json);
+        }
+
+        @JavascriptInterface
+        public boolean focusAllowed() {
+            return FocusGuard.allowed(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void openFocusSettings() {
+            open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        }
+
+        @JavascriptInterface
+        public void openAppInfo() {
+            open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+        }
+
+        /** Apps that can go on the list (not the home screen, Settings or Musiplex itself),
+         *  answered with window.onFocusApps(json). */
+        @JavascriptInterface
+        public void focusApps() {
+            io.execute(() -> {
+                PackageManager pm = getPackageManager();
+                Set<String> skip = new HashSet<>();
+                skip.add(getPackageName());
+                skip.add("com.android.systemui");
+                for (Intent i : new Intent[]{new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), new Intent(Settings.ACTION_SETTINGS), new Intent(Intent.ACTION_DIAL)}) {
+                    ResolveInfo r = pm.resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY);
+                    if (r != null && r.activityInfo != null) skip.add(r.activityInfo.packageName);
+                }
+                TreeMap<String, JSONObject> apps = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+                for (ResolveInfo r : pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
+                    String id = r.activityInfo.packageName;
+                    if (!skip.add(id)) continue;          // each app once
+                    String name = String.valueOf(r.loadLabel(pm));
+                    try { apps.put(name + "|" + id, new JSONObject().put("id", id).put("name", name)); } catch (Exception ignored) {}
+                }
+                js("window.onFocusApps && window.onFocusApps(" + JSONObject.quote(new JSONArray(apps.values()).toString()) + ")");
+            });
+        }
+
+        private void open(Intent i) {
+            main.post(() -> {
+                try { startActivity(i); } catch (Exception ignored) {}
             });
         }
 

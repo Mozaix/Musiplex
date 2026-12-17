@@ -125,6 +125,14 @@ def install() -> Path:
 
 
 def uninstall():
+    # Take Focus's website block off this PC (its task, left behind, then has nothing to do).
+    block = APPDATA / "focus-block.txt"
+    if block.exists():
+        try:
+            block.write_text("off\n")
+            subprocess.run(["schtasks", "/run", "/tn", "Musiplex Focus"], capture_output=True, creationflags=NO_WINDOW, timeout=10)
+        except Exception:
+            pass
     set_startup(False, EXE)
     SHORTCUT.unlink(missing_ok=True)
 
@@ -638,8 +646,8 @@ def make_notch(api: Api):
     win.events.shown += lambda: notch_shape.attach(win)
 
 
-def tray(api: Api):
-    """The tray icon: open, mini player, play/pause, next, previous, quit."""
+def tray(api: Api, srv):
+    """The tray icon: open, mini player, play/pause, next, previous, stay awake, quit."""
     try:
         import pystray
         from PIL import Image
@@ -664,6 +672,8 @@ def tray(api: Api):
         pystray.MenuItem("Next", cmd("next")),
         pystray.MenuItem("Previous", cmd("prev")),
         pystray.Menu.SEPARATOR,
+        pystray.MenuItem("Stay awake", lambda *_: local_post("/local/awake", {"on": not srv.stay_awake}),
+                         checked=lambda _: srv.stay_awake),
         pystray.MenuItem("Quit Musiplex", quit_all),
     )
     pystray.Icon("Musiplex", Image.open(BUNDLE / "musiplex.png"), "Musiplex", menu).run_detached()
@@ -728,7 +738,7 @@ def main():
     if prefs()["notch"]:
         make_notch(api)
     threading.Thread(target=watch_clipboard, daemon=True).start()
-    tray(api)
+    tray(api, srv)
     webview.start(private_mode=False, storage_path=str(APPDATA / "window"))
     os._exit(0)
 

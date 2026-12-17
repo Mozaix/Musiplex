@@ -57,6 +57,15 @@ svg{width:1em;height:1em;fill:currentColor;flex:none}
 .back{display:flex;align-items:center;gap:4px;color:var(--accent);padding:12px 12px 4px;font-size:17px}
 .hist{padding:10px 16px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:flex-start}
 .hist .t{flex:1;min-width:0}.hist b{color:var(--accent);margin-right:6px}.hist .ch{font-size:13.5px;color:var(--dim);margin-top:2px}
+.fstat{margin:0 16px 14px;padding:20px 18px 18px;text-align:center;background:var(--panel);border:1px solid var(--line);border-radius:14px}
+.fstat .fi{width:60px;height:60px;border-radius:50%;margin:0 auto 8px;display:grid;place-items:center;font-size:32px;background:var(--raised);color:var(--dim)}.fstat.on .fi{background:var(--grad);color:#000}
+.fstat h2{margin:0 0 4px;font-size:20px}.fstat p{margin:0 auto 12px;color:var(--dim);font-size:14px;max-width:420px}.fstat .btn{display:inline-flex;padding:9px 22px;font-size:14.5px}
+.frow{display:flex;align-items:center;gap:10px;padding:7px 2px;font-size:14.5px;min-height:38px}.frow>svg{color:var(--dim);flex:none}.frow span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fadd{display:flex;gap:8px;align-items:center;margin:0 0 6px}.fadd .btn{padding:9px 16px}
+.fsteps{margin-top:12px;padding:12px 14px;border-radius:12px;background:var(--raised);font-size:14px}.fsteps ol{margin:8px 0;padding-left:20px;line-height:1.45}
+.fb{display:flex;align-items:center;gap:10px;font-size:14.5px;border-color:var(--accent)}.fb svg{color:var(--accent);font-size:20px;flex:none}
+#notch .fstat{margin:0;padding:0;background:none;border:0}#notch .fstat .fi{width:40px;height:40px;font-size:22px;margin-bottom:4px}#notch .fstat h2{font-size:15px}#notch .fstat p{font-size:11px;margin-bottom:8px}#notch .fstat .btn{padding:6px 14px;font-size:12.5px}
+.ib.on{color:var(--accent)}
 .tour{padding:8px 22px 4px;text-align:center}.tour .ti{width:64px;height:64px;margin:10px auto 6px;border-radius:18px;background:var(--grad);display:flex;align-items:center;justify-content:center}.tour .ti svg{width:34px;height:34px;color:#fff}
 .tour h2{margin:6px 0 6px;font-size:22px}.tour .new{font-size:10px;font-weight:800;background:var(--accent);color:#000;border-radius:9px;padding:2px 7px;margin-left:6px;vertical-align:middle}
 .tour p{color:var(--dim);font-size:15px;margin:0 0 12px}.tour ul{text-align:left;margin:0;padding:12px 14px 12px 34px;background:rgba(255,255,255,.06);border-radius:12px;font-size:14px;line-height:1.45}.tour li{margin:4px 0}.tour li::marker{color:var(--accent)}
@@ -79,10 +88,17 @@ svg{width:1em;height:1em;fill:currentColor;flex:none}
 .status span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .status i{width:8px;height:8px;border-radius:50%;background:#8e8e93;flex:none}.status i.on{background:var(--green)}
 .gear{width:34px;height:34px;display:grid;place-items:center;font-size:19px;background:var(--raised);border-radius:50%}
-.seg{display:flex;margin:0 16px 12px;background:var(--raised);border-radius:9px;padding:2px}
-.seg button{flex:1;padding:6px 0;border-radius:7px;font-size:13px;font-weight:500;color:var(--dim)}
-.seg button.on{background:#636366;color:#fff;font-weight:600}
-@media (max-width:420px){.seg button{flex:1 1 auto;padding:6px 3px;font-size:12px}}
+#phone header .gear{position:relative;flex:none}
+@media (max-width:420px){#phone header h1{font-size:27px}}
+#scrim{position:fixed;inset:0;background:rgba(0,0,0,.55);opacity:0;pointer-events:none;transition:opacity .25s;z-index:20}#scrim.open{opacity:1;pointer-events:auto}
+#menu{position:fixed;left:0;top:0;bottom:0;width:min(78vw,300px);background:var(--side);border-right:1px solid var(--line);z-index:21;padding:calc(18px + env(safe-area-inset-top)) 12px calc(14px + env(safe-area-inset-bottom));
+display:flex;flex-direction:column;gap:2px;overflow-y:auto;transform:translateX(-102%);visibility:hidden;transition:transform .28s cubic-bezier(.2,.9,.25,1),visibility 0s .28s}
+#menu.open{transform:none;visibility:visible;transition:transform .28s cubic-bezier(.2,.9,.25,1)}
+#menu .logo{display:flex;align-items:center;gap:10px;font-size:20px;font-weight:800;padding:0 8px 8px}#menu .logo b{width:32px;height:32px;border-radius:9px;background:var(--grad);color:#000;display:grid;place-items:center;font-size:17px}
+#menu .sec{font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--dim);padding:14px 12px 6px}
+#menu .nav{display:flex;align-items:center;gap:13px;width:100%;padding:12px;border-radius:12px;font-size:16px;font-weight:600;text-align:left}#menu .nav svg{color:var(--accent);font-size:19px}
+#menu .nav.sel{background:var(--grad);color:#000}#menu .nav.sel svg{color:#000}#menu .gap{flex:1;min-height:14px}
+.focusdot{width:8px;height:8px;border-radius:50%;background:var(--green);margin-left:auto;flex:none}.gear .focusdot{position:absolute;right:1px;top:1px}
 .search{display:flex;align-items:center;gap:8px;margin:0 16px 10px;background:var(--raised);border-radius:10px;padding:0 12px;color:var(--dim)}
 .search input{background:none;padding:9px 0}
 #mini{position:fixed;left:10px;right:10px;bottom:calc(8px + env(safe-area-inset-bottom));display:flex;align-items:center;gap:12px;padding:8px 10px;
@@ -252,6 +268,10 @@ body.n{background:transparent}
 <symbol id="i-minus" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm-5 9v2h10v-2z"/></symbol>
 <symbol id="i-sync" viewBox="0 0 24 24"><path d="M12 4a8 8 0 0 1 7.4 5H17v2h6V5h-2v2.3A10 10 0 0 0 2 12h2a8 8 0 0 1 8-8zm8 8a8 8 0 0 1-15.4 3H7v-2H1v6h2v-2.3A10 10 0 0 0 22 12h-2z"/></symbol>
 <symbol id="i-gear" viewBox="0 0 24 24"><path d="M13.5 2l.5 2.6a8 8 0 0 1 2 1.1l2.5-.9 1.5 2.6-2 1.7a8 8 0 0 1 0 2.3l2 1.7-1.5 2.6-2.5-.9a8 8 0 0 1-2 1.1l-.5 2.6h-3l-.5-2.6a8 8 0 0 1-2-1.1l-2.5.9-1.5-2.6 2-1.7a8 8 0 0 1 0-2.3l-2-1.7 1.5-2.6 2.5.9a8 8 0 0 1 2-1.1L10.5 2zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></symbol>
+<symbol id="i-scope" viewBox="0 0 24 24"><path d="M11 1h2v3.07A8 8 0 0 1 19.93 11H23v2h-3.07A8 8 0 0 1 13 19.93V23h-2v-3.07A8 8 0 0 1 4.07 13H1v-2h3.07A8 8 0 0 1 11 4.07zm1 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zm0 4a2 2 0 1 1 0 4 2 2 0 0 1 0-4z"/></symbol>
+<symbol id="i-globe" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm6.9 6h-2.95a15.7 15.7 0 0 0-1.38-3.56A8 8 0 0 1 18.9 8zM12 4.04A14.1 14.1 0 0 1 13.9 8h-3.8A14.1 14.1 0 0 1 12 4.04zM4.26 14a8.2 8.2 0 0 1 0-4h3.38a16.5 16.5 0 0 0 0 4zm.82 2h2.95c.32 1.25.78 2.45 1.38 3.56A8 8 0 0 1 5.08 16zm2.95-8H5.08a8 8 0 0 1 4.33-3.56A15.7 15.7 0 0 0 8.03 8zM12 19.96A14.1 14.1 0 0 1 10.1 16h3.8a14.1 14.1 0 0 1-1.9 3.96zM14.34 14H9.66a14.7 14.7 0 0 1 0-4h4.68a14.7 14.7 0 0 1 0 4zm.25 5.56c.6-1.11 1.06-2.31 1.38-3.56h2.95a8 8 0 0 1-4.33 3.56zM16.36 14a16.5 16.5 0 0 0 0-4h3.38a8.2 8.2 0 0 1 0 4z"/></symbol>
+<symbol id="i-cup" viewBox="0 0 24 24"><path d="M4 8h13v2h1.5a3.5 3.5 0 0 1 0 7h-1.7A5 5 0 0 1 12 20H9a5 5 0 0 1-5-5zm13 4v3h1.5a1.5 1.5 0 0 0 0-3zM3 21h15v1.5H3zM8 2h1.6v4H8zm4 0h1.6v4H12z"/></symbol>
+<symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h12v2H3z"/></symbol>
 <symbol id="i-home" viewBox="0 0 24 24"><path d="M12 3l9 8h-3v9h-5v-6h-2v6H6v-9H3z"/></symbol>
 <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 3v11.3A3.5 3.5 0 1 0 11 17V8h8V3z"/></symbol>
 <symbol id="i-stack" viewBox="0 0 24 24"><path d="M4 7h16v13H4zm2-3h12v2H6zm2-2h8v1H8z"/></symbol>
@@ -394,6 +414,7 @@ function handle(m) {
       if (sound.enabled) fxProbe(base());
       setState(m.state); drawStatus(); loadCatalog();
       closeSheet("link"); setMsg("");
+      if (!local) { send({ type: "focus", text: JSON.stringify(focus) }); focusToPhone(); }   // changed here while offline
       if (local && local.version) fetch("/local/token", { cache: "no-store" }).then(r => r.json()).then(t => { if (t.version && t.version !== local.version) location.reload(); }).catch(() => {});  // updated: load the new version
       while (pendingRemote.length) window.remote(...pendingRemote.shift());
       break;
@@ -410,6 +431,7 @@ function handle(m) {
       break;
     case "devices": devices = m.devices || []; drawPlayer(); break;
     case "library": loadCatalog(); break;
+    case "focus": focusReceived(m.text); break;
   }
 }
 
@@ -1036,6 +1058,7 @@ function pushNowPlaying(force) {
 }
 setInterval(() => pushNowPlaying(false), 5000);
 window.remote = (action, value) => {
+  if (action === "focus") { focusBounced = value || ""; if ($("full")) expand(false); go({ v: "focus" }); return; }   // a blocked app was opened
   if (!linked() && host && !offline.active && action !== "toggle" && pendingRemote.length < 3) { pendingRemote.push([action, value]); setTimeout(() => { if (pendingRemote.length && !linked()) { const p = pendingRemote.splice(0); offline.active = true; p.forEach(a => window.remote(...a)); } }, 6000); return; }
   switch (action) {
     case "surprise": command("surprise"); break;
@@ -1224,6 +1247,7 @@ let route = { v: wide() ? "home" : "songs" };
 const stack = [];
 function go(r, push) { if (push) stack.push(route); else stack.length = 0; route = r; render(); const sc = $("main") || $("phone"); if (sc) sc.scrollTop = 0; drawSidebar(); }
 window.goBack = () => {
+  if ($("menu") && $("menu").classList.contains("open")) { menu(false); return true; }
   if ($("sheet").classList.contains("open")) { closeSheet(); return true; }
   if (!$("pop").classList.contains("hidden")) { hidePop(); return true; }
   if ($("full") && $("full").classList.contains("open")) { expand(false); return true; }
@@ -1238,16 +1262,17 @@ function render() {
   const c = $("content"); if (!c) return;
   c.innerHTML = "";
   if ($("phone")) {
-    const tabbed = ["songs", "albums", "playlists", "offline", "history", "calendar", "sound"].includes(route.v);
-    $("seg").classList.toggle("hidden", !tabbed);
-    $("searchbox").classList.toggle("hidden", !tabbed || ["playlists", "history", "calendar", "sound"].includes(route.v));
-    document.querySelectorAll("#seg button").forEach(x => x.classList.toggle("on", x.dataset.tab === route.v));
+    const tab = PHONE_TABS.find(t => t[0] === route.v);
+    $("ptitle").textContent = tab ? tab[1] : "Musiplex";
+    $("searchbox").classList.toggle("hidden", !["songs", "albums", "offline"].includes(route.v));
+    document.querySelectorAll("#menu [data-tab]").forEach(x => x.classList.toggle("sel", x.dataset.tab === route.v));
   }
+  if (route.v !== "focus") focusBounced = "";
   if (route.v !== "sound" && fx.check) checkStop();   // left the Sound page mid-check: stop the tone
   const q = query.trim().toLowerCase();
   if (wide() && q) return viewSearch(c, q);
   const V = { home: viewHome, songs: viewSongs, albums: viewAlbums, artists: viewArtists, playlists: viewPlaylists, offline: viewOffline,
-    history: viewHistory, settings: viewSettings, list: viewList, surprise: viewSurprise, calendar: viewCalendar, sound: viewSound }[route.v] || viewSongs;
+    history: viewHistory, settings: viewSettings, list: viewList, surprise: viewSurprise, calendar: viewCalendar, sound: viewSound, focus: viewFocus }[route.v] || viewSongs;
   V(c, q);
 }
 function title(c, t, n) { if (wide()) c.appendChild(h(`<h1>${esc(t)}${n != null ? ` <small>${n}</small>` : ""}</h1>`)); }
@@ -1541,12 +1566,46 @@ function viewSettings(c) {
       }
       if (r.page) { const p = h(`<button class="btn small">${icon("link")} What's new</button>`); p.onclick = () => openURL(r.page); btns.appendChild(p); }
     };
+    L.get("/local/awake").then(r => { awake = !!r.on; up.parentNode && pb.appendChild(toggleRow(`Stay awake`, awake, v => setAwake(v), `Keeps this ${local.windows ? "PC" : "computer"} and its screen from sleeping until you turn it off.`)); }).catch(() => {});
     L.get("/local/update").then(show).catch(() => { line.textContent = "Couldn't reach GitHub."; });
   }
+  if (bridge && bridge.checkUpdate) phoneUpdates(card(c, "sync", "Updates"));
   const ab = card(c, "note", "About");
   const tb = h(`<div class="btns" style="padding:0 0 8px"><button class="btn small">${icon("sparkles")} Walkthrough</button></div>`);
   tb.firstChild.onclick = openTour; ab.appendChild(tb);
-  ab.appendChild(h(`<div class="note">Musiplex 2.8.5 · ${ANDROID ? "Android" : local && local.windows ? "Windows" : "Desktop"}. Nothing about you is built into the app: the server's PIN and key are made on it, and this ${myWord}'s ID is made here.</div>`));
+  ab.appendChild(h(`<div class="note">Musiplex 2.9 · ${ANDROID ? "Android" : local && local.windows ? "Windows" : "Desktop"}. Nothing about you is built into the app: the server's PIN and key are made on it, and this ${myWord}'s ID is made here.</div>`));
+}
+/** Android: check GitHub for a newer Musiplex and install it over this one. */
+function phoneUpdates(box) {
+  const line = h(`<div class="note">Checking GitHub…</div>`), btns = h(`<div class="btns" style="padding:8px 0 0"></div>`);
+  box.appendChild(line); box.appendChild(btns);
+  let info = {};
+  const button = (ic, text, fn, main) => { const b = h(`<button class="btn small${main ? " primary" : ""}">${icon(ic)} ${esc(text)}</button>`); b.onclick = fn; btns.appendChild(b); return b; };
+  window.onUpdate = json => {
+    if (!document.contains(line)) return;
+    let r; try { r = JSON.parse(json); } catch { return; }
+    info = Object.assign(info, r);
+    if (r.state === "downloading") { line.textContent = `Downloading… ${Math.round((r.progress || 0) * 100)}%`; btns.innerHTML = ""; return; }
+    btns.innerHTML = "";
+    const install = () => { line.textContent = "Downloading…"; btns.innerHTML = ""; bridge.installUpdate(); };
+    switch (r.state) {
+      case "checked":
+        line.textContent = r.newer ? `Musiplex ${r.latest} is available (you have ${r.current}).` : `You have the latest version (${r.current}).`;
+        if (r.newer) button("down", `Download and install ${r.latest}`, install, true);
+        break;
+      case "allow":
+        line.textContent = "Android needs your OK first: turn on “Allow from this source” for Musiplex, then come back and install.";
+        button("gear", "Open Settings", () => bridge.openInstallSettings(), true); button("down", "Install", install);
+        break;
+      case "key":
+        line.textContent = "This update was signed with a different key than the copy on this phone, so Android won't put one over the other. Download it from the release page, remove this copy, then install the new one. You'll pair again with the PIN, and songs kept offline need downloading again.";
+        break;
+      case "installing": line.textContent = "Android is asking whether to update Musiplex. It closes and you open it again."; break;
+      default: line.textContent = r.error || "Couldn't update."; if (info.newer) button("down", "Try again", install, true);
+    }
+    if (info.page) button("link", r.state === "key" ? "Release page" : "What's new", () => openURL(info.page));
+  };
+  bridge.checkUpdate();
 }
 async function importFolder() {
   let path = null;
@@ -1715,15 +1774,21 @@ function openQueue() {
 }
 
 // ======================================================================= phone layout
+const PHONE_TABS = [["songs", "Songs", "note"], ["albums", "Albums", "stack"], ["playlists", "Playlists", "list"], ...(ANDROID ? [["offline", "Offline", "down"]] : []), ["history", "History", "clock"],
+  ["sound", "Sound", "eq"], ["focus", "Focus", "scope"], ["calendar", "Calendar", "cal"]];
+function menu(open) { const m = $("menu"); if (!m) return; m.classList.toggle("open", open); $("scrim").classList.toggle("open", open); }
 function buildPhone() {
   document.body.className = "";
   $("root").innerHTML = `
   <div id="phone">
-    <header><h1>Musiplex</h1><button class="status" id="status"><i class="statusdot"></i><span class="statuslabel">Searching…</span></button><button class="gear" id="gear">${icon("gear")}</button></header>
-    <div class="seg" id="seg"><button data-tab="songs">Songs</button><button data-tab="albums">Albums</button><button data-tab="playlists">Playlists</button>${ANDROID ? `<button data-tab="offline">Offline</button>` : ""}<button data-tab="history">History</button><button data-tab="calendar">${icon("cal")}</button><button data-tab="sound" title="Sound">EQ</button></div>
+    <header><button class="gear" id="menubtn" aria-label="Menu">${icon("menu")}<i class="focusdot hidden"></i></button><h1 id="ptitle">Musiplex</h1><button class="status" id="status"><i class="statusdot"></i><span class="statuslabel">Searching…</span></button><button class="gear" id="gear" aria-label="Settings">${icon("gear")}</button></header>
     <div class="search" id="searchbox">${icon("search")}<input id="search" placeholder="Search" type="search" autocomplete="off"></div>
     <div id="content"></div>
   </div>
+  <div id="scrim"></div>
+  <nav id="menu" aria-label="Menu"><div class="logo"><b>${icon("note")}</b>Musiplex</div>
+    ${PHONE_TABS.map(([v, t, i], n) => `${n === 0 ? `<div class="sec">LIBRARY</div>` : v === "sound" ? `<div class="sec">TOOLS</div>` : ""}<button class="nav" data-tab="${v}">${icon(i)}${t}${v === "focus" ? `<i class="focusdot hidden"></i>` : ""}</button>`).join("")}
+    <div class="gap"></div><button class="nav" id="mtour">${icon("sparkles")}Walkthrough</button><button class="nav" id="mset">${icon("gear")}Settings</button></nav>
   <div id="mini" class="hidden"><div class="art np-art" id="miniart"></div><div class="t"><div class="n np-title"></div><div class="w">${icon("speaker")}<span class="np-where"></span></div></div><button class="np-toggle"></button><button class="np-next" style="font-size:20px">${icon("next")}</button></div>
   <div id="full"><div class="tint"></div><div class="in">
     <button class="grab" id="grab" aria-label="Close player"><i></i></button>
@@ -1736,7 +1801,15 @@ function buildPhone() {
     <div class="vol hidden" id="fvol" style="margin-top:12px">${icon("speaker")}<input type="range" min="0" max="1" step="0.01" class="np-vol">${icon("speaker")}</div>
     <div class="hint" id="hint"></div>
   </div></div>`;
-  document.querySelectorAll("#seg button").forEach(b => b.onclick = () => go({ v: b.dataset.tab }));
+  document.querySelectorAll("#menu [data-tab]").forEach(b => b.onclick = () => { menu(false); if (route.v !== b.dataset.tab) { query = $("search").value = ""; go({ v: b.dataset.tab }); } });
+  $("menubtn").onclick = () => menu(true);
+  $("scrim").onclick = () => menu(false);
+  $("mtour").onclick = () => { menu(false); openTour(); };
+  $("mset").onclick = () => { menu(false); go({ v: "settings" }, true); };
+  const mn = $("menu"); let mx = null, md = 0;       // swipe it away
+  mn.addEventListener("touchstart", e => { mx = e.touches[0].clientX; md = 0; }, { passive: true });
+  mn.addEventListener("touchmove", e => { if (mx === null) return; md = Math.min(0, e.touches[0].clientX - mx); if (md < -8) { mn.style.transition = "none"; mn.style.transform = `translateX(${md}px)`; } }, { passive: true });
+  mn.addEventListener("touchend", () => { mx = null; mn.style.transition = mn.style.transform = ""; if (md < -70) menu(false); });
   $("search").oninput = e => { query = e.target.value; render(); };
   $("status").onclick = () => openLink();
   $("gear").onclick = () => go({ v: "settings" }, true);
@@ -1776,21 +1849,27 @@ function buildDesk() {
       <button class="now" id="barnow" title="Up next"><div class="art np-art"></div><div><b class="np-title">Nothing playing</b><span class="np-artist"></span></div></button>
       <div class="mid">${controlsHTML(false)}<div class="sc"><span class="np-pos">0:00</span><div class="scrub"><div class="track"><i class="np-fill"></i></div></div><span class="np-dur">0:00</span></div></div>
       <div class="right"><button class="spk" title="Choose the speaker">${icon("hifi")}<span>This computer</span></button><div class="vol">${icon("speaker")}<input type="range" min="0" max="1" step="0.01" class="np-vol"></div>
-        <button class="ib" id="qbtn" title="Up next">${icon("list")}</button>${api ? `<button class="ib" id="minibtn" title="Mini player">${icon("mini")}</button>` : ""}</div>
+        ${local ? `<button class="ib" id="cupbtn">${icon("cup")}</button>` : ""}<button class="ib" id="qbtn" title="Up next">${icon("list")}</button>${api ? `<button class="ib" id="minibtn" title="Mini player">${icon("mini")}</button>` : ""}</div>
     </footer>
   </div>`;
   $("barnow").onclick = openQueue; $("qbtn").onclick = openQueue;
   if ($("minibtn")) $("minibtn").onclick = () => api.toggle_mini();
+  if ($("cupbtn")) { $("cupbtn").onclick = () => setAwake(!awake, true); loadAwake(); }
   wireControls($("root"));
   drawSidebar();
 }
+// Stay awake: this computer and its screen don't sleep until you turn it off (like the Mac's cup).
+let awake = false;
+function drawAwake() { const b = $("cupbtn"); if (b) { b.classList.toggle("on", awake); b.title = awake ? "Stay awake is on: this computer and its screen won't sleep. Click to turn off" : "Stay awake: keep this computer and its screen from sleeping"; } }
+function loadAwake() { return L.get("/local/awake").then(r => { awake = !!r.on; drawAwake(); }).catch(() => {}); }
+function setAwake(on, say) { L.post("/local/awake", { on }).then(r => { awake = !!r.on; drawAwake(); if (say) toast(awake ? "Stay awake is on" : "Stay awake is off"); }).catch(() => toast("Couldn't change it.")); }
 function drawSidebar() {
   const s = $("sidebar"); if (!s) return;
-  const navs = [["home", "Home", "home"], ["songs", "Songs", "note"], ["albums", "Albums", "stack"], ["artists", "Artists", "mic"], ["sound", "Sound", "eq"], ["settings", "Settings", "gear"]];
+  const navs = [["home", "Home", "home"], ["songs", "Songs", "note"], ["albums", "Albums", "stack"], ["artists", "Artists", "mic"], ["sound", "Sound", "eq"], ["focus", "Focus", "scope"], ["settings", "Settings", "gear"]];
   const guess = (catalog.playlists || []).find(p => p.id === "auto-guess");
   s.innerHTML = `<div class="logo"><b>${icon("note")}</b>Musiplex</div>
     <div class="search">${icon("search")}<input id="dsearch" placeholder="Search" type="search" autocomplete="off"></div>
-    ${navs.map(([v, t, i]) => `<button class="nav${route.v === v && !query ? " sel" : ""}" data-v="${v}">${icon(i)}${t}</button>`).join("")}
+    ${navs.map(([v, t, i]) => `<button class="nav${route.v === v && !query ? " sel" : ""}" data-v="${v}">${icon(i)}${t}${v === "focus" ? `<i class="focusdot hidden"></i>` : ""}</button>`).join("")}
     ${api && api.open_browser ? `<button class="nav" id="brw" title="Downloads go to Floating">${icon("link")}Browser</button>` : ""}
     <div class="sec">LIBRARY</div>
     ${local ? `<button class="nav" id="imp">${icon("plus")}Import Folder…</button>` : ""}
@@ -1804,6 +1883,7 @@ function drawSidebar() {
   s.querySelectorAll(".nav[data-v]").forEach(b => b.onclick = () => { query = ""; go({ v: b.dataset.v }); });
   if ($("imp")) $("imp").onclick = importFolder;
   if ($("brw")) $("brw").onclick = () => api.open_browser("");
+  drawFocusBadges();
   $("conn").onclick = () => local ? go({ v: "settings" }) : openLink();
   $("fys").onclick = () => { query = ""; go({ v: "surprise" }); };
   if ($("fyg")) $("fyg").onclick = () => { query = ""; go({ v: "list", id: "auto-guess", kind: "Guess" }); };
@@ -1936,8 +2016,8 @@ function notchDelayRow() {
   r.onchange = () => { settings.notchDelay = +r.value; saveSettings(); };
   return row;
 }
-const NTABS = [["music", "note", "Music"], ["calendar", "cal", "Calendar"], ["files", "box", "File Box"], ["clipboard", "clip", "Clipboard"], ["notes", "pen", "Notes"], ["money", "money", "Currency"], ["settings", "gear", "Settings"], ["power", "bolt", "Battery"]];
-const NLEFT = ["music", "calendar", "files", "clipboard", "notes"], NRIGHT = ["money", "settings", "power"];
+const NTABS = [["music", "note", "Music"], ["calendar", "cal", "Calendar"], ["files", "box", "File Box"], ["clipboard", "clip", "Clipboard"], ["notes", "pen", "Notes"], ["money", "money", "Currency"], ["focus", "scope", "Focus"], ["settings", "gear", "Settings"], ["power", "bolt", "Battery"]];
+const NLEFT = ["music", "calendar", "files", "clipboard", "notes"], NRIGHT = ["money", "focus", "settings", "power"];
 function buildNotch() {
   document.body.className = "desk n";
   const tabBtn = k => { const [, i, t] = NTABS.find(x => x[0] === k); return `<button data-t="${k}" title="${t}">${icon(i)}</button>`; };
@@ -2054,6 +2134,8 @@ function drawNotch() {
     ["mamt", "mfrom", "mto"].forEach(i => $(i).oninput = calc);
     $("mswap").onclick = () => { const a = $("mfrom").value; $("mfrom").value = $("mto").value; $("mto").value = a; calc(); };
     calc();
+  } else if (notchTab === "focus") {
+    if (!p.querySelector(".nf")) drawNotchFocus(p);
   } else if (notchTab === "settings") {
     p.innerHTML = `<div style="display:grid;grid-template-columns:1fr 1fr;gap:4px 24px" id="nset"></div>`;
     const s = $("nset");
@@ -2090,9 +2172,228 @@ function drawPlayerParts(root) {
   tick();
 }
 
+// ======================================================================= focus mode
+// Blocks the websites and apps you list, on every device. The rules are the same everywhere
+// (Shared/FocusModel.swift, Linux/focus_mode.py): the newest change wins, but only the device
+// that turned Focus on can turn it off, or take things off the lists while it's on.
+// On the server's own computer the server keeps the state (/local/focus); anywhere else this
+// device keeps its own copy, so it works away from the server too.
+const FOCUS_NONE = { on: false, owner: "", ownerName: "", since: 0, changed: 0, domains: [], macApps: [], listsChanged: 0 };
+let focus = Object.assign({}, FOCUS_NONE, store.get("focusMode", {}));
+let focusApps = store.get("focusApps", []);       // Android: [{id, name}] kept closed on this phone
+let focusLocal = null;                            // this computer: the last /local/focus answer
+let focusPaint = null, focusBounced = "";
+const nowS = () => Date.now() / 1000;
+const isIP = s => /^(\d{1,3}\.){3}\d{1,3}(\/\d{1,2})?$/.test(s) ? s.split("/")[0].split(".").every(n => +n <= 255) && +(s.split("/")[1] || 32) <= 32
+  : /^[0-9a-f:]{2,39}(\/\d{1,3})?$/.test(s) && s.split("/")[0].split(":").length > 2 && +(s.split("/")[1] || 128) <= 128;
+function cleanDomain(raw) {
+  let s = String(raw || "").trim().toLowerCase();
+  if (s.includes("://")) s = s.slice(s.indexOf("://") + 3);
+  if (isIP(s)) return s;
+  s = s.split(/[/?#]/)[0].split("@").pop();
+  if (isIP(s)) return s;
+  s = s.split(":")[0].replace(/^www\./, "").replace(/\.+$/, "");
+  return s.length <= 253 && /^[a-z0-9][a-z0-9-]*(\.[a-z0-9-]+)+$/.test(s) ? s : null;
+}
+const macKey = a => a.bundleID || a.path || "";
+function mergeFocus(mine, other, sender, trustOff) {
+  const out = Object.assign({}, mine);
+  if (other.changed > mine.changed) {
+    if (other.on) {
+      if (!mine.on) Object.assign(out, { on: true, owner: other.owner, ownerName: other.ownerName, since: other.since });
+      out.changed = other.changed;
+    } else if (!mine.on || trustOff || sender === mine.owner) { out.on = false; out.changed = other.changed; }
+  }
+  if (other.listsChanged > mine.listsChanged) {
+    if (out.on && !trustOff && sender !== out.owner) {
+      out.domains = mine.domains.concat(other.domains.filter(d => !mine.domains.includes(d)));
+      out.macApps = mine.macApps.concat(other.macApps.filter(a => !mine.macApps.some(b => macKey(b) === macKey(a))));
+    } else { out.domains = other.domains; out.macApps = other.macApps; }
+    out.listsChanged = other.listsChanged;
+  }
+  return out;
+}
+/** What the Focus page and the notch show, wherever the state is kept. */
+function focusView() {
+  if (local) return focusLocal;
+  const here = focus.owner === deviceID;
+  return { state: focus, here, canTurnOff: focus.on && here, canRemove: !focus.on || here, apps: focusApps };
+}
+function focusToPhone() {            // Android: what the phone's own blocker works from
+  if (!bridge || !bridge.setFocus) return;
+  bridge.setFocus(JSON.stringify({ on: focus.on, changed: focus.changed, from: focus.owner === deviceID ? "" : focus.ownerName,
+    apps: focusApps.map(a => a.id), hosts: [...new Set([wsHost, host, ...(alts[host] || [])])].filter(Boolean), port: HTTP, token: tokens[host] || "" }));
+}
+function focusChanged(tell) {
+  store.set("focusMode", focus); store.set("focusApps", focusApps);
+  focusToPhone(); drawFocusBadges();
+  if (tell) send({ type: "focus", text: JSON.stringify(focus) });
+  if (focusPaint) focusPaint();
+}
+/** The server's copy arrived (it has already checked who may turn Focus off). */
+function focusReceived(text) {
+  if (local) { loadFocus(); setTimeout(loadFocus, 1200); return; }
+  let o; try { o = Object.assign({}, FOCUS_NONE, JSON.parse(text)); } catch { return; }
+  focus = mergeFocus(focus, o, "server", true);
+  focusChanged(false);
+}
+function loadFocus() {
+  return L.get("/local/focus").then(v => { focusLocal = v; drawFocusBadges(); if (focusPaint) focusPaint(); }).catch(() => {});
+}
+function focusDo(action, value) {
+  if (local) return L.post("/local/focus", { action, value }).then(v => {
+    focusLocal = v; if (v.problem) toast(v.problem);
+    drawFocusBadges(); if (focusPaint) focusPaint();
+    return !v.problem;
+  }).catch(() => { toast("Couldn't reach Musiplex."); return false; });
+  const v = focusView(), t = nowS(), who = focus.ownerName || "the device that turned it on";
+  const no = m => { toast(m); return Promise.resolve(false); };
+  if (action === "on") { if (!focus.on) focus = Object.assign({}, focus, { on: true, owner: deviceID, ownerName: deviceName, since: t, changed: t }); }
+  else if (action === "off") { if (focus.on && !v.canTurnOff) return no(`Only ${who} can turn it off.`); if (focus.on) focus = Object.assign({}, focus, { on: false, changed: t }); }
+  else if (action === "addDomain") {
+    const d = cleanDomain(value); if (!d) return no("That isn't a website or an IP address.");
+    if (!focus.domains.includes(d)) focus = Object.assign({}, focus, { domains: focus.domains.concat(d), listsChanged: t });
+  } else if (action === "addApp") { if (!focusApps.some(a => a.id === value.id)) focusApps = focusApps.concat({ id: value.id, name: value.name }); }
+  else if (!v.canRemove) return no(`Only ${who} can take things off while Focus is on.`);
+  else if (action === "removeDomain") focus = Object.assign({}, focus, { domains: focus.domains.filter(d => d !== value), listsChanged: t });
+  else if (action === "removeMacApp") focus = Object.assign({}, focus, { macApps: focus.macApps.filter(a => macKey(a) !== value), listsChanged: t });
+  else if (action === "removeApp") focusApps = focusApps.filter(a => a.id !== value);
+  focusChanged(!/App$/.test(action) || action === "removeMacApp");
+  return Promise.resolve(true);
+}
+function drawFocusBadges() {
+  const v = focusView(), on = !!(v && v.state.on);
+  document.querySelectorAll(".focusdot").forEach(e => e.classList.toggle("hidden", !on));
+}
+const focusSince = v => `Since ${new Date(v.state.since * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}, from ${v.here ? `this ${myWord}` : v.state.ownerName || "another device"}.`;
+function focusRow(ic, text, removable, remove) {
+  const r = h(`<div class="frow">${icon(ic)}<span></span>${removable ? `<button class="ib" title="Remove" aria-label="Remove">${icon("trash")}</button>` : ""}</div>`);
+  r.children[1].textContent = text;
+  if (removable) r.querySelector("button").onclick = remove;
+  return r;
+}
+function focusStatus(v) {
+  const s = v.state, box = h(`<div class="fstat${s.on ? " on" : ""}"><div class="fi">${icon("scope")}</div><h2>${s.on ? "Focus is on" : "Focus is off"}</h2><p></p></div>`);
+  box.querySelector("p").textContent = s.on ? focusSince(v) : "Blocks the websites and apps you list, on every device. Only the device that turns it on can turn it off.";
+  if (s.on && !v.canTurnOff) box.appendChild(h(`<div class="note">${esc(`Only ${s.ownerName || "the device that turned it on"} can turn it off.`)}</div>`));
+  else { const b = h(`<button class="btn small${s.on ? "" : " primary"}">${s.on ? "Turn Off" : "Turn On"}</button>`); b.onclick = () => { b.disabled = true; focusDo(s.on ? "off" : "on"); }; box.appendChild(b); }
+  return box;
+}
+function focusSites(box, v) {
+  box.innerHTML = "";
+  if (!v.state.domains.length) box.appendChild(h(`<div class="note">No websites yet.</div>`));
+  v.state.domains.forEach(d => box.appendChild(focusRow(isIP(d) ? "bolt" : "globe", d, v.canRemove, () => focusDo("removeDomain", d))));
+}
+function focusAdd(after) {
+  const f = h(`<form class="fadd"><input placeholder="youtube.com or 1.2.3.4" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="url"><button class="btn small primary">Add</button></form>`);
+  f.onsubmit = e => { e.preventDefault(); const i = f.firstChild; if (!i.value.trim()) return; focusDo("addDomain", i.value).then(ok => { if (ok) i.value = ""; after && after(); }); };
+  return f;
+}
+function viewFocus(c) {
+  title(c, "Focus");
+  const bounced = h(`<div></div>`), status = h(`<div></div>`);
+  c.appendChild(bounced); c.appendChild(status);
+  const webs = card(c, "globe", "Websites and IP addresses");
+  webs.appendChild(focusAdd());
+  const sites = h(`<div></div>`), where = h(`<div></div>`); webs.appendChild(sites); webs.appendChild(where);
+  const mineCard = local || (bridge && bridge.setFocus) ? card(c, local ? "laptop" : "phone", `Apps on this ${myWord}`) : null;
+  const mine = h(`<div></div>`); if (mineCard) mineCard.appendChild(mine);
+  const macCard = card(c, "laptop", "Mac apps"), macs = h(`<div></div>`); macCard.appendChild(macs);
+  const box = c;
+  const paint = focusPaint = () => {
+    if (route.v !== "focus" || !document.contains(sites) || $("content") !== box) { if (focusPaint === paint) focusPaint = null; return; }
+    const v = focusView(); if (!v) return;
+    bounced.innerHTML = "";
+    if (focusBounced && v.state.on) bounced.appendChild(h(`<div class="setcard fb">${icon("scope")}<span>${esc(focusBounced)} is on your Focus list, so Musiplex closed it.</span></div>`));
+    status.innerHTML = ""; status.appendChild(focusStatus(v));
+    focusSites(sites, v);
+    where.innerHTML = "";
+    if (local) focusBlocker(where, v);
+    else where.appendChild(h(`<div class="note">Blocked in every browser on your computers while Focus is on.${bridge ? " On this phone, add the apps below." : ""}</div>`));
+    if (mineCard) focusMine(mine, v);
+    macCard.classList.toggle("hidden", !v.state.macApps.length);
+    macs.innerHTML = "";
+    v.state.macApps.forEach(a => macs.appendChild(focusRow("box", a.name, v.canRemove, () => focusDo("removeMacApp", macKey(a)))));
+    if (local && v.installing) { clearTimeout(viewFocus.t); viewFocus.t = setTimeout(loadFocus, 1000); }
+  };
+  if (local) loadFocus();
+  paint();
+}
+function focusBlocker(box, v) {
+  const ask1 = local.windows ? "Windows asks for permission once." : "Asks for your password once.";
+  if (v.blocker === "on") {
+    box.appendChild(h(`<div class="note">Blocked in every browser on this computer, and on your other computers, while Focus is on.</div>`));
+    if (!v.state.on) { const b = h(`<div class="btns" style="padding:8px 0 0"><button class="btn small">Remove blocker…</button></div>`); b.firstChild.disabled = v.installing; b.firstChild.onclick = () => focusDo("uninstall"); box.appendChild(b); }
+  } else {
+    const b = h(`<div class="btns" style="padding:8px 0 0"><button class="btn small primary">${v.installing ? "Waiting for permission…" : v.blocker === "old" ? "Update website blocker…" : "Turn on website blocking…"}</button></div>`);
+    b.firstChild.disabled = v.installing; b.firstChild.onclick = () => focusDo("install");
+    box.appendChild(b);
+    box.appendChild(h(`<div class="note">Installs a small blocker on this computer that only runs while Focus is on. ${ask1} Until then, websites are only blocked on your other computers.</div>`));
+  }
+  if (v.error && !v.installing) {
+    box.appendChild(h(`<div class="note" style="color:var(--red)">${esc(v.error)}</div>`));
+    if (v.command && v.error !== "Cancelled." && v.blocker !== "on") {
+      const k = h(`<div class="kv"><code style="overflow-wrap:anywhere">${esc(v.command)}</code><button class="btn small">Copy</button></div>`);
+      k.querySelector("button").onclick = () => navigator.clipboard.writeText(v.command).then(() => toast("Copied: paste it in a terminal")).catch(() => {});
+      box.appendChild(k);
+    }
+  }
+}
+function focusMine(box, v) {
+  box.innerHTML = "";
+  const allowed = local || bridge.focusAllowed();
+  if (!v.apps.length) box.appendChild(h(`<div class="note">No apps yet.</div>`));
+  v.apps.forEach(a => box.appendChild(focusRow("box", a.name, v.canRemove, () => focusDo("removeApp", a.id))));
+  const b = h(`<div class="btns" style="padding:8px 0 0"><button class="btn small${v.apps.length ? "" : " primary"}">${icon("plus")} Add apps…</button></div>`);
+  b.firstChild.onclick = focusPick; box.appendChild(b);
+  if (local) return box.appendChild(h(`<div class="note">Closed as soon as they open while Focus is on. Save your work first: they close without asking.</div>`));
+  if (allowed) return box.appendChild(h(`<div class="note">Opening one of these while Focus is on brings you back to Musiplex.</div>`));
+  const steps = h(`<div class="fsteps"><b>One more step: let Musiplex see which app you open</b>
+    <ol><li>Tap Open Settings, find Musiplex Focus (it may be under Installed apps or Downloaded apps) and turn it on.</li>
+    <li>If Android says the setting is restricted: tap App Info below, then ⋮ at the top right, Allow restricted settings, and try again.</li></ol>
+    <div class="note">Musiplex only learns the name of the app that opened. It can't read your screen or what you type, and nothing leaves this phone.</div>
+    <div class="btns" style="padding:8px 0 0"><button class="btn small primary">Open Settings</button><button class="btn small">App Info</button></div></div>`);
+  const [s, i] = steps.querySelectorAll("button"); s.onclick = () => bridge.openFocusSettings(); i.onclick = () => bridge.openAppInfo();
+  box.appendChild(steps);
+}
+window.onFocusApps = json => { const f = window.onFocusApps.then_; window.onFocusApps.then_ = null; try { f && f(JSON.parse(json)); } catch { f && f([]); } };
+function focusPick() {
+  const box = sheet("apps", `<h3>Add apps<button class="x" data-close>Done</button></h3><div class="pad"><input id="fq" placeholder="Search" autocomplete="off"><div id="fl"><div class="note">Looking…</div></div></div>`);
+  const list = box.querySelector("#fl"), q = box.querySelector("#fq"); let all = [];
+  const draw = () => {
+    const have = new Set((focusView() || { apps: [] }).apps.map(a => a.id)), want = q.value.trim().toLowerCase();
+    const hits = all.filter(a => !want || a.name.toLowerCase().includes(want));
+    list.innerHTML = hits.length ? "" : `<div class="note">${all.length ? "No app by that name." : "No apps found."}</div>`;
+    hits.slice(0, 300).forEach(a => {
+      const r = h(`<button class="frow" style="width:100%;text-align:left">${icon("box")}<span></span>${a.open ? `<small class="dim">open</small>` : ""}${have.has(a.id) ? icon("tick") : icon("plus")}</button>`);
+      r.children[1].textContent = a.name;
+      r.onclick = () => { if (!have.has(a.id)) focusDo("addApp", { id: a.id, name: a.name }).then(draw); };
+      list.appendChild(r);
+    });
+  };
+  q.oninput = draw;
+  const got = l => { all = Array.isArray(l) ? l : []; if (sheetName === "apps") draw(); };
+  if (local) L.get("/local/focus/apps").then(got).catch(() => got([]));
+  else { window.onFocusApps.then_ = got; bridge.focusApps(); }
+}
+/** The notch's Focus tab: on/off and the websites. */
+function drawNotchFocus(p) {
+  p.innerHTML = `<div style="display:flex;gap:16px;height:100%"><div style="width:210px;flex:none" class="nf"></div><div style="flex:1;min-width:0;display:flex;flex-direction:column"><div class="na"></div><div class="ns" style="flex:1;overflow:auto;margin-top:6px"></div></div></div>`;
+  const stat = p.querySelector(".nf"), sites = p.querySelector(".ns");
+  p.querySelector(".na").appendChild(focusAdd());
+  const paint = focusPaint = () => {
+    if (notchTab !== "focus" || !document.contains(sites)) { if (focusPaint === paint) focusPaint = null; return; }
+    const v = focusView(); if (!v) return;
+    stat.innerHTML = ""; stat.appendChild(focusStatus(v));
+    focusSites(sites, v);
+    if (v.blocker !== "on") sites.appendChild(h(`<div class="note">Websites aren't blocked on this PC yet: open Musiplex → Focus.</div>`));
+  };
+  loadFocus(); paint();
+}
+
 // ======================================================================= walkthrough
 // A short tour of what this app can do: shown once per release and from Settings → Walkthrough.
-const TOUR_VERSION = "2.8.5";
+const TOUR_VERSION = "2.9";
 function tourPages() {
   const server = !!local, win = !!(local && local.windows), pc = win ? "PC" : "computer";
   const P = [];
@@ -2107,20 +2408,26 @@ function tourPages() {
       server ? "Settings → Your Taste shows your genres, and Discover finds new songs that aren't in your library yet." : "Your server's Settings → Your Taste shows your genres and finds new songs to try."] });
   P.push({ ic: "speaker", t: "Play it anywhere", d: `Pick where music plays from the speakers under the player: this ${myWord}, your server, or another device. The others become remotes.`,
     p: ["The list button shows Up Next.", "Crossfade (in Settings → Playback) blends one song into the next."] });
-  P.push({ ic: "eq", t: "Sound", isNew: true, d: `${wide() ? "Sound in the sidebar" : "The EQ tab"} shapes how music sounds on this ${myWord}. Each device keeps its own settings.`,
+  P.push({ ic: "eq", t: "Sound", d: `${wide() ? "Sound in the sidebar" : "Sound in the menu"} shapes how music sounds on this ${myWord}. Each device keeps its own settings.`,
     p: ["A ten-band equalizer with presets such as Bass Boost, Vocal and Podcast.", "Volume Boost goes up to 250 %, with a limiter that keeps loud songs clean.", "One earbud quieter? The Left–Right Check finds out, and Fix It evens them out."] });
+  if (server || ANDROID) P.push({ ic: "scope", t: "Focus mode", isNew: true, d: `Blocks the websites and apps that distract you, on every device at once. It's in the ${wide() ? "sidebar" : "menu"}.`,
+    p: ["Turn it on from any device. Only that one can turn it off, so you can't sneak around it.",
+      server ? `Press Turn on website blocking once (${win ? "Windows asks for permission" : "it asks for your password"}). It only runs while Focus is on.` : "Websites are blocked on your computers.",
+      server ? "Add the apps to keep closed on this computer." : "To block apps on this phone, add them there and follow the one-time step."] });
+  if (server) P.push({ ic: "cup", t: "Stay awake", isNew: true, d: `${wide() ? "The cup next to the volume" : "The switch in Settings"} keeps this ${pc} and its screen from sleeping until you turn it off.`, p: [] });
+  if (ANDROID) P.push({ ic: "menu", t: "The menu", isNew: true, d: "The tabs moved into a menu: tap ☰ at the top left.", p: ["Library: Songs, Albums, Playlists, Offline and History.", "Tools: Sound, Focus and Calendar.", "Settings → Updates gets new versions of Musiplex."] });
   if (ANDROID) P.push({ ic: "down", t: "Take it offline", d: "Tap the arrow next to a song, album or playlist to keep it on this phone.",
-    p: ["The Offline tab shows what's here and plays without your server.", "Sync downloads every song you don't have yet.", "Controls are on the lock screen, in the notification and in the Musiplex widgets."] });
+    p: ["Offline, in the menu, shows what's here and plays without your server.", "Sync downloads every song you don't have yet.", "Controls are on the lock screen, in the notification and in the Musiplex widgets."] });
   if (win) P.push({ ic: "expand", t: "The notch", d: "Rest your pointer at the top of the screen to open a slim bar with small tools:",
-    p: ["Music: the song, controls and volume. Calendar: your Workload tasks.", "File Box, Clipboard history, Notes and a Currency converter.", "Battery, and Settings for how long to hover before it opens."] });
+    p: ["Music: the song, controls and volume. Calendar: your Workload tasks. Focus: on, off and the websites.", "File Box, Clipboard history, Notes and a Currency converter.", "Battery, and Settings for how long to hover before it opens."] });
   if (win) P.push({ ic: "mini", t: "Mini player and tray", d: "Musiplex keeps running in the tray, so your phones can always play.",
-    p: ["The tray icon has play/pause and next.", "Settings → Open Mini Player for a small player that stays on top.", "Settings → Open Browser for the built-in browser; downloads go to Floaters."] });
+    p: ["The tray icon has play/pause, next and Stay awake.", "Settings → Open Mini Player for a small player that stays on top.", "Settings → Open Browser for the built-in browser; downloads go to Floaters."] });
   if (server) P.push({ ic: "phone", t: "Your phones", d: `Install Musiplex on your iPhone, iPad or Android phone. On your home Wi‑Fi it finds this ${pc} by itself.`,
     p: ["The first time, enter the pairing PIN from Settings → Server.", `Away from home: install Tailscale on this ${pc} and the phone.`] });
   P.push({ ic: "list", t: "Playlists and history", d: "Playlists you make anywhere show up on every device.",
-    p: ["The History tab lists every change (1.1, 1.2, …) and lets you go back.", "Rearrange playlists once and the new order shows everywhere."] });
+    p: ["History lists every change (1.1, 1.2, …) and lets you go back.", "Rearrange playlists once and the new order shows everywhere."] });
   P.push({ ic: "cal", t: "Workload", d: "Workload, the school tasks app that comes with Musiplex, keeps its list on your server.",
-    p: [`The calendar tab shows what's due${win ? ", and so does the notch's Calendar" : ""}.`, server ? "Link Toddle in Settings → Workload to bring your deadlines in." : "Link Toddle on your server (Settings → Workload) to bring your deadlines in."] });
+    p: [`Calendar shows what's due${win ? ", and so does the notch's Calendar" : ""}.`, server ? "Link Toddle in Settings → Workload to bring your deadlines in." : "Link Toddle on your server (Settings → Workload) to bring your deadlines in."] });
   P.push({ ic: "check", t: "You're all set", d: "See this tour again any time from Settings → Walkthrough.", p: [] });
   return P;
 }
@@ -2171,6 +2478,7 @@ async function boot() {
   maybeTour();
   if (host) start(host); else setTimeout(() => { if (!host && sheetName !== "tour") openLink(); }, 1500);
 }
+document.addEventListener("visibilitychange", () => { if (!document.hidden && focusPaint) focusPaint(); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden && !authed && host && !wantPin) start(host); });
 boot();
 </script>

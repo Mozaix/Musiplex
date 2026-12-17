@@ -39,16 +39,19 @@ Everything is on the [latest release](https://github.com/Mozaix/Musiplex/release
 **Windows** works like the Mac app, minus the Apple-only parts:
 - **The Musiplex window:** Home, Songs, Albums, Artists, playlists in the sidebar (drag songs onto them, drag to reorder), Surprise and Guess, search, the player bar with crossfade and a speaker button (this PC's speakers and Bluetooth headphones/speakers, or a phone). It plays the music itself, and closing the window keeps the music going.
 - **Settings:** the server's PIN and addresses, connected devices, music folders (**Import Folder…**), Floating, **Your Taste** with **Discover** (new songs per genre with previews, export for Spotify via TuneMyMusic or Soundiiz), version history with revert, crossfade, duplicates.
-- **The notch:** a slim bar at the top of the screen. Hover over it for the song and controls, a file box (drop files on it), clipboard history, notes, a currency converter, settings and the battery.
+- **The notch:** a slim bar at the top of the screen. Hover over it for the song and controls, a file box (drop files on it), clipboard history, notes, a currency converter, Focus, settings and the battery.
+- **Focus mode** and a **Stay awake** button (the cup next to the volume, also in the tray). See [Focus mode](#focus-mode).
 - **Mini player** that stays on top, and a **tray icon** with play/pause/next.
 - Music comes from your **Music** folder, **Documents › Songs** (new files in **Documents › Songs › Floaters**) and any folder you import. Settings live in `%APPDATA%\Musiplex`. To stop it starting at login, turn it off in Settings or run `Musiplex.exe --uninstall`.
 
 **Android** works like the iPhone app, minus the Apple-only parts:
-- Songs, Albums, Playlists, Offline and History tabs; Surprise and Guess; making, renaming, rearranging and editing playlists; reverting versions.
+- Songs, Albums, Playlists, Offline and History, with Sound, Focus and Calendar, in the ☰ menu; Surprise and Guess; making, renaming, rearranging and editing playlists; reverting versions.
 - The mini player expands into Now Playing (artwork colours, scrub bar, crossfade, choosing which device plays).
 - **Downloads** for offline listening (Sync downloads every song), with offline Surprise.
 - **Lock screen and notification player** with artwork, seek bar and buttons (headphone and Bluetooth buttons work too), shown whenever something plays on any of your devices.
 - **Widgets:** Now Playing (song, artwork, controls) and Play Music (Play Something / Continue). Long-press the app icon for the same two shortcuts.
+- **Focus mode** keeps the apps you pick closed. See [Focus mode](#focus-mode).
+- **Updates:** Settings → Updates downloads a new version and Android installs it over this one, as long as both were signed with the same key. If they weren't, it says so and links to the release page.
 - Pick your server from the list (same Wi‑Fi) or type its address (its Tailscale `100.x.y.z` address when you're away).
 
 ---
@@ -234,7 +237,7 @@ You can't merge Bluetooth and Wi‑Fi into one faster connection: Bluetooth adds
 
 ## Sound (equalizer, boost, balance)
 
-**Sound** in the Mac sidebar, **Sound & EQ** in the iPhone's sidebar, the **Sound** tab on iPad, the **EQ** tab on Android phones, and **Sound** in the Windows and Linux window. Each device keeps its own settings, because each has its own speakers and headphones. They apply to music playing on that device.
+**Sound** in the Mac sidebar, **Sound & EQ** in the iPhone's sidebar, the **Sound** tab on iPad, **Sound** in the Android menu, and **Sound** in the Windows and Linux window. Each device keeps its own settings, because each has its own speakers and headphones. They apply to music playing on that device.
 
 - **Equalizer:** ten bands (32 Hz – 16 kHz, ±12 dB) and presets (Bass Boost, Vocal, Loudness, Podcast…).
 - **Volume boost:** up to 250 %. A look-ahead limiter turns loud peaks down just before they arrive, so the music gets louder without clipping or crackling.
@@ -246,6 +249,28 @@ You can't merge Bluetooth and Wi‑Fi into one faster connection: Bluetooth adds
   - **Fix It** applies the correction in one click: half the difference up on the quiet side, half down on the loud side, with the lows and highs adjusted separately. On a Mac it also centres the system balance if it was off.
 - With **Sound tuning** off, music plays untouched.
 - On Windows, Linux and Android, the Sound tab needs a server from this version or newer when streaming, because the server has to allow the page to process its songs.
+
+## Focus mode
+
+Blocks the websites, IP addresses and apps you list while you work. The websites and the on/off switch are shared: turn Focus on from any device and it's on everywhere. Only the device that turned it on can turn it off, or take things off the lists while it's on.
+
+| | Websites and IP addresses | Apps |
+| --- | --- | --- |
+| **Mac** | Yes, in every browser | Yes |
+| **Windows** | Yes, in every browser | Yes |
+| **Linux** | Yes, in every browser | Yes |
+| **Android** | No (blocked on your computers) | Yes |
+| **iPhone / iPad** | No (blocked on your computers) | Through a Shortcuts automation (the steps are in Focus) |
+
+- **Websites on a computer** need a small blocker, installed once from the Focus page (Settings → Focus on the Mac). The Mac and Linux ask for your password, Windows for permission. On Windows and Linux it only runs while Focus is on. **Remove blocker** takes it off again.
+- **How it blocks:** the hosts file, DNS rules for subdomains (Mac and Windows) and the firewall. Some large sites share addresses, so another site on the same address can stop opening too while Focus is on.
+- **Apps on a computer** are closed as soon as they open, without asking, so save your work before turning Focus on. Each computer has its own list.
+- **Linux without a password window:** the Focus page shows a command to paste in a terminal instead. Websites need systemd, and nftables or iptables.
+- **Apps on Android** need Android's Accessibility permission, which you turn on yourself (the Focus page has the steps). Musiplex only asks Android which app opened; it can't read the screen or what you type.
+
+## Stay awake
+
+The cup in the Mac's menu bar, next to the volume in the Windows and Linux window, and in the Windows tray keeps the computer and its screen from sleeping until you turn it off.
 
 ## Notch
 
@@ -266,8 +291,8 @@ You can't merge Bluetooth and Wi‑Fi into one faster connection: Bluetooth adds
 | `Shared/` | Models, playback engine (crossfade), shared UI |
 | `Config/` | Info.plist files |
 | `Client/` | The player page shared by Android and the Windows / Linux app window (`musiplex.html`) |
-| `Linux/` | The Linux and Windows server (`musiplex_server.py`) and the Linux installer |
-| `Windows/` | The Windows launcher, built into `Musiplex.exe` by GitHub Actions |
+| `Linux/` | The Linux and Windows server (`musiplex_server.py`), Focus mode for both (`focus_mode.py`), the Linux website blocker and the Linux installer |
+| `Windows/` | The Windows launcher, built into `Musiplex.exe` by GitHub Actions, and the Windows website blocker |
 | `Android/` | The Android app (built into the APK by GitHub Actions) |
 | `Workload/` | Workload (school tasks) for Windows and Android: the page, the Windows app and the Android app |
 | `Installer/` | The Windows installer (Inno Setup) and the Mac .pkg builder, with a checkbox per app |

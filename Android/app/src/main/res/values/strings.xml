@@ -8,4 +8,6 @@
     <string name="sc_surprise_long">Play something picked for you</string>
     <string name="sc_continue">Continue</string>
     <string name="sc_continue_long">Continue what you were playing</string>
+    <string name="focus_guard">Musiplex Focus</string>
+    <string name="focus_guard_about">Brings you back to Musiplex when you open an app on your Focus list while Focus is on. It only learns which app opened: it can\'t read your screen or what you type.</string>
 </resources>

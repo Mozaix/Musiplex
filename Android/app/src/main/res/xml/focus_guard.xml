@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only "which app just opened". It can't read the screen (canRetrieveWindowContent is off)
+     or what's typed. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:canRetrieveWindowContent="false"
+    android:description="@string/focus_guard_about"
+    android:notificationTimeout="100"
+    android:settingsActivity="com.musiplex.android.MainActivity" />

@@ -28,6 +28,7 @@ import json
 import os
 import random
 import secrets
+import shutil
 import socket
 import subprocess
 import time
@@ -36,6 +37,8 @@ import uuid
 from pathlib import Path
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
+
+import focus_mode
 
 try:
     import mutagen
@@ -50,7 +53,7 @@ except ImportError:  # Bonjour is optional (Tailscale / typed address still work
 
 AUDIO = {".mp3", ".m4a", ".mp4", ".aac", ".wav", ".aif", ".aiff", ".flac", ".ogg", ".opus", ".caf"}
 WINDOWS = os.name == "nt"
-VERSION = "2.8.5"
+VERSION = "2.9"
 RELEASES = "https://api.github.com/repos/Mozaix/Musiplex/releases/latest"
 CONFIG = (Path(os.environ.get("APPDATA", Path.home())) / "Musiplex" if WINDOWS
           else Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "musiplex")
@@ -662,6 +665,65 @@ class Server:
         self.mac_state_at = 0.0
         self.mac_tracks: dict[str, dict] = {}
         self.mac_keys: dict[str, str] = {}
+        # Focus mode: shared with the linked Mac and every phone. This computer's ID in it is
+        # the one it uses on the Mac's link, so the Mac knows who turned it on.
+        self.server_id = "server-" + self.token[:12]
+        self.focus = focus_mode.Focus(CONFIG, self.server_id, socket.gethostname().split(".")[0] or self.name, self.focus_changed)
+        self.stay_awake = bool(cfg.get("stayAwake"))
+        self.inhibitors: list[subprocess.Popen] = []
+
+    # ---- focus mode and staying awake
+
+    def focus_changed(self):
+        """Focus changed here: tell every device, and the linked Mac."""
+        msg = {"type": "focus", "text": self.focus.json()}
+        self.broadcast(msg)
+        if self.mac_ws is not None:
+            asyncio.ensure_future(self.send(self.mac_ws, msg))
+
+    def apply_awake(self):
+        """Windows: don't sleep while music plays; with Stay awake on, keep the screen on too.
+        Linux: only Stay awake (asks the desktop, and systemd for computers without one)."""
+        if WINDOWS:
+            flags = 0x80000000 | (0x1 if self.awake or self.stay_awake else 0) | (0x2 if self.stay_awake else 0)
+            try:
+                import ctypes
+                ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint(flags))
+            except Exception:
+                pass
+            return
+        self.inhibitors = [p for p in self.inhibitors if p.poll() is None]
+        if self.stay_awake and not self.inhibitors:
+            why = "Stay awake is on in Musiplex"
+            for cmd in (["systemd-inhibit", "--what=idle", "--who=Musiplex", f"--why={why}", "--mode=block"],
+                        ["kde-inhibit", "--power", "--screenSaver"],
+                        ["gnome-session-inhibit", "--inhibit", "idle", "--reason", why]):
+                if shutil.which(cmd[0]):
+                    try:
+                        self.inhibitors.append(subprocess.Popen([*cmd, "sleep", "infinity"], stdin=subprocess.DEVNULL,
+                                                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                                                start_new_session=True))
+                    except OSError:
+                        pass
+        elif not self.stay_awake:
+            for p in self.inhibitors:
+                try:
+                    os.killpg(p.pid, 15)         # it and the `sleep` it runs
+                except OSError:
+                    pass
+            for p in self.inhibitors:
+                try:
+                    p.wait(1)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+            self.inhibitors = []
+
+    def set_awake(self, on: bool):
+        """Called on the server's own thread."""
+        self.stay_awake = on
+        self.cfg["stayAwake"] = on
+        Library._save(self.cfg_file, self.cfg)
+        self.apply_awake()
 
     # ---- helpers
 
@@ -805,6 +867,14 @@ class Server:
             return web.Response(status=404)
         return web.FileResponse(path)  # handles Range requests
 
+    async def focus_state(self, request):
+        """Focus, for a phone that isn't connected right now (a blocked app was just opened)."""
+        if not self.authorized(request):
+            return web.Response(status=401)
+        if self.for_leader(request):
+            return await self.proxy(request)
+        return web.Response(text=self.focus.json(), content_type="application/json", headers={"Cache-Control": "no-store"})
+
     async def pair(self, request):
         """Another Musiplex (your Mac) trades the PIN for the token, to pull Floaters."""
         if request.query.get("pin") != self.pin:
@@ -896,6 +966,48 @@ class Server:
                                   "tailscale": self.tailscale_ip(), "floatersPath": str(FLOATERS),
                                   "fileboxPath": str(FILEBOX)},
                                  headers={"Cache-Control": "no-store"})
+
+    async def local_focus(self, request):
+        """The Focus page in this computer's window. POST {"action", "value"} changes something."""
+        if request.method == "POST":
+            if not self.local(request, write=True):
+                return web.Response(status=403)
+            try:
+                body = await request.json()
+            except ValueError:
+                return web.Response(status=400)
+            action = str(body.get("action") or "")
+            if action in ("install", "uninstall"):
+                asyncio.ensure_future(self.focus.install(remove=action == "uninstall"))   # waits for your password
+                await asyncio.sleep(0)
+                return web.json_response(self.focus.view())
+            problem = self.focus.change(action, body.get("value"))
+            return web.json_response({**self.focus.view(), **({"problem": problem} if problem else {})})
+        if not self.local(request):
+            return web.Response(status=403)
+        return web.json_response(self.focus.view(), headers={"Cache-Control": "no-store"})
+
+    async def local_focus_apps(self, request):
+        """Apps on this computer that can go on the list."""
+        if not self.local(request):
+            return web.Response(status=403)
+        find = focus_mode.windows_apps if WINDOWS else focus_mode.linux_apps
+        try:
+            apps = await asyncio.get_running_loop().run_in_executor(None, find)
+        except Exception as e:
+            print("focus: couldn't list the apps:", repr(e), flush=True)
+            apps = []
+        return web.json_response([{"id": a["id"], "name": a["name"], "open": bool(a.get("open"))} for a in apps])
+
+    async def local_awake(self, request):
+        """Stay awake: this computer and its screen don't sleep until you turn it off."""
+        if request.method == "POST":
+            if not self.local(request, write=True):
+                return web.Response(status=403)
+            self.set_awake((await request.json()).get("on") is True)
+        elif not self.local(request):
+            return web.Response(status=403)
+        return web.json_response({"on": self.stay_awake})
 
     async def local_ui(self, request):
         if not self.local(request, write=True):
@@ -1313,7 +1425,8 @@ class Server:
                 ws = await self.client.ws_connect(f"ws://{lead['host']}:{lead['ws']}/", heartbeat=30,
                                                   max_msg_size=16 << 20)
                 await ws.send_str(json.dumps({"type": "hello", "token": lead["token"], "kind": "server",
-                                              "deviceID": "server-" + self.token[:12], "name": self.name}))
+                                              "deviceID": self.server_id, "name": self.name}))
+                told = False                  # our Focus goes over once, after the Mac's has come in
                 async for msg in ws:
                     if msg.type != WSMsgType.TEXT:
                         continue
@@ -1322,6 +1435,11 @@ class Server:
                     if kind in ("welcome", "state", "promoted") and m.get("state"):
                         self.mac_ws = ws
                         self.mac_state, self.mac_state_at = m["state"], now()
+                    elif kind == "focus":
+                        ours = self.take_mac_focus(m.get("text"))
+                        if ours and not told:
+                            await self.send(ws, {"type": "focus", "text": self.focus.json()})
+                        told = True
                     elif kind == "tick" and self.mac_state is not None:
                         self.mac_state["position"] = m.get("position") or 0
                         self.mac_state["isPlaying"] = bool(m.get("isPlaying"))
@@ -1334,6 +1452,13 @@ class Server:
                 pass
             self.mac_ws, self.mac_state = None, None
             await asyncio.sleep(3)
+
+    def take_mac_focus(self, text) -> bool:
+        """The linked Mac's Focus (it has checked who may turn it off). True: ours is newer."""
+        try:
+            return self.focus.receive(json.loads(text or ""), "mac", trusted=True)
+        except (TypeError, ValueError):
+            return False
 
     async def load_mac_catalog(self, lead):
         async with self.client.get(f"http://{lead['host']}:{lead['http']}/catalog?t={lead['token']}") as r:
@@ -1409,6 +1534,7 @@ class Server:
             hosts = [h for h in [self.tailscale_ip()] if h]
             await self.send(ws, {"type": "welcome", "token": self.token, "name": self.name, "noSpeaker": True,
                                  "state": self.session.snapshot(), "devices": self.devices(), "hosts": hosts})
+            await self.send(ws, {"type": "focus", "text": self.focus.json()})
             self.broadcast({"type": "devices", "devices": self.devices()})
             return
         if not client["authed"]:
@@ -1429,6 +1555,13 @@ class Server:
         elif kind == "playlist":
             self.library.edit_playlist(m.get("text"), m.get("name"), m.get("ids"), m.get("removeIDs"), source)
             self.broadcast({"type": "library"})
+        elif kind == "focus":
+            try:
+                raw = json.loads(m.get("text") or "")
+            except (TypeError, ValueError):
+                return
+            if self.focus.receive(raw, client["deviceID"]):
+                await self.send(ws, {"type": "focus", "text": self.focus.json()})
         elif kind == "deletePlaylist":
             self.library.delete_playlist(m.get("text"), source)
             self.broadcast({"type": "library"})
@@ -1455,13 +1588,10 @@ class Server:
                 self.broadcast({"type": "tick", "position": self.session.position(), "isPlaying": True})
             if n % 20 == 0:
                 self.stats.save()
-            if WINDOWS and playing != self.awake:   # don't let the PC sleep while music plays
+            if playing != self.awake:
                 self.awake = playing
-                try:
-                    import ctypes
-                    ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | (0x00000001 if playing else 0))
-                except Exception:
-                    pass
+                if WINDOWS:                   # don't let the PC sleep while music plays
+                    self.apply_awake()
 
     async def rescanner(self):
         """Quick check every 20 s (only new/changed files are read), so new Floaters show up fast."""
@@ -1500,6 +1630,7 @@ class Server:
         http.router.add_get("/art/{id}", self.art)
         http.router.add_get("/file/{name}", self.file)
         http.router.add_get("/pair", self.pair)
+        http.router.add_get("/focus", self.focus_state)
         http.router.add_get("/floaters", self.floaters)
         http.router.add_get("/floater", self.floater)
         # The desktop window (this computer only).
@@ -1512,6 +1643,9 @@ class Server:
         http.router.add_get("/workload", self.workload_page)
         http.router.add_get("/local/token", self.local_token)
         http.router.add_post("/local/ui", self.local_ui)
+        http.router.add_route("*", "/local/focus", self.local_focus)
+        http.router.add_get("/local/focus/apps", self.local_focus_apps)
+        http.router.add_route("*", "/local/awake", self.local_awake)
         http.router.add_route("*", "/local/folders", self.local_folders)
         http.router.add_post("/local/floating", self.local_floating)
         http.router.add_get("/local/taste", self.local_taste)
@@ -1540,8 +1674,10 @@ class Server:
         print(f"  songs: {len(self.library.tracks)}  ·  PIN: {self.pin}", flush=True)
         print(f"  home network: {self.lan_ip()}  ·  Tailscale: {self.tailscale_ip() or 'off'}", flush=True)
         print(f"  ports: {self.http_port} (HTTP), {self.ws_port} (WebSocket)", flush=True)
+        if self.stay_awake:
+            self.apply_awake()
         try:
-            jobs = [self.ticker(), self.rescanner(), self.mac_link()]
+            jobs = [self.ticker(), self.rescanner(), self.mac_link(), self.focus.loop()]
             if getattr(self, "toddle", None) is not None:
                 jobs.append(self.toddle.loop(self.client))   # Toddle deadlines every 15 minutes
             await asyncio.gather(*jobs)

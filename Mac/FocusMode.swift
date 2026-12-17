@@ -118,13 +118,19 @@ final class FocusController {
 
     // MARK: From a phone
 
-    /// A phone sent its copy. Returns what everyone should now have.
-    func receive(_ incoming: FocusMode, from deviceID: String) {
-        var merged = state.merged(with: incoming, from: deviceID)
+    /// A phone sent its copy, or a linked Windows/Linux server (`trusted`: it has already
+    /// checked who may turn Focus off, the same way this Mac does).
+    func receive(_ incoming: FocusMode, from deviceID: String, trusted: Bool = false) {
+        var merged = state.merged(with: incoming, from: deviceID, trustOff: trusted)
         // A phone asked to end a Focus it didn't start: refuse, and make sure it hears
         // the real state (newer than its request).
         if incoming.changed > state.changed, !incoming.on, merged.on {
             merged.changed = FocusMode.now
+        }
+        // Both lists were put together: newer than either, so every device takes the result.
+        if merged.listsChanged == incoming.listsChanged,
+           merged.domains != incoming.domains || merged.macApps != incoming.macApps {
+            merged.listsChanged = FocusMode.now
         }
         if merged != state {
             state = merged

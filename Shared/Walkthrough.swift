@@ -15,7 +15,7 @@ struct WalkthroughPage: Identifiable {
 /// don't go unnoticed) and any time from Help (Mac), the sidebar (iPhone) or the ? button (iPad).
 enum Walkthrough {
     /// Bump when the tour changes enough to show it again.
-    static let version = "2.8.5"
+    static let version = "2.9"
     private static let key = "walkthroughSeen"
 
     static var isDue: Bool { UserDefaults.standard.string(forKey: key) != version }
@@ -49,7 +49,7 @@ enum Walkthrough {
                                  "Clipboard history, Notes, and Money (a currency converter).",
                                  "Settings: how long to hover before it opens, and hiding it when nothing plays."]),
         WalkthroughPage(symbol: "scope", title: "Focus mode",
-                        text: "Block distracting websites, IP addresses and apps while you work, on this Mac and your phone.",
+                        text: "Block distracting websites, IP addresses and apps while you work, on this Mac, your other computers and your phone.",
                         points: ["Add sites and apps in the notch's Focus tab or Settings → Focus, then Turn On.",
                                  "Only the device that turned Focus on can turn it off, so you can't sneak around it from another one.",
                                  "Install the website blocker once in Settings → Focus (it asks for your Mac password)."]),
@@ -108,8 +108,8 @@ enum Walkthrough {
                             points: ["History lists every change (1.1, 1.2, …) and lets you go back.",
                                      "Surprise picks songs as it plays, and Guess makes a list for this time of day."]),
             WalkthroughPage(symbol: "scope", title: "Focus mode",
-                            text: "Focus blocks distracting websites and apps on your Mac, and apps on this \(device).",
-                            points: ["Turn it on from here or the Mac. Only the device that turned it on can turn it off.",
+                            text: "Focus blocks distracting websites and apps on your computers, and apps on this \(device).",
+                            points: ["Turn it on from any device. Only the device that turned it on can turn it off.",
                                      "To block apps on this \(device), follow the Shortcuts steps in Focus once."]),
             WalkthroughPage(symbol: "mic.fill", title: "Siri and Shortcuts",
                             text: "Say “Play something on Musiplex”, “Play music on Musiplex” or “Stop Musiplex”.",

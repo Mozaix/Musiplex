@@ -1,0 +1,182 @@
+# Checks Focus mode and the Android build on GitHub's machines: installs the website blocker
+# for real, makes sure it blocks, and makes sure it leaves nothing behind.
+name: Checks
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ["Linux/**", "Windows/**", "Android/**", "Client/**", ".github/workflows/checks.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Website blocker
+        run: |
+          set -eux
+          list="$HOME/.config/musiplex/focus-block.txt"; mkdir -p "$(dirname "$list")"
+          put() { printf "$1" > "$list.tmp"; mv "$list.tmp" "$list"; }
+          until_() { for i in $(seq 40); do if eval "$1"; then return 0; fi; sleep 0.5; done; echo "FAILED: $1"; sudo journalctl -u musiplex-focus.service --no-pager | tail -30; return 1; }
+          cp /etc/hosts before
+          put 'off\n'
+          curl -sS -m 15 -o /dev/null https://example.com
+          sudo /usr/bin/python3 -I Linux/focus_blocker.py --install "$list"
+          until_ '! systemctl is-active -q musiplex-focus.service'
+          cmp /etc/hosts before
+          put 'on\ndomain example.com\nip 9.9.9.9\n'                       # turning on starts it by itself
+          until_ 'grep -q "0.0.0.0 example.com www.example.com" /etc/hosts'
+          until_ 'sudo nft list table inet musiplex_focus | tee /dev/stderr | grep -q 9.9.9.9'
+          until_ '[ $(sudo nft list table inet musiplex_focus | grep -oE "[0-9]+(\.[0-9]+){3}" | sort -u | wc -l) -gt 1 ]'
+          ! curl -sS -m 10 -o /dev/null https://example.com
+          ! curl -sS -m 5 -o /dev/null https://9.9.9.9
+          curl -sS -m 15 -o /dev/null https://github.com
+          sudo cp before /etc/hosts                                       # taken out by hand: it comes back
+          until_ 'grep -q "example.com" /etc/hosts'
+          put 'off\n'
+          until_ '! systemctl is-active -q musiplex-focus.service'
+          cmp /etc/hosts before
+          ! sudo nft list table inet musiplex_focus
+          until_ 'curl -sS -m 15 -o /dev/null https://example.com'
+          put 'on\ndomain example.com\n'; until_ 'grep -q "example.com" /etc/hosts'
+          sudo /usr/bin/python3 -I /usr/local/lib/musiplex/focus_blocker.py --remove
+          cmp /etc/hosts before
+          test ! -e /usr/local/lib/musiplex && test ! -e /etc/systemd/system/musiplex-focus.path
+      - name: Closing apps
+        run: |
+          set -eux
+          mkdir -p ~/.local/share/applications /tmp/apps
+          cp /usr/bin/sleep /tmp/apps/testapp
+          printf '[Desktop Entry]\nType=Application\nName=Test App\nExec=/tmp/apps/testapp %%U\n' > ~/.local/share/applications/test-app.desktop
+          cat > /tmp/apps/t.py <<'P'
+          import asyncio, subprocess, sys, tempfile, time
+          from pathlib import Path
+          sys.path.insert(0, "Linux")
+          import focus_mode as fm
+          async def main():
+              f = fm.Focus(Path(tempfile.mkdtemp()), "server-x", "PC", lambda: None)
+              assert any(a["id"] == "test-app" for a in fm.linux_apps())
+              assert f.change("addApp", {"id": "test-app"}) is None
+              other = subprocess.Popen(["/usr/bin/sleep", "60"])
+              app = subprocess.Popen(["/tmp/apps/testapp", "60"])
+              job = asyncio.ensure_future(f.loop())
+              await asyncio.sleep(3); assert app.poll() is None, "closed while Focus is off"
+              f.change("on", None); await asyncio.sleep(3); assert app.poll() is not None, "not closed"
+              app = subprocess.Popen(["/tmp/apps/testapp", "60"]); await asyncio.sleep(4); assert app.poll() is not None, "came back"
+              assert other.poll() is None, "closed something else"; other.kill()
+              t = time.perf_counter(); [f.close_apps() for _ in range(10)]; print(f"one look: {(time.perf_counter()-t)*100:.1f} ms")
+              job.cancel()
+          asyncio.run(main()); print("ok")
+          P
+          python3 /tmp/apps/t.py
+      - name: Server starts, and Stay awake holds
+        run: |
+          set -eux
+          python3 -m venv /tmp/v && /tmp/v/bin/pip -q install aiohttp mutagen zeroconf
+          /tmp/v/bin/python Linux/musiplex_server.py & srv=$!
+          for i in $(seq 40); do curl -s http://127.0.0.1:7860/ping && break; sleep 0.5; done
+          curl -sf http://127.0.0.1:7860/app > /dev/null
+          curl -sf http://127.0.0.1:7860/local/focus; echo
+          curl -sf -XPOST -H 'X-Musiplex: 1' -d '{"on":true}' http://127.0.0.1:7860/local/awake; sleep 1
+          systemd-inhibit --list | tee /dev/stderr | grep -q Musiplex || echo "::warning::this runner didn't allow staying awake"
+          curl -sf -XPOST -H 'X-Musiplex: 1' -d '{"on":false}' http://127.0.0.1:7860/local/awake; sleep 1
+          ! systemd-inhibit --list | grep -q Musiplex
+          kill $srv
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Website blocker
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $list = "$env:APPDATA\Musiplex\focus-block.txt"; New-Item -ItemType Directory -Force (Split-Path $list) | Out-Null
+          $hosts_ = "$env:SystemRoot\System32\drivers\etc\hosts"
+          function Put($t) { [IO.File]::WriteAllText("$list.tmp", $t); Move-Item "$list.tmp" $list -Force }
+          function Until_($what, $test) { foreach ($i in 1..60) { if (& $test) { Write-Host "ok: $what"; return }; Start-Sleep -Milliseconds 500 }; Get-Content $hosts_ | Write-Host; throw "FAILED: $what" }
+          function Opens($u) { & curl.exe -sS -m 10 -o NUL $u 2>&1 | Out-Null; $LASTEXITCODE -eq 0 }
+          function Blocked { [bool]((Get-Content $hosts_) -match '0\.0\.0\.0 example\.com www\.example\.com') }
+          function Running { (Get-ScheduledTask 'Musiplex Focus').State -eq 'Running' }
+          function Rules { @(Get-NetFirewallRule -Group 'Musiplex Focus' -ErrorAction SilentlyContinue) }
+          function Nrpt { @(Get-DnsClientNrptRule | Where-Object Comment -eq 'Musiplex Focus') }
+          if (-not (Opens https://example.com)) { throw 'no internet here' }
+          Put "off`n"
+          $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+          & $ps -NoProfile -ExecutionPolicy Bypass -File Windows\focus_blocker.ps1 -Install -StateFile $list
+          if ($LASTEXITCODE) { throw 'install failed' }
+          Until_ 'stops while Focus is off' { -not (Running) }
+          if (Blocked) { throw 'blocked while off' }
+          Put "on`ndomain example.com`nip 9.9.9.9`napp focusdummy.exe`n"
+          schtasks /run /tn 'Musiplex Focus' | Out-Null
+          Until_ 'hosts file' { Blocked }
+          Until_ 'firewall' { (Rules).Count -eq 1 }
+          Until_ 'the website''s addresses' { $a = @((Rules | Get-NetFirewallAddressFilter).RemoteAddress); Write-Host $a; $a.Count -gt 1 -and $a -contains '9.9.9.9' }
+          Until_ 'DNS rule' { (Nrpt).Count -ge 1 }
+          if (Opens https://example.com) { throw 'example.com still opens' }
+          if (Opens https://9.9.9.9) { throw '9.9.9.9 still opens' }
+          if (-not (Opens https://github.com)) { throw 'other sites stopped opening' }
+          if (@(Resolve-DnsName sub.example.com -ErrorAction SilentlyContinue | Where-Object IPAddress).Count) { throw 'a subdomain still resolves' }
+          Put "off`n"
+          Until_ 'stops' { -not (Running) }
+          if ((Blocked) -or (Rules).Count -or (Nrpt).Count) { throw 'something was left behind' }
+          Until_ 'example.com opens again' { Opens https://example.com }
+          Put "on`ndomain example.com`n"; schtasks /run /tn 'Musiplex Focus' | Out-Null; Until_ 'on again' { Blocked }
+          $sd = (New-Object -ComObject Schedule.Service); $sd.Connect(); Write-Host $sd.GetFolder('\').GetTask('Musiplex Focus').GetSecurityDescriptor(7)
+          & $ps -NoProfile -ExecutionPolicy Bypass -File Windows\focus_blocker.ps1 -Remove
+          if ((Blocked) -or (Rules).Count -or (Nrpt).Count -or (Test-Path "$env:ProgramFiles\Musiplex Focus") -or (Get-ScheduledTask 'Musiplex Focus' -ErrorAction SilentlyContinue)) { throw 'not removed' }
+          Write-Host 'removed cleanly'
+      - name: Closing apps
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force C:\t | Out-Null
+          Copy-Item $env:SystemRoot\System32\PING.EXE C:\t\focusdummy.exe
+          @'
+          import asyncio, os, subprocess, sys, tempfile
+          from pathlib import Path
+          sys.path.insert(0, "Linux")
+          import focus_mode as fm
+          async def main():
+              f = fm.Focus(Path(tempfile.mkdtemp()), "server-x", "PC", lambda: None)
+              apps = fm.windows_apps(); print(len(apps), "apps, e.g.", [a["name"] for a in apps[:8]]); assert apps
+              assert f.change("addApp", {"id": "explorer.exe"}), "Windows itself must not go on the list"
+              assert f.change("addApp", {"id": r"C:\t\FocusDummy.exe", "name": "Dummy"}) is None
+              run = lambda: subprocess.Popen([r"C:\t\focusdummy.exe", "-n", "60", "127.0.0.1"], stdout=subprocess.DEVNULL)
+              other = subprocess.Popen(["ping", "-n", "60", "127.0.0.1"], stdout=subprocess.DEVNULL)
+              app = run(); job = asyncio.ensure_future(f.loop())
+              await asyncio.sleep(3); assert app.poll() is None, "closed while Focus is off"
+              f.change("on", None); await asyncio.sleep(3); assert app.poll() is not None, "not closed"
+              app = run(); await asyncio.sleep(4); assert app.poll() is not None, "came back"
+              assert other.poll() is None, "closed something else"; other.kill(); job.cancel()
+              assert "app focusdummy.exe" in f.block_file.read_text()
+          asyncio.run(main()); print("ok")
+          '@ | Set-Content C:\t\t.py
+          python C:\t\t.py
+          if ($LASTEXITCODE) { throw "failed" }
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Build the APK
+        run: gradle -p Android assembleRelease --no-daemon
+      - name: Focus and updates are in it
+        run: |
+          set -eux
+          apk=Android/app/build/outputs/apk/release/app-release.apk
+          aapt=$(ls -d "$ANDROID_HOME"/build-tools/*/ | tail -1)aapt2
+          "$aapt" dump permissions "$apk" | grep REQUEST_INSTALL_PACKAGES
+          "$aapt" dump xmltree --file AndroidManifest.xml "$apk" | grep -E "FocusGuard|Updater"
