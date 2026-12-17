@@ -101,7 +101,7 @@ jobs:
           $hosts_ = "$env:SystemRoot\System32\drivers\etc\hosts"
           function Put($t) { [IO.File]::WriteAllText("$list.tmp", $t); Move-Item "$list.tmp" $list -Force }
           function Until_($what, $test) { foreach ($i in 1..60) { if (& $test) { Write-Host "ok: $what"; return }; Start-Sleep -Milliseconds 500 }; Get-Content $hosts_, "$env:ProgramFiles\Musiplex Focus\last-error.txt" -ErrorAction SilentlyContinue | Write-Host; Get-NetFirewallRule -Group 'Musiplex Focus' -ErrorAction SilentlyContinue | Out-String | Write-Host; throw "FAILED: $what" }
-          function Opens($u) { & curl.exe -sS -m 10 -o NUL $u 2>&1 | Out-Null; $LASTEXITCODE -eq 0 }
+          function Opens($u) { & curl.exe -s -m 10 -o NUL $u | Out-Null; $LASTEXITCODE -eq 0 }
           function Blocked { [bool]((Get-Content $hosts_) -match '0\.0\.0\.0 example\.com www\.example\.com') }
           function Running { (Get-ScheduledTask 'Musiplex Focus').State -eq 'Running' }
           function Rules { @(Get-NetFirewallRule -Group 'Musiplex Focus' -ErrorAction SilentlyContinue) }
@@ -133,6 +133,7 @@ jobs:
           if ((Blocked) -or @(Rules).Count -or @(Nrpt).Count -or (Test-Path "$env:ProgramFiles\Musiplex Focus") -or (Get-ScheduledTask 'Musiplex Focus' -ErrorAction SilentlyContinue)) { throw 'not removed' }
           Write-Host 'removed cleanly'
       - name: Closing apps
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force C:\t | Out-Null
