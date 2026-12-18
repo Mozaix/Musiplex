@@ -465,6 +465,16 @@ const L = {
   get: p => fetch(p, { cache: "no-store" }).then(r => r.ok ? r.json() : Promise.reject(r.status)),
   post: (p, body) => fetch(p, { method: "POST", headers: { "Content-Type": "application/json", "X-Musiplex": "1" }, body: JSON.stringify(body || {}) }).then(r => r.json()),
 };
+// The page the built-in browser opens to (and its Home button) on Windows, Linux and Android.
+// The Mac, iPhone and iPad use Shared/BrowserHome.swift.
+function hasBrowser() { return !!((api && api.open_browser) || (bridge && bridge.openBrowser) || (local && !ANDROID)); }
+function openBrowser() {
+  if (api && api.open_browser) return api.open_browser("", BROWSER_HOME);        // Windows: Musiplex's own browser
+  if (bridge && bridge.openBrowser) return bridge.openBrowser(BROWSER_HOME);      // Android: Musiplex's own browser
+  if (local) return L.post("/local/browser", { url: BROWSER_HOME }).catch(() => openURL(BROWSER_HOME));   // Linux: a Chromium/Brave window
+  openURL(BROWSER_HOME);
+}
+const BROWSER_HOME = "https://spotdown.org";
 function openURL(u) { if (api && api.open_url) api.open_url(u); else if (bridge && bridge.openUrl) bridge.openUrl(u); else window.open(u, "_blank"); }
 
 // ======================================================================= library helpers
@@ -1485,7 +1495,7 @@ function viewSettings(c) {
     drawF();
     const add = h(`<div class="btns" style="padding:8px 0 0"><button class="btn small">${icon("plus")} Import Folder…</button><button class="btn small">${icon("folder")} Open Floaters</button></div>`);
     add.children[0].onclick = importFolder; add.children[1].onclick = () => L.post("/local/open", { what: "floaters" });
-    if (api && api.open_browser) { const b = h(`<button class="btn small">${icon("link")} Open Browser</button>`); b.onclick = () => api.open_browser(""); add.appendChild(b); }
+    if (hasBrowser()) { const b = h(`<button class="btn small">${icon("globe")} Open Browser</button>`); b.onclick = openBrowser; add.appendChild(b); }
     f.appendChild(add);
     f.appendChild(h(`<div class="note">Your Music folder and Documents › Songs are always included. Drop files in Documents › Songs › Floaters and they show up in Floating within seconds.</div>`));
     // Floating
@@ -1573,7 +1583,7 @@ function viewSettings(c) {
   const ab = card(c, "note", "About");
   const tb = h(`<div class="btns" style="padding:0 0 8px"><button class="btn small">${icon("sparkles")} Walkthrough</button></div>`);
   tb.firstChild.onclick = openTour; ab.appendChild(tb);
-  ab.appendChild(h(`<div class="note">Musiplex 2.9.1 · ${ANDROID ? "Android" : local && local.windows ? "Windows" : "Desktop"}. Nothing about you is built into the app: the server's PIN and key are made on it, and this ${myWord}'s ID is made here.</div>`));
+  ab.appendChild(h(`<div class="note">Musiplex 2.9.5 · ${ANDROID ? "Android" : local && local.windows ? "Windows" : "Desktop"}. Nothing about you is built into the app: the server's PIN and key are made on it, and this ${myWord}'s ID is made here.</div>`));
 }
 /** Android: check GitHub for a newer Musiplex and install it over this one. */
 function phoneUpdates(box) {
@@ -1788,6 +1798,7 @@ function buildPhone() {
   <div id="scrim"></div>
   <nav id="menu" aria-label="Menu"><div class="logo"><b>${icon("note")}</b>Musiplex</div>
     ${PHONE_TABS.map(([v, t, i], n) => `${n === 0 ? `<div class="sec">LIBRARY</div>` : v === "sound" ? `<div class="sec">TOOLS</div>` : ""}<button class="nav" data-tab="${v}">${icon(i)}${t}${v === "focus" ? `<i class="focusdot hidden"></i>` : ""}</button>`).join("")}
+    ${hasBrowser() ? `<button class="nav" id="mbrw">${icon("globe")}Browser</button>` : ""}
     <div class="gap"></div><button class="nav" id="mtour">${icon("sparkles")}Walkthrough</button><button class="nav" id="mset">${icon("gear")}Settings</button></nav>
   <div id="mini" class="hidden"><div class="art np-art" id="miniart"></div><div class="t"><div class="n np-title"></div><div class="w">${icon("speaker")}<span class="np-where"></span></div></div><button class="np-toggle"></button><button class="np-next" style="font-size:20px">${icon("next")}</button></div>
   <div id="full"><div class="tint"></div><div class="in">
@@ -1805,6 +1816,7 @@ function buildPhone() {
   $("menubtn").onclick = () => menu(true);
   $("scrim").onclick = () => menu(false);
   $("mtour").onclick = () => { menu(false); openTour(); };
+  if ($("mbrw")) $("mbrw").onclick = () => { menu(false); openBrowser(); };
   $("mset").onclick = () => { menu(false); go({ v: "settings" }, true); };
   const mn = $("menu"); let mx = null, md = 0;       // swipe it away
   mn.addEventListener("touchstart", e => { mx = e.touches[0].clientX; md = 0; }, { passive: true });
@@ -1870,7 +1882,7 @@ function drawSidebar() {
   s.innerHTML = `<div class="logo"><b>${icon("note")}</b>Musiplex</div>
     <div class="search">${icon("search")}<input id="dsearch" placeholder="Search" type="search" autocomplete="off"></div>
     ${navs.map(([v, t, i]) => `<button class="nav${route.v === v && !query ? " sel" : ""}" data-v="${v}">${icon(i)}${t}${v === "focus" ? `<i class="focusdot hidden"></i>` : ""}</button>`).join("")}
-    ${api && api.open_browser ? `<button class="nav" id="brw" title="Downloads go to Floating">${icon("link")}Browser</button>` : ""}
+    ${hasBrowser() ? `<button class="nav" id="brw" title="${api && api.open_browser ? "Downloads go to Floating" : "Opens at your home page"}">${icon("globe")}Browser</button>` : ""}
     <div class="sec">LIBRARY</div>
     ${local ? `<button class="nav" id="imp">${icon("plus")}Import Folder…</button>` : ""}
     <button class="nav" id="conn"><span class="ring2 statusdot" style="margin:0 5px"></span><span class="statuslabel" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">…</span></button>
@@ -1882,7 +1894,7 @@ function drawSidebar() {
   const q = $("dsearch"); q.value = query; q.oninput = e => { query = e.target.value; render(); drawSidebarSel(); };
   s.querySelectorAll(".nav[data-v]").forEach(b => b.onclick = () => { query = ""; go({ v: b.dataset.v }); });
   if ($("imp")) $("imp").onclick = importFolder;
-  if ($("brw")) $("brw").onclick = () => api.open_browser("");
+  if ($("brw")) $("brw").onclick = openBrowser;
   drawFocusBadges();
   $("conn").onclick = () => local ? go({ v: "settings" }) : openLink();
   $("fys").onclick = () => { query = ""; go({ v: "surprise" }); };
@@ -2222,7 +2234,7 @@ function focusView() {
 function focusToPhone() {            // Android: what the phone's own blocker works from
   if (!bridge || !bridge.setFocus) return;
   bridge.setFocus(JSON.stringify({ on: focus.on, changed: focus.changed, from: focus.owner === deviceID ? "" : focus.ownerName,
-    apps: focusApps.map(a => a.id), hosts: [...new Set([wsHost, host, ...(alts[host] || [])])].filter(Boolean), port: HTTP, token: tokens[host] || "" }));
+    apps: focusApps.map(a => a.id), domains: focus.domains || [], hosts: [...new Set([wsHost, host, ...(alts[host] || [])])].filter(Boolean), port: HTTP, token: tokens[host] || "" }));
 }
 function focusChanged(tell) {
   store.set("focusMode", focus); store.set("focusApps", focusApps);

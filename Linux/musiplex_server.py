@@ -53,7 +53,7 @@ except ImportError:  # Bonjour is optional (Tailscale / typed address still work
 
 AUDIO = {".mp3", ".m4a", ".mp4", ".aac", ".wav", ".aif", ".aiff", ".flac", ".ogg", ".opus", ".caf"}
 WINDOWS = os.name == "nt"
-VERSION = "2.9.1"
+VERSION = "2.9.5"
 RELEASES = "https://api.github.com/repos/Mozaix/Musiplex/releases/latest"
 CONFIG = (Path(os.environ.get("APPDATA", Path.home())) / "Musiplex" if WINDOWS
           else Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "musiplex")
@@ -1009,6 +1009,32 @@ class Server:
             return web.Response(status=403)
         return web.json_response({"on": self.stay_awake})
 
+    async def local_browser(self, request):
+        """Browser: opens your home page in a new window of this computer's Chromium-type browser
+        (the one the Musiplex window uses), or the default browser."""
+        if not self.local(request, write=True):
+            return web.Response(status=403)
+        url = str((await request.json()).get("url") or "")
+        if not url.startswith(("https://", "http://")):
+            return web.Response(status=400)
+        if os.name == "nt":
+            import webbrowser
+            webbrowser.open(url)
+            return web.json_response({"ok": True})
+        for b in ("chromium", "brave", "brave-browser", "google-chrome-stable", "google-chrome", "vivaldi",
+                  "microsoft-edge-stable"):
+            if shutil.which(b):
+                cmd = [b, "--new-window", url]
+                break
+        else:
+            cmd = ["xdg-open", url]
+        try:
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+        except OSError:
+            return web.json_response({"ok": False})
+        return web.json_response({"ok": True})
+
     async def local_ui(self, request):
         if not self.local(request, write=True):
             return web.Response(status=403)
@@ -1646,6 +1672,7 @@ class Server:
         http.router.add_route("*", "/local/focus", self.local_focus)
         http.router.add_get("/local/focus/apps", self.local_focus_apps)
         http.router.add_route("*", "/local/awake", self.local_awake)
+        http.router.add_route("POST", "/local/browser", self.local_browser)
         http.router.add_route("*", "/local/folders", self.local_folders)
         http.router.add_post("/local/floating", self.local_floating)
         http.router.add_get("/local/taste", self.local_taste)

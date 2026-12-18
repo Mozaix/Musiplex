@@ -276,6 +276,11 @@ public class MainActivity extends Activity {
             });
         }
 
+        @JavascriptInterface
+        public void openBrowser(String home) {
+            main.post(() -> startActivity(new Intent(MainActivity.this, BrowserActivity.class).putExtra("home", home)));
+        }
+
         // ---- updates from GitHub
 
         @JavascriptInterface

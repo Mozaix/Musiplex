@@ -23,8 +23,6 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDel
     }
 
     static let limitMB = 100.0
-    /// The page the browser opens to every time its window opens. Put your link here.
-    static let homePage = "https://spotdown.org"
 
     private(set) var webView: WKWebView?
     var address = ""
@@ -48,12 +46,15 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDel
     @ObservationIgnored private var memoryTimer: Timer?
     @ObservationIgnored fileprivate var rules: WKContentRuleList?
     @ObservationIgnored private var destinations: [ObjectIdentifier: UUID] = [:]
+    /// How many browser windows are showing. SwiftUI can reopen the window before the old one
+    /// says it closed, so the page is only torn down when none is left.
+    @ObservationIgnored private var viewers = 0
 
     var overLimit: Bool { memoryMB > Self.limitMB }
 
     // MARK: Lifecycle
 
-    /// Creates the web view when the window opens (and reopens the last site).
+    /// Creates the web view when the window opens, at the home page.
     func attach() -> WKWebView {
         if let webView { return webView }
         let config = WKWebViewConfiguration()
@@ -82,17 +83,28 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDel
                 MainActor.assumeIsolated {
                     guard let self, let url = w.url else { return }
                     self.address = url.absoluteString
-                    UserDefaults.standard.set(url.absoluteString, forKey: "browserLastURL")
                 } },
         ]
         applyRules()
-        go(Self.homePage)
+        goHome()
 
         memoryTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.measure() }
         }
         memoryTimer?.tolerance = 0.5
         return web
+    }
+
+    /// The window opened: make sure there's a page (a reopened window gets a fresh one).
+    func opened() {
+        viewers += 1
+        _ = attach()
+    }
+
+    /// The window closed: free the page once no browser window is left.
+    func closed() {
+        viewers = max(0, viewers - 1)
+        if viewers == 0 { teardown() }
     }
 
     /// Window closed: drop the web view so WebKit's page process goes away.
@@ -129,6 +141,7 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDel
         webView?.load(URLRequest(url: url))
     }
 
+    func goHome() { go(BrowserHome.url) }
     func back() { webView?.goBack() }
     func forward() { webView?.goForward() }
     func reloadOrStop() {
@@ -167,7 +180,7 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDel
             return
         }
         WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "musiplex-adblock-1",
-                                                                encodedContentRuleList: Self.adRules) { [weak self] list, _ in
+                                                                encodedContentRuleList: BrowserHome.adRules) { [weak self] list, _ in
             Task { @MainActor in
                 guard let self, let list else { return }
                 self.rules = list
@@ -176,28 +189,6 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDel
         }
     }
 
-    /// Common ad, tracker and pop-up networks (third-party loads only).
-    private static let adRules: String = {
-        let domains = [
-            "doubleclick.net", "googlesyndication.com", "googleadservices.com", "google-analytics.com",
-            "googletagmanager.com", "googletagservices.com", "adservice.google.com", "pagead2.googlesyndication.com",
-            "amazon-adsystem.com", "adnxs.com", "adsrvr.org", "taboola.com", "outbrain.com", "criteo.com",
-            "criteo.net", "pubmatic.com", "rubiconproject.com", "openx.net", "casalemedia.com", "scorecardresearch.com",
-            "quantserve.com", "moatads.com", "adform.net", "smartadserver.com", "yieldmo.com", "media.net",
-            "zedo.com", "propellerads.com", "popads.net", "popcash.net", "adsterra.com", "exoclick.com",
-            "juicyads.com", "hilltopads.net", "onclickads.net", "trafficjunky.net", "mgid.com", "revcontent.com",
-            "hotjar.com", "mouseflow.com", "fullstory.com", "facebook.net", "connect.facebook.net", "ads-twitter.com",
-            "analytics.twitter.com", "bat.bing.com", "clarity.ms", "adcolony.com", "applovin.com", "unityads.unity3d.com",
-            "chartbeat.com", "newrelic.com", "nr-data.net", "segment.io", "mixpanel.com", "branch.io",
-            "onesignal.com", "pushwoosh.com", "a-ads.com", "coinzilla.com", "bidvertiser.com", "adcash.com",
-        ]
-        let rules = domains.map { d in
-            """
-            {"trigger":{"url-filter":"^https?://([^/]+\\\\.)?\(d.replacingOccurrences(of: ".", with: "\\\\."))[/:]","load-type":["third-party"]},"action":{"type":"block"}}
-            """
-        }
-        return "[" + rules.joined(separator: ",") + "]"
-    }()
 
     // MARK: WKNavigationDelegate
 
@@ -223,8 +214,9 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDel
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { adopt(download) }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        // The page process crashed or was ended by macOS (e.g. memory): reload it.
-        webView.reload()
+        // The page process crashed or was ended by macOS (e.g. memory): load it again
+        // (a blank page has nothing to reload, so go home).
+        if webView.url != nil { webView.reload() } else { goHome() }
     }
 
     // MARK: WKUIDelegate
@@ -337,6 +329,7 @@ struct BrowserView: View {
                 navButton("chevron.left", enabled: browser.canGoBack) { browser.back() }
                 navButton("chevron.right", enabled: browser.canGoForward) { browser.forward() }
                 navButton(browser.loading ? "xmark" : "arrow.clockwise", enabled: true) { browser.reloadOrStop() }
+                navButton("house", enabled: true) { browser.goHome() }
 
                 HStack(spacing: 6) {
                     Image(systemName: browser.address.hasPrefix("https") ? "lock.fill" : "globe")
@@ -391,11 +384,12 @@ struct BrowserView: View {
                 .background(Color.orange.opacity(0.15))
             }
 
-            WebViewHost(browser: browser)
+            WebViewHost(web: browser.webView)
         }
         .frame(minWidth: 720, minHeight: 480)
         .background(Theme.bg)
-        .onDisappear { browser.teardown() }
+        .onAppear { browser.opened() }
+        .onDisappear { browser.closed() }
         .navigationTitle(browser.title.isEmpty ? "Browser" : browser.title)
     }
 
@@ -446,18 +440,24 @@ struct BrowserView: View {
     }
 }
 
-/// Hosts the browser's WKWebView (created when the window opens).
+/// Hosts the browser's WKWebView. Whenever the browser makes a new one (a reopened window),
+/// it's put in place here, so the window never stays blank.
 private struct WebViewHost: NSViewRepresentable {
-    let browser: Browser
+    let web: WKWebView?
 
     func makeNSView(context: Context) -> NSView {
         let container = NSView()
-        let web = browser.attach()
-        web.frame = container.bounds
-        web.autoresizingMask = [.width, .height]
-        container.addSubview(web)
+        updateNSView(container, context: context)
         return container
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {}
+    func updateNSView(_ container: NSView, context: Context) {
+        guard container.subviews.first !== web else { return }
+        container.subviews.forEach { $0.removeFromSuperview() }
+        guard let web else { return }
+        web.removeFromSuperview()
+        web.frame = container.bounds
+        web.autoresizingMask = [.width, .height]
+        container.addSubview(web)
+    }
 }

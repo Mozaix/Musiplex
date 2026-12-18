@@ -206,9 +206,22 @@ That's a few hundred bytes per song you've played. On a 929-song library with 20
   - They appear in Musiplex within a few seconds, in the Floating list under Mac **Settings**. They aren't shown in the sidebar.
   - Use **Move to** to put a song into a playlist, and it leaves Floating.
 
-## Browser (Mac)
+## Browser
 
-**Browser** in the sidebar (or **Open Browser** in Settings → Floating) opens a small built-in browser.
+Musiplex has a built-in browser that opens at a home page you set. The **⌂ Home** button goes back to it.
+
+| | Where | What it is |
+|---|---|---|
+| **Mac** | **Browser** in the sidebar, or **Open Browser** in Settings → Floating | Musiplex's own browser (details below) |
+| **Windows** | **Browser** in the sidebar, or in Settings | Musiplex's own browser, with Microsoft Edge's engine. Downloads go to Floaters, and ads are blocked |
+| **Linux** | **Browser** in the sidebar, or in Settings | Opens a new window of Chromium or Brave (or your default browser) at the home page |
+| **iPhone / iPad** | **Browser** in the iPhone's sidebar, or the globe at the top on iPad | Musiplex's own browser, with ads blocked |
+| **Android** | **Browser** in the ☰ menu | Musiplex's own browser. Downloads go to the phone's Downloads folder |
+
+- **Home page:** set it in `Shared/BrowserHome.swift` (Mac, iPhone, iPad) and `BROWSER_HOME` in `Client/musiplex.html` (Windows, Linux, Android).
+- **Focus mode:** on computers, Focus blocks its websites in every browser. On the iPhone, iPad and Android, the built-in browser doesn't open them while Focus is on.
+
+**On the Mac:**
 
 - **Downloads:** anything you download is saved to **Documents › Songs › Floaters**, and music files show up in the Floating list. The download button in the toolbar shows progress.
 - **Memory:**
@@ -217,7 +230,7 @@ That's a few hundred bytes per song you've played. On a 929-song library with 20
   - The toolbar shows the page's memory, with a warning and a **Close Browser** button above 100 MB.
   - Typical figures: simple pages about 55 MB, Wikipedia about 77 MB, heavy video sites 300 MB or more.
 - **Ad blocking:** the shield button blocks common ad and tracker networks. It's on by default and saves memory on ad-heavy sites.
-- **Remembers:** your last site, plus logins and cookies.
+- **Remembers:** logins and cookies. It opens at the home page each time.
 
 ## Connection: Bluetooth backup
 

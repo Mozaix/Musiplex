@@ -10,8 +10,8 @@ android {
         applicationId "com.musiplex.android"
         minSdk 26
         targetSdk 34
-        versionCode 14
-        versionName "2.9.1"
+        versionCode 15
+        versionName "2.9.5"
     }
 
     // Release signing: a key from the build's secrets when there is one (so updates

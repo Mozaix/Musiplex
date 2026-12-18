@@ -68,6 +68,7 @@ struct PhoneRoot: View {
     @State private var reordering = false
     @State private var showWalkthrough = Walkthrough.isDue
     @State private var menuOpen = false
+    @State private var showBrowser = false
     @GestureState(resetTransaction: Transaction(animation: .spring(response: 0.35, dampingFraction: 0.85)))
     private var menuDrag: CGFloat = 0
 
@@ -171,7 +172,8 @@ struct PhoneRoot: View {
         .overlay {
             if PhoneTab.usesSidebar {
                 PhoneSidebar(tab: $tab, isOpen: $menuOpen, progress: menuProgress,
-                             showLink: { showLink = true }, showWalkthrough: { showWalkthrough = true })
+                             showLink: { showLink = true }, showWalkthrough: { showWalkthrough = true },
+                             showBrowser: { showBrowser = true })
                     .simultaneousGesture(menuSwipe, including: menuOpen ? .all : .subviews)
             }
         }
@@ -217,6 +219,9 @@ struct PhoneRoot: View {
         .fullScreenCover(isPresented: Binding(get: { PhoneFocus.shared.bounced },
                                               set: { PhoneFocus.shared.bounced = $0 })) {
             FocusBounceView()
+        }
+        .fullScreenCover(isPresented: $showBrowser) {
+            PhoneBrowserView()
         }
         .onChange(of: model.link) { _, link in
             if link == .needsPIN { showLink = true }
@@ -351,6 +356,10 @@ struct PhoneRoot: View {
             } else {
                 Text("Musiplex").font(.largeTitle.bold())
                 Spacer()
+                Button { showBrowser = true } label: {
+                    Image(systemName: "globe").font(.title3).foregroundStyle(Theme.dim)
+                }
+                .accessibilityLabel("Browser")
                 Button { showWalkthrough = true } label: {
                     Image(systemName: "questionmark.circle").font(.title3).foregroundStyle(Theme.dim)
                 }

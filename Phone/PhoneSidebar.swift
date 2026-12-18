@@ -12,6 +12,7 @@ struct PhoneSidebar: View {
     let progress: CGFloat
     let showLink: () -> Void
     let showWalkthrough: () -> Void
+    let showBrowser: () -> Void
     @Namespace private var highlight
 
     var body: some View {
@@ -48,6 +49,7 @@ struct PhoneSidebar: View {
                     ForEach([PhoneTab.songs, .albums, .playlists, .downloaded]) { row($0) }
                     section("Tools").padding(.top, 16)
                     ForEach([PhoneTab.sound, .focus, .history]) { row($0) }
+                    actionRow("globe", "Browser", action: showBrowser)
                 }
                 .padding(.horizontal, 12)
             }
@@ -123,6 +125,26 @@ struct PhoneSidebar: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// A row that opens something over the app (not a page of it).
+    private func actionRow(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button {
+            guard settled else { return }
+            close()
+            action()
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: symbol).font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Theme.accent).frame(width: 26)
+                Text(label).font(.body.weight(.medium))
+                Spacer(minLength: 4)
+                Image(systemName: "arrow.up.forward").font(.caption.weight(.semibold)).foregroundStyle(Theme.dim)
+            }
+            .padding(.horizontal, 12).frame(height: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     /// Only worked out while the menu shows.

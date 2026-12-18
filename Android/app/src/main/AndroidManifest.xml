@@ -52,6 +52,13 @@
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
 
+        <activity
+            android:name=".BrowserActivity"
+            android:exported="false"
+            android:label="Browser"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize" />
+
         <receiver android:name=".Widgets$NowPlaying" android:exported="false" android:label="@string/widget_now">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_now_info" />

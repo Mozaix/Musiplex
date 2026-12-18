@@ -303,7 +303,9 @@ class Api:
         """Workload was ticked in the installer (or added later)."""
         return (Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Workload" / "Workload.exe").exists()
 
-    def open_browser(self, url: str = ""):
+    def open_browser(self, url: str = "", home: str = ""):
+        if home.startswith(("https://", "http://")):
+            browser.home = home
         browser.open(url or None)
 
     def get_prefs(self):
@@ -462,6 +464,7 @@ class Browser:
     def __init__(self):
         self.form = None
         self.on_ready = None          # selftest hook
+        self.home = "https://www.google.com"   # the page set in the Musiplex page (BROWSER_HOME)
 
     def open(self, url: str | None = None):
         main = windows.get("main") or windows.get("notch")
@@ -501,8 +504,8 @@ class Browser:
             b.Font = Font("Segoe UI", 10.5); b.TabStop = False
             bar.Controls.Add(b)
             return b
-        back, fwd, reload = button("‹", 8), button("›", 46), button("⟳", 84)
-        address = TextBox(); address.Location = Point(126, 11); address.Height = 26
+        back, fwd, reload, home = button("‹", 8), button("›", 46), button("⟳", 84), button("⌂", 122)
+        address = TextBox(); address.Location = Point(164, 11); address.Height = 26
         address.Font = Font("Segoe UI", 10.5); address.BackColor = Color.FromArgb(40, 40, 48); address.ForeColor = text
         address.BorderStyle = getattr(BorderStyle, "None")
         address.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
@@ -519,7 +522,7 @@ class Browser:
             floaters.Location = Point(w - 90, 8)
             ads.Location = Point(w - 200, 8)
             status.Location = Point(w - 430, 8)
-            address.Width = max(120, w - 126 - 440)
+            address.Width = max(120, w - 164 - 440)
         bar.Resize += EventHandler(layout)
 
         view = WebView2(); view.Dock = DockStyle.Fill
@@ -554,7 +557,6 @@ class Browser:
                 address.Text = core.Source
                 form.Text = (core.DocumentTitle or "Musiplex Browser") + " — Musiplex"
                 back.Enabled, fwd.Enabled = core.CanGoBack, core.CanGoForward
-                save_pref_raw("browser_last", core.Source)
             core.NavigationCompleted += navigated
 
             def download(s, ev):
@@ -572,7 +574,7 @@ class Browser:
                 core.DownloadStarting += download
             except Exception:
                 pass
-            self._go(url or p.get("browser_last") or "https://www.google.com")
+            self._go(url or self.home)
             if self.on_ready:
                 self.on_ready(True)
         view.CoreWebView2InitializationCompleted += ready
@@ -585,6 +587,7 @@ class Browser:
         back.Click += lambda s, e: view.CoreWebView2 and view.CoreWebView2.GoBack()
         fwd.Click += lambda s, e: view.CoreWebView2 and view.CoreWebView2.GoForward()
         reload.Click += lambda s, e: view.CoreWebView2 and view.CoreWebView2.Reload()
+        home.Click += lambda s, e: self._go(self.home)
 
         def toggle_ads(s, e):
             on = not prefs_raw().get("adblock", True)

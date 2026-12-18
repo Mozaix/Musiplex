@@ -50,6 +50,23 @@ public class FocusGuard extends AccessibilityService {
         if (g != null) g.check(g.front);     // turned on while a listed app is in front
     }
 
+    /** While Focus is on, Musiplex's own browser doesn't open its websites either. */
+    static boolean blocksSite(Context ctx, String host) {
+        if (host == null || host.isEmpty()) return false;
+        try {
+            JSONObject s = new JSONObject(prefs(ctx).getString("state", "{}"));
+            if (!s.optBoolean("on")) return false;
+            JSONArray domains = s.optJSONArray("domains");
+            String h = host.toLowerCase();
+            for (int i = 0; domains != null && i < domains.length(); i++) {
+                String d = domains.optString(i).toLowerCase();
+                if (!d.isEmpty() && (h.equals(d) || h.endsWith("." + d))) return true;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
     static boolean allowed(Context ctx) {
         String on = Settings.Secure.getString(ctx.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
         if (on == null) return false;
