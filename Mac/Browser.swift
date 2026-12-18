@@ -23,6 +23,8 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDel
     }
 
     static let limitMB = 100.0
+    /// The page the browser opens to every time its window opens. Put your link here.
+    static let homePage = "https://spotdown.org"
 
     private(set) var webView: WKWebView?
     var address = ""
@@ -84,8 +86,7 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDel
                 } },
         ]
         applyRules()
-        let last = UserDefaults.standard.string(forKey: "browserLastURL") ?? "https://www.google.com"
-        go(last)
+        go(Self.homePage)
 
         memoryTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.measure() }

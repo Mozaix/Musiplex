@@ -1573,7 +1573,7 @@ function viewSettings(c) {
   const ab = card(c, "note", "About");
   const tb = h(`<div class="btns" style="padding:0 0 8px"><button class="btn small">${icon("sparkles")} Walkthrough</button></div>`);
   tb.firstChild.onclick = openTour; ab.appendChild(tb);
-  ab.appendChild(h(`<div class="note">Musiplex 2.9 · ${ANDROID ? "Android" : local && local.windows ? "Windows" : "Desktop"}. Nothing about you is built into the app: the server's PIN and key are made on it, and this ${myWord}'s ID is made here.</div>`));
+  ab.appendChild(h(`<div class="note">Musiplex 2.9.1 · ${ANDROID ? "Android" : local && local.windows ? "Windows" : "Desktop"}. Nothing about you is built into the app: the server's PIN and key are made on it, and this ${myWord}'s ID is made here.</div>`));
 }
 /** Android: check GitHub for a newer Musiplex and install it over this one. */
 function phoneUpdates(box) {
