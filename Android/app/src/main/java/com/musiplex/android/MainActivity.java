@@ -7,6 +7,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.net.nsd.NsdManager;
@@ -250,6 +252,34 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void discover(boolean on) {
             main.post(() -> { if (on) startDiscovery(); else stopDiscovery(); });
+        }
+
+        /** The phone's media volume (0…1) and whether it's going to headphones or earbuds,
+         *  for the ear under the volume bar. */
+        @JavascriptInterface
+        public String soundOutput() {
+            JSONObject o = new JSONObject();
+            try {
+                AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                double v = max > 0 ? (double) am.getStreamVolume(AudioManager.STREAM_MUSIC) / max : 1;
+                boolean phones = false;
+                for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                    int t = d.getType();
+                    String name = d.getProductName() == null ? "" : d.getProductName().toString().toLowerCase();
+                    boolean speakerName = name.contains("speaker") || name.contains("soundbar") || name.contains("boom")
+                            || name.contains("car") || name.contains("tv");
+                    if (t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || t == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                            || t == AudioDeviceInfo.TYPE_USB_HEADSET
+                            || ((t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || t == 26 /* TYPE_BLE_HEADSET */) && !speakerName)) {
+                        phones = true;
+                    }
+                }
+                o.put("v", v).put("phones", phones).put("builtin", !phones);
+            } catch (Exception e) {
+                return "null";
+            }
+            return o.toString();
         }
 
         /** Shown as this phone's name on your other devices. */

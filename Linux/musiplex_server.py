@@ -169,6 +169,120 @@ APPLE_EPOCH = 978307200.0
 
 # --------------------------------------------------------------------------- library
 
+
+# ---- the computer's own volume and output, for the ear under the volume bar
+
+SPEAKER_WORDS = ("speaker", "soundbar", "boom", "flip", "charge", "sonos", "homepod", "tv", "hdmi", "displayport")
+PHONE_WORDS = ("airpods", "beats", "headphone", "headset", "earbud", "buds", "ear")
+
+
+def _looks_like_phones(name: str) -> bool:
+    n = name.lower()
+    return any(w in n for w in PHONE_WORDS) and not any(w in n for w in SPEAKER_WORDS)
+
+
+def linux_sound_output():
+    """PipeWire/PulseAudio: the default output's volume and whether it's headphones."""
+    def run(*cmd):
+        try:
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=2).stdout
+        except (OSError, subprocess.SubprocessError):
+            return ""
+    v = None
+    text = run("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@")      # "Volume: 0.45 [MUTED]"
+    if text.startswith("Volume:"):
+        try:
+            v = 0.0 if "MUTED" in text else float(text.split()[1])
+        except (IndexError, ValueError):
+            v = None
+    sink = run("pactl", "get-default-sink").strip()
+    port = desc = ""
+    if sink:
+        if v is None:
+            text = run("pactl", "get-sink-volume", sink)           # "Volume: front-left: 29491 /  45% / …"
+            pcts = [int(w[:-1]) for w in text.split() if w.endswith("%") and w[:-1].isdigit()]
+            if pcts:
+                v = max(pcts) / 100
+                if "yes" in run("pactl", "get-sink-mute", sink):
+                    v = 0.0
+        block = None
+        for part in run("pactl", "list", "sinks").split("\nSink #"):
+            if f"Name: {sink}" in part:
+                block = part
+                break
+        for line in (block or "").splitlines():
+            line = line.strip()
+            if line.startswith("Active Port:"):
+                port = line.split(":", 1)[1].strip().lower()
+            elif line.startswith("Description:"):
+                desc = line.split(":", 1)[1].strip()
+    if v is None:
+        return None
+    phones = "headphone" in port or "headset" in port or _looks_like_phones(desc) or (
+        "bluez" in sink and not any(w in desc.lower() for w in SPEAKER_WORDS))
+    builtin = not phones and "speaker" in port
+    return {"v": round(v, 3), "phones": phones, "builtin": builtin}
+
+
+def windows_sound_output():
+    """Windows Core Audio, through plain ctypes: the default output's master volume, mute,
+    and form factor (headphones or headset)."""
+    import ctypes
+    from ctypes import POINTER, byref, c_float, c_int, c_uint, c_void_p, wintypes
+
+    class GUID(ctypes.Structure):
+        _fields_ = [("a", ctypes.c_ulong), ("b", ctypes.c_ushort), ("c", ctypes.c_ushort), ("d", ctypes.c_ubyte * 8)]
+
+        def __init__(self, text):
+            u = uuid.UUID(text)
+            super().__init__(u.fields[0], u.fields[1], u.fields[2], (ctypes.c_ubyte * 8)(*u.bytes[8:]))
+
+    class PROPERTYKEY(ctypes.Structure):
+        _fields_ = [("fmtid", GUID), ("pid", wintypes.DWORD)]
+
+    class PROPVARIANT(ctypes.Structure):
+        _fields_ = [("vt", ctypes.c_ushort), ("r1", ctypes.c_ushort), ("r2", ctypes.c_ushort), ("r3", ctypes.c_ushort),
+                    ("value", ctypes.c_ulonglong), ("pad", ctypes.c_ulonglong)]
+
+    def call(obj, index, restype, *args):
+        """Calls method `index` of a COM object's vtable."""
+        vtbl = ctypes.cast(obj, POINTER(POINTER(c_void_p))).contents
+        # byref(...) arguments go through as plain pointers.
+        proto = ctypes.WINFUNCTYPE(restype, c_void_p, *[c_void_p if hasattr(a, "_obj") else type(a) for a in args])
+        return proto(vtbl[index])(obj, *args)
+
+    def release(obj):
+        if obj:
+            call(obj, 2, c_uint)
+
+    ole32 = ctypes.windll.ole32
+    ole32.CoInitializeEx(None, 0)                       # fine if this thread already has COM
+    enum, dev, vol, store = c_void_p(), c_void_p(), c_void_p(), c_void_p()
+    try:
+        if ole32.CoCreateInstance(byref(GUID("BCDE0395-E52F-467C-8E3D-C4579291692E")), None, 23,
+                                  byref(GUID("A95664D2-9614-4F35-A746-DE8DB63617E6")), byref(enum)) != 0:
+            return None
+        # IMMDeviceEnumerator::GetDefaultAudioEndpoint(eRender, eMultimedia, &device)
+        if call(enum, 4, c_int, c_int(0), c_int(1), byref(dev)) != 0 or not dev:
+            return None
+        # IMMDevice::Activate(IID_IAudioEndpointVolume, CLSCTX_ALL, NULL, &volume)
+        if call(dev, 3, c_int, byref(GUID("5CDF2C82-841E-4546-9722-0CF74078229A")), c_uint(23), c_void_p(), byref(vol)) != 0:
+            return None
+        level, muted = c_float(1), c_int(0)
+        call(vol, 9, c_int, byref(level))               # GetMasterVolumeLevelScalar
+        call(vol, 15, c_int, byref(muted))              # GetMute
+        phones = False
+        # IMMDevice::OpenPropertyStore(STGM_READ, &store) → PKEY_AudioEndpoint_FormFactor
+        if call(dev, 4, c_int, c_uint(0), byref(store)) == 0 and store:
+            key = PROPERTYKEY(GUID("1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E"), 0)
+            pv = PROPVARIANT()
+            if call(store, 5, c_int, byref(key), byref(pv)) == 0 and pv.vt == 19:    # VT_UI4
+                phones = (pv.value & 0xFFFFFFFF) in (3, 5)                          # Headphones, Headset
+        return {"v": 0.0 if muted.value else round(float(level.value), 3), "phones": phones, "builtin": False}
+    finally:
+        for o in (store, vol, dev, enum):
+            release(o)
+
 class Library:
     def __init__(self, roots: list[Path]):
         self.roots = roots
@@ -1290,6 +1404,23 @@ class Server:
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return web.json_response({**info, "started": True})
 
+    async def local_volume(self, request):
+        """This computer's volume (0…1, 1 = 100 %) and whether it's going to headphones, for
+        the ear under the volume bar. v is null when it can't be read."""
+        if not self.local(request):
+            return web.Response(status=403)
+        cached = getattr(self, "_volume_cache", None)
+        if cached and now() - cached[0] < 1:
+            return web.json_response(cached[1])
+        try:
+            out = await asyncio.get_running_loop().run_in_executor(
+                None, windows_sound_output if WINDOWS else linux_sound_output)
+        except Exception:
+            out = None
+        out = out or {"v": None, "phones": False, "builtin": False}
+        self._volume_cache = (now(), out)
+        return web.json_response(out)
+
     async def local_battery(self, request):
         """Battery for the notch: percent, and whether it's charging."""
         if not self.local(request):
@@ -1673,6 +1804,7 @@ class Server:
         http.router.add_get("/local/focus/apps", self.local_focus_apps)
         http.router.add_route("*", "/local/awake", self.local_awake)
         http.router.add_route("POST", "/local/browser", self.local_browser)
+        http.router.add_get("/local/volume", self.local_volume)
         http.router.add_route("*", "/local/folders", self.local_folders)
         http.router.add_post("/local/floating", self.local_floating)
         http.router.add_get("/local/taste", self.local_taste)

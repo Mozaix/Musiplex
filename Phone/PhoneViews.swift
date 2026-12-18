@@ -1117,6 +1117,10 @@ struct NowPlayingView: View {
                         }
                         .font(.footnote).foregroundStyle(Theme.dim)
                     }
+                    // How loud it is at your ears, when the sound is on this phone.
+                    if audible == model.deviceID {
+                        HearingBadge(app: 1)
+                    }
                     Text(hint(audible: audible, track: track))
                         .font(.caption2).foregroundStyle(Theme.dim).multilineTextAlignment(.center)
                 }

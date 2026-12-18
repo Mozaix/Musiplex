@@ -157,9 +157,14 @@ final class SoundProcessor {
     private let ease: Double
 
     // Limiter: looks 2 ms ahead, so it turns the level down before a loud peak arrives
-    // instead of clipping it. Ceiling −0.5 dBFS.
-    private let ceiling = 0.944
+    // instead of clipping it. Ceiling −1 dBFS: Bluetooth earbuds re-encode the sound, and
+    // music pinned right at full scale comes out of that crackling.
+    private let ceiling = 0.891
     private let look: Int
+    // After a peak it holds the lower level for 50 ms before coming back up. Without the
+    // hold, deep bass (one wave every 15–30 ms) gets turned down and up on every wave,
+    // which sounds like gargling.
+    private let hold: Int
     private var delayL: [Double], delayR: [Double]
     private var at = 0
     private var env = 1.0                  // gain the limiter applies now
@@ -178,10 +183,11 @@ final class SoundProcessor {
         let n = max(16, Int(r * 0.002))
         self.rate = r
         look = n
+        hold = Int(r * 0.05)
         delayL = Array(repeating: 0, count: n)
         delayR = Array(repeating: 0, count: n)
-        queueGain = Array(repeating: 1, count: n + 2)
-        queueAt = Array(repeating: 0, count: n + 2)
+        queueGain = Array(repeating: 1, count: n + hold + 2)
+        queueAt = Array(repeating: 0, count: n + hold + 2)
         release = 1 - exp(-1 / (0.15 * r))
         ease = 1 - exp(-1 / (0.02 * r))
     }
@@ -189,9 +195,14 @@ final class SoundProcessor {
     /// Applies new settings (cheap; called when they change).
     func update(_ s: SoundSettings) {
         let nyquist = rate * 0.45
-        // Headroom for equalizer boosts, so the limiter doesn't have to do all the work.
+        // Headroom: whatever the equalizer boosts comes back off the overall level, so a
+        // boost never pushes the song past its own peak level. Otherwise the limiter has to
+        // squash it all the time, and earbuds turn that into crackling and farting bass.
         let lift = max(0, s.eq.max() ?? 0)
-        let pre = pow(10, -0.5 * lift / 20)
+        let pre = pow(10, -lift / 20)
+        // The ear fix only ever turns a side down: the quieter side stays where it was and
+        // the louder side comes down to match. (Turning the quieter side up made it distort.)
+        let fixLift = s.fixOn ? max(0, (s.fix.left + s.fix.right).max() ?? 0) : 0
         var shared: [Biquad] = []
         for (i, f) in SoundSettings.bands.enumerated() where i < s.eq.count && abs(s.eq[i]) >= 0.05 && f < nyquist {
             shared.append(.peak(f, q: 1.41, db: s.eq[i], rate: rate))
@@ -201,7 +212,7 @@ final class SoundProcessor {
             var filters = shared
             if s.fixOn, ear.count == 3 {
                 // Middle sets the side's level; the shelves move the lows and highs from there.
-                sideGain[ch] = pow(10, ear[1] / 20)
+                sideGain[ch] = pow(10, (ear[1] - fixLift) / 20)
                 if abs(ear[0] - ear[1]) >= 0.05 { filters.append(.lowShelf(400, db: ear[0] - ear[1], rate: rate)) }
                 if abs(ear[2] - ear[1]) >= 0.05, 2500 < nyquist { filters.append(.highShelf(2500, db: ear[2] - ear[1], rate: rate)) }
             }
@@ -258,7 +269,7 @@ final class SoundProcessor {
         queueGain[qt] = need
         queueAt[qt] = index
         qt = (qt + 1) % cap
-        while queueAt[qh] < index - look { qh = (qh + 1) % cap }
+        while queueAt[qh] < index - look - hold { qh = (qh + 1) % cap }
         let target = queueGain[qh]
         index &+= 1
         // Glide down so the gain is there when the peak comes out; come back up slowly.

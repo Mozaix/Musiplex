@@ -160,6 +160,23 @@ jobs:
           '@ | Set-Content C:\t\t.py
           python C:\t\t.py
           if ($LASTEXITCODE) { throw "failed" }
+      - name: Computer volume (ear under the volume bar)
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          python -m pip install -q aiohttp
+          @'
+          import sys
+          sys.path.insert(0, "Linux")
+          import musiplex_server as ms
+          for _ in range(3):                     # repeated calls must not leak or crash
+              out = ms.windows_sound_output()
+          print("volume:", out)
+          assert out is None or (0 <= out["v"] <= 1 and isinstance(out["phones"], bool)), out
+          print("ok")
+          '@ | Set-Content C:\t\v.py
+          python C:\t\v.py
+          if ($LASTEXITCODE) { throw "failed" }
 
   android:
     runs-on: ubuntu-latest

@@ -65,10 +65,18 @@ struct PlayerBar: View {
                 .popover(isPresented: $showDevices, arrowEdge: .top) { devicePicker }
                 Image(systemName: state.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
                     .foregroundStyle(Theme.dim).frame(width: 20)
-                Slider(value: Binding(get: { state.volume }, set: { model.send("volume", value: $0) }))
-                    .controlSize(.small)
-                    .tint(.white)
-                    .frame(width: 100)
+                VStack(alignment: .trailing, spacing: 3) {
+                    Slider(value: Binding(get: { state.volume }, set: { model.send("volume", value: $0) }))
+                        .controlSize(.small)
+                        .tint(.white)
+                        .frame(width: 100)
+                    // How loud that is at your ears (only when the sound is on this Mac).
+                    if state.activeDevice == "mac" {
+                        // Wider than the slider when it says more: it grows to the left.
+                        HearingBadge(app: state.volume)
+                            .frame(width: 100, alignment: .trailing)
+                    }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
         }

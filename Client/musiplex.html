@@ -163,7 +163,8 @@ body.desk .grid{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
 #bar .mid .ctl .big{width:38px;height:38px;font-size:16px}
 #bar .mid .sc{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums}#bar .mid .scrub{flex:1;padding:6px 0}
 #bar .mid .scrub .track{height:4px}#bar .mid .scrub.drag .track,#bar .mid .scrub:hover .track{height:6px}#bar .mid .scrub i{background:var(--grad)}
-#bar .right{display:flex;align-items:center;justify-content:flex-end;gap:8px}#bar .right .vol{width:120px}
+#bar .right{display:flex;align-items:center;justify-content:flex-end;gap:8px}#bar .right .vol{width:120px}#bar .volw{display:flex;flex-direction:column;gap:3px}
+.ear{display:flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:var(--dim);white-space:nowrap}.ear.hidden{display:none}.ear i{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;background:rgba(255,255,255,.08);flex:none}.ear i svg{width:11px;height:11px}.ear i.k{background:#fff;box-shadow:0 0 0 1.5px #ff453a}.ear sub{font-size:9px;font-weight:700;vertical-align:0;margin:0 2px 0 -3px}
 .ib{width:32px;height:32px;display:grid;place-items:center;border-radius:8px;font-size:17px;color:var(--dim)}.ib:hover{background:var(--hover);color:#fff}.ib.on{color:var(--accent)}
 .spk{display:flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;background:rgba(163,138,255,.15);color:var(--accent);font-size:12px;font-weight:600;max-width:170px}
 .spk span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -270,6 +271,7 @@ body.n{background:transparent}
 <symbol id="i-gear" viewBox="0 0 24 24"><path d="M13.5 2l.5 2.6a8 8 0 0 1 2 1.1l2.5-.9 1.5 2.6-2 1.7a8 8 0 0 1 0 2.3l2 1.7-1.5 2.6-2.5-.9a8 8 0 0 1-2 1.1l-.5 2.6h-3l-.5-2.6a8 8 0 0 1-2-1.1l-2.5.9-1.5-2.6 2-1.7a8 8 0 0 1 0-2.3l-2-1.7 1.5-2.6 2.5.9a8 8 0 0 1 2-1.1L10.5 2zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></symbol>
 <symbol id="i-scope" viewBox="0 0 24 24"><path d="M11 1h2v3.07A8 8 0 0 1 19.93 11H23v2h-3.07A8 8 0 0 1 13 19.93V23h-2v-3.07A8 8 0 0 1 4.07 13H1v-2h3.07A8 8 0 0 1 11 4.07zm1 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zm0 4a2 2 0 1 1 0 4 2 2 0 0 1 0-4z"/></symbol>
 <symbol id="i-globe" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm6.9 6h-2.95a15.7 15.7 0 0 0-1.38-3.56A8 8 0 0 1 18.9 8zM12 4.04A14.1 14.1 0 0 1 13.9 8h-3.8A14.1 14.1 0 0 1 12 4.04zM4.26 14a8.2 8.2 0 0 1 0-4h3.38a16.5 16.5 0 0 0 0 4zm.82 2h2.95c.32 1.25.78 2.45 1.38 3.56A8 8 0 0 1 5.08 16zm2.95-8H5.08a8 8 0 0 1 4.33-3.56A15.7 15.7 0 0 0 8.03 8zM12 19.96A14.1 14.1 0 0 1 10.1 16h3.8a14.1 14.1 0 0 1-1.9 3.96zM14.34 14H9.66a14.7 14.7 0 0 1 0-4h4.68a14.7 14.7 0 0 1 0 4zm.25 5.56c.6-1.11 1.06-2.31 1.38-3.56h2.95a8 8 0 0 1-4.33 3.56zM16.36 14a16.5 16.5 0 0 0 0-4h3.38a8.2 8.2 0 0 1 0 4z"/></symbol>
+<symbol id="i-ear" viewBox="0 0 24 24"><path d="M12 1.5A7.5 7.5 0 0 0 4.5 9h2.2a5.3 5.3 0 0 1 10.6 0c0 1.9-.9 2.9-1.9 4-1 1.1-2.1 2.3-2.4 4.4-.2 1.6-1.1 2.6-2.5 2.6-1.2 0-2-.6-2.4-1.7l-2 .8c.7 2 2.3 3.1 4.4 3.1 2.5 0 4.3-1.8 4.7-4.5.2-1.4.9-2.2 1.8-3.2 1.2-1.3 2.5-2.8 2.5-5.5A7.5 7.5 0 0 0 12 1.5zm0 4A3.5 3.5 0 0 0 8.5 9h2a1.5 1.5 0 0 1 3 0c0 .6-.3.9-.9 1.4-.8.6-1.8 1.5-1.8 3.4h2c0-1 .5-1.4 1.1-1.9.8-.6 1.6-1.4 1.6-2.9A3.5 3.5 0 0 0 12 5.5z"/></symbol>
 <symbol id="i-cup" viewBox="0 0 24 24"><path d="M4 8h13v2h1.5a3.5 3.5 0 0 1 0 7h-1.7A5 5 0 0 1 12 20H9a5 5 0 0 1-5-5zm13 4v3h1.5a1.5 1.5 0 0 0 0-3zM3 21h15v1.5H3zM8 2h1.6v4H8zm4 0h1.6v4H12z"/></symbol>
 <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h12v2H3z"/></symbol>
 <symbol id="i-home" viewBox="0 0 24 24"><path d="M12 3l9 8h-3v9h-5v-6h-2v6H6v-9H3z"/></symbol>
@@ -671,18 +673,20 @@ function soundChange(edit) {
 
 // ---- the limiter: looks 2 ms ahead and turns the level down before a loud peak arrives,
 // so volume past 100 % doesn't clip. Also runs inside the AudioWorklet (copied in as text).
+// Ceiling −1 dBFS (Bluetooth earbuds crackle on music pinned at full scale). It holds the
+// lower level 50 ms after a peak, so deep bass isn't turned down and up on every wave (gargling).
 function makeLimiter(rate) {
-  const ceiling = 0.944, look = Math.max(16, Math.round(rate * 0.002)), release = 1 - Math.exp(-1 / (0.15 * rate));
+  const ceiling = 0.891, look = Math.max(16, Math.round(rate * 0.002)), hold = Math.round(rate * 0.05), release = 1 - Math.exp(-1 / (0.15 * rate));
   const dl = new Float32Array(look), dr = new Float32Array(look);
-  // Lowest gain needed by any sample still in the look-ahead (a sliding-window minimum).
-  const cap = look + 2, qv = new Float64Array(cap), qi = new Float64Array(cap);
+  // Lowest gain needed by any sample still in the look-ahead or the hold (a sliding-window minimum).
+  const cap = look + hold + 2, qv = new Float64Array(cap), qi = new Float64Array(cap);
   let qh = 0, qt = 0, n = 0, at = 0, env = 1, attackStep = 0, minEnv = 1;
   return {
     run(l, r, out) {
       const peak = Math.max(Math.abs(l), Math.abs(r)), need = peak > ceiling ? ceiling / peak : 1;
       while (qt !== qh && qv[(qt - 1 + cap) % cap] >= need) qt = (qt - 1 + cap) % cap;
       qv[qt] = need; qi[qt] = n; qt = (qt + 1) % cap;
-      while (qi[qh] < n - look) qh = (qh + 1) % cap;
+      while (qi[qh] < n - look - hold) qh = (qh + 1) % cap;
       const target = qv[qh]; n++;
       // Glide down so the gain is there when the peak comes out; come back up slowly.
       if (target < env) { attackStep = Math.max(attackStep, (env - target) / look); env = Math.max(target, env - attackStep); }
@@ -764,7 +768,7 @@ function fxGraph() {
   });
   // Limiter: the AudioWorklet one where it's available, the built-in compressor otherwise.
   const comp = ctx.createDynamicsCompressor();
-  comp.knee.value = 0; comp.ratio.value = 20; comp.attack.value = 0.002; comp.release.value = 0.15; comp.threshold.value = -1.5;
+  comp.knee.value = 0; comp.ratio.value = 20; comp.attack.value = 0.002; comp.release.value = 0.15; comp.threshold.value = -2;
   const out = ctx.createGain();
   merge.connect(comp); comp.connect(out); out.connect(ctx.destination);
   const msplit = ctx.createChannelSplitter(2), meters = [ctx.createAnalyser(), ctx.createAnalyser()];
@@ -860,18 +864,21 @@ function fxApply() {
   if (sound.enabled) fxAttach();
   const n = fx.n, ctx = fx.ctx; if (!n) return;
   const on = sound.enabled, t = ctx.currentTime, set = (p, v) => p.setTargetAtTime(v, t, 0.03);
-  const lift = on ? Math.max(0, ...sound.eq) : 0, pre = Math.pow(10, -0.5 * lift / 20);
+  // Headroom: equalizer boosts come back off the overall level, so nothing is pushed past the
+  // song's own peaks. The ear fix only turns the louder side down, never the quieter one up.
+  const lift = on ? Math.max(0, ...sound.eq) : 0, pre = Math.pow(10, -lift / 20);
+  const fixLift = on && sound.fixOn ? Math.max(0, ...sound.fix.left, ...sound.fix.right) : 0;
   set(n.input.gain, on ? pre * Math.min(Math.max(sound.boost, 0), SOUND_MAX_BOOST) : 1);
   n.eq.forEach((b, i) => set(b.gain, on ? sound.eq[i] || 0 : 0));
   const b = Math.min(Math.max(sound.balance, -1), 1);
   [sound.fix.left, sound.fix.right].forEach((ear, k) => {
     const fixed = on && sound.fixOn && ear.length === 3, s = n.sides[k];
     set(s.low.gain, fixed ? ear[0] - ear[1] : 0); set(s.high.gain, fixed ? ear[2] - ear[1] : 0);
-    const level = (fixed ? Math.pow(10, ear[1] / 20) : 1) * (on ? (k === 0 ? (b > 0 ? 1 - b : 1) : (b < 0 ? 1 + b : 1)) : 1);
+    const level = (fixed ? Math.pow(10, (ear[1] - fixLift) / 20) : 1) * (on ? (k === 0 ? (b > 0 ? 1 - b : 1) : (b < 0 ? 1 + b : 1)) : 1);
     set(s.gain.gain, level);
   });
   // The fallback compressor only works as a limiter while tuning is on.
-  n.comp.ratio.value = on ? 20 : 1; n.comp.threshold.value = on ? -1.5 : 0;
+  n.comp.ratio.value = on ? 20 : 1; n.comp.threshold.value = on ? -2 : 0;
 }
 function fxMeters() {
   const n = fx.n; if (!n || !fx.attached.size) return { left: 0, right: 0, limiting: 0 };
@@ -879,6 +886,52 @@ function fxMeters() {
   const lim = n.lim ? fx.reduction : -(n.comp.reduction.value !== undefined ? n.comp.reduction.value : n.comp.reduction || 0);
   fx.reduction = 0;
   return { left: rms(n.meters[0]), right: rms(n.meters[1]), limiting: Math.max(0, lim) };
+}
+
+// ---- the ear under the volume bar: a rough guess at how loud the music is at your ears.
+// Green fine, yellow loud, red too loud, black can damage hearing in minutes. It goes by this
+// device's volume (Android, or this computer through the server), Musiplex's volume and the
+// Sound settings, assuming typical music. Same steps as Shared/HearingLevel.swift.
+let sysOut = null;                   // { v: 0…1, phones, builtin } or null when unknown
+function readSysOut() {
+  if (PANEL || document.hidden || !here()) { if (sysOut) { sysOut = null; drawEar(); } return; }
+  if (bridge && bridge.soundOutput) { try { sysOut = JSON.parse(bridge.soundOutput()); } catch { sysOut = null; } drawEar(); return; }
+  if (local) L.get("/local/volume").then(o => { sysOut = o && o.v != null ? o : null; drawEar(); }).catch(() => {});
+}
+setInterval(readSysOut, 1500);
+function soundLevelsDB() {           // how much louder or quieter each side is from the Sound settings, in dB
+  if (!sound.enabled || !fx.attached.size) return [0, 0];
+  const lift = Math.max(0, ...sound.eq), fixLift = sound.fixOn ? Math.max(0, ...sound.fix.left, ...sound.fix.right) : 0;
+  const base = -lift / 2 + 20 * Math.log10(Math.min(Math.max(sound.boost, 0.01), SOUND_MAX_BOOST));
+  const b = Math.min(Math.max(sound.balance, -1), 1), db = x => 20 * Math.log10(Math.max(x, 1e-4));
+  return [base + (sound.fixOn ? sound.fix.left[1] - fixLift : 0) + db(b > 0 ? 1 - b : 1),
+          base + (sound.fixOn ? sound.fix.right[1] - fixLift : 0) + db(b < 0 ? 1 + b : 1)];
+}
+function hearingEstimate() {
+  const o = sysOut; if (!o || !here()) return null;
+  const top = o.phones ? 100 : o.builtin ? 80 : 88, app = vol();
+  if (o.v <= 0.005 || app <= 0.005) return { left: null, right: null, phones: o.phones };
+  // Volume steps are close to even in dB (about 48 dB bottom to top); past 100 % (Linux) it's cubic.
+  const sys = o.v > 1 ? 60 * Math.log10(o.v) : -48 * (1 - o.v);
+  const base = top + sys + 20 * Math.log10(app), s = soundLevelsDB();
+  return { left: base + s[0], right: base + s[1], phones: o.phones };
+}
+const earRisk = db => db == null ? 0 : db >= 100 ? 3 : db >= 90 ? 2 : db >= 80 ? 1 : 0;
+const EAR_COLORS = ["#34c759", "#ffd60a", "#ff453a", "#000"];
+function drawEar() {
+  const els = document.querySelectorAll(".ear"); if (!els.length) return;
+  const e = hearingEstimate();
+  let html = "", title = "";
+  if (e) {
+    const vals = [e.left, e.right].filter(x => x != null), top = vals.length ? Math.max(...vals) : null, risk = earRisk(top);
+    const uneven = e.left != null && e.right != null && Math.abs(e.left - e.right) >= 2;
+    const ear = (db, side) => { const k = earRisk(db); return `<i class="${k === 3 ? "k" : ""}" style="color:${EAR_COLORS[k]}">${icon("ear")}</i>${side ? `<sub>${side}</sub>` : ""}`; };
+    const mins = top == null ? 0 : 480 / Math.pow(2, (top - 85) / 3), time = mins >= 90 ? `${Math.round(mins / 60)} h` : `${Math.max(1, Math.round(mins))} min`;
+    const text = top == null ? "Silent" : ["Safe volume", `Loud · about ${time} a day`, `Too loud · about ${time} a day`, `Way too loud · damage in ${time}`][risk];
+    html = (uneven ? ear(e.left, "L") + ear(e.right, "R") : ear(top)) + `<span style="color:${risk === 0 ? "var(--dim)" : risk === 3 ? "#fff" : EAR_COLORS[risk]};${risk >= 2 ? "font-weight:800" : ""}">${text}</span>`;
+    title = `Estimated ${e.phones ? "at your ears" : "from the speakers"}: ${uneven ? `left about ${Math.round(e.left)} dB, right about ${Math.round(e.right)} dB` : top == null ? "silent" : `about ${Math.round(top)} dB`}. Under 80 dB is fine all day; 85 dB is safe for 8 hours, and every 3 dB more halves that. At 100 dB and up, hearing damage starts within about 15 minutes. It's a guess from the volume settings and typical music, not a measurement.`;
+  }
+  els.forEach(el => { el.classList.toggle("hidden", !e); if (el.innerHTML !== html) el.innerHTML = html; el.title = title; });
 }
 
 // ---- test tone for the left–right check: left, right, left, right… (bypasses the settings)
@@ -951,7 +1004,7 @@ function viewSound(c) {
   const eq = h(`<div class="eq"><div class="eqs"><span>+12</span><span>0</span><span>−12</span></div></div>`);
   SOUND_BANDS.forEach((_, i) => eq.appendChild(eqBar(i, sel)));
   e.appendChild(eq);
-  e.appendChild(h(`<div class="note">Drag a bar up or down. Boosting bands lowers the overall level a little to leave room, so loud songs stay clean.</div>`));
+  e.appendChild(h(`<div class="note">Drag a bar up or down. Boosting bands lowers the overall level by the same amount, so loud songs stay clean. Turn your volume up to make up for it.</div>`));
 
   // Volume boost
   const b = card(c, "speaker", "Volume Boost");
@@ -1013,10 +1066,11 @@ function viewSound(c) {
   }
   const f = s.fix, fixed = f.left.concat(f.right).some(x => Math.abs(x) >= 0.05);
   if (fixed || s.fixOn) {
-    const side = (n, v) => `${n} ${v[1] >= 0 ? "+" : "−"}${Math.abs(v[1]).toFixed(1)} dB`;
+    // As applied: the fix only turns sides down (see fxApply).
+    const lift = Math.max(0, ...f.left, ...f.right), side = (n, v) => lift - v[1] >= 0.05 ? `${n} side turned down ${(lift - v[1]).toFixed(1)} dB` : "";
     k.appendChild(h(`<hr style="border:0;border-top:1px solid var(--line);margin:12px 0 4px">`));
     k.appendChild(toggleRow("Left–right fix", s.fixOn, v => { soundChange(x => { x.fixOn = v; }); syncToggle(); },
-      `${side("Left", f.left)}, ${side("Right", f.right)} (lows and highs adjusted separately).`));
+      `${[side("Left", f.left), side("Right", f.right)].filter(Boolean).join(", ") || "Both sides at the same level"} (lows and highs adjusted separately).`));
   }
   if (!wide()) c.appendChild(h(`<div style="padding:0 16px 12px"><button class="btn red" id="snd-reset">Reset All Sound Settings</button></div>`));
   else c.appendChild(h(`<div class="btns"><button class="btn red" id="snd-reset" style="flex:none">Reset All Sound Settings</button></div>`));
@@ -1737,7 +1791,7 @@ function wireControls(root) {
   root.querySelectorAll(".np-prev").forEach(b => b.onclick = e => { e.stopPropagation(); command("prev"); });
   root.querySelectorAll(".np-shuffle").forEach(b => b.onclick = () => command("shuffle"));
   root.querySelectorAll(".np-repeat").forEach(b => b.onclick = () => command("repeat"));
-  root.querySelectorAll(".np-vol").forEach(b => b.oninput = e => { if (here()) P().volume = +e.target.value; command("volume", { value: +e.target.value }); });
+  root.querySelectorAll(".np-vol").forEach(b => b.oninput = e => { if (here()) P().volume = +e.target.value; command("volume", { value: +e.target.value }); drawEar(); });
   root.querySelectorAll(".scrub").forEach(wireScrub);
   root.querySelectorAll(".spk").forEach(b => b.onclick = e => { e.stopPropagation(); const r = b.getBoundingClientRect(); speakerMenu(r.left, r.top - 8 - 240); });
 }
@@ -1810,6 +1864,7 @@ function buildPhone() {
     ${controlsHTML(true)}
     <div class="chips" id="chips"></div>
     <div class="vol hidden" id="fvol" style="margin-top:12px">${icon("speaker")}<input type="range" min="0" max="1" step="0.01" class="np-vol">${icon("speaker")}</div>
+    <div class="ear hidden" style="justify-content:center;margin-top:10px"></div>
     <div class="hint" id="hint"></div>
   </div></div>`;
   document.querySelectorAll("#menu [data-tab]").forEach(b => b.onclick = () => { menu(false); if (route.v !== b.dataset.tab) { query = $("search").value = ""; go({ v: b.dataset.tab }); } });
@@ -1860,7 +1915,7 @@ function buildDesk() {
     <footer id="bar">
       <button class="now" id="barnow" title="Up next"><div class="art np-art"></div><div><b class="np-title">Nothing playing</b><span class="np-artist"></span></div></button>
       <div class="mid">${controlsHTML(false)}<div class="sc"><span class="np-pos">0:00</span><div class="scrub"><div class="track"><i class="np-fill"></i></div></div><span class="np-dur">0:00</span></div></div>
-      <div class="right"><button class="spk" title="Choose the speaker">${icon("hifi")}<span>This computer</span></button><div class="vol">${icon("speaker")}<input type="range" min="0" max="1" step="0.01" class="np-vol"></div>
+      <div class="right"><button class="spk" title="Choose the speaker">${icon("hifi")}<span>This computer</span></button><div class="volw"><div class="vol">${icon("speaker")}<input type="range" min="0" max="1" step="0.01" class="np-vol"></div><div class="ear hidden"></div></div>
         ${local ? `<button class="ib" id="cupbtn">${icon("cup")}</button>` : ""}<button class="ib" id="qbtn" title="Up next">${icon("list")}</button>${api ? `<button class="ib" id="minibtn" title="Mini player">${icon("mini")}</button>` : ""}</div>
     </footer>
   </div>`;

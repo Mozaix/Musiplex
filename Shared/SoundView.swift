@@ -83,7 +83,7 @@ struct SoundView: View {
                 }
             }
             .opacity(s.enabled ? 1 : 0.55)
-            Text("Drag a bar up or down. Boosting bands lowers the overall level a little to leave room, so loud songs stay clean.")
+            Text("Drag a bar up or down. Boosting bands lowers the overall level by the same amount, so loud songs stay clean. Turn your volume up to make up for it.")
                 .font(.caption).foregroundStyle(Theme.dim)
         }
     }
@@ -260,12 +260,14 @@ struct SoundView: View {
         }
     }
 
+    /// What the fix does as it's applied: it only turns sides down (see SoundProcessor.update).
     private func fixText(_ f: EarFix) -> String {
-        func side(_ name: String, _ v: [Double]) -> String {
-            let mid = v.count == 3 ? v[1] : 0
-            return "\(name) \(mid >= 0 ? "+" : "−")\(String(format: "%.1f", abs(mid))) dB"
+        let lift = max(0, (f.left + f.right).max() ?? 0)
+        let parts = [("Left", f.left), ("Right", f.right)].compactMap { name, v -> String? in
+            let down = lift - (v.count == 3 ? v[1] : 0)
+            return down >= 0.05 ? "\(name) side turned down \(String(format: "%.1f", down)) dB" : nil
         }
-        return "\(side("Left", f.left)), \(side("Right", f.right)) (lows and highs adjusted separately)."
+        return (parts.isEmpty ? "Both sides at the same level" : parts.joined(separator: ", ")) + " (lows and highs adjusted separately)."
     }
 }
 
