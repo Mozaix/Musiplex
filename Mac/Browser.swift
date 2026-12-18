@@ -46,9 +46,6 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDel
     @ObservationIgnored private var memoryTimer: Timer?
     @ObservationIgnored fileprivate var rules: WKContentRuleList?
     @ObservationIgnored private var destinations: [ObjectIdentifier: UUID] = [:]
-    /// How many browser windows are showing. SwiftUI can reopen the window before the old one
-    /// says it closed, so the page is only torn down when none is left.
-    @ObservationIgnored private var viewers = 0
 
     var overLimit: Bool { memoryMB > Self.limitMB }
 
@@ -93,18 +90,6 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDel
         }
         memoryTimer?.tolerance = 0.5
         return web
-    }
-
-    /// The window opened: make sure there's a page (a reopened window gets a fresh one).
-    func opened() {
-        viewers += 1
-        _ = attach()
-    }
-
-    /// The window closed: free the page once no browser window is left.
-    func closed() {
-        viewers = max(0, viewers - 1)
-        if viewers == 0 { teardown() }
     }
 
     /// Window closed: drop the web view so WebKit's page process goes away.
@@ -384,12 +369,10 @@ struct BrowserView: View {
                 .background(Color.orange.opacity(0.15))
             }
 
-            WebViewHost(web: browser.webView)
+            WebViewHost(browser: browser)
         }
         .frame(minWidth: 720, minHeight: 480)
         .background(Theme.bg)
-        .onAppear { browser.opened() }
-        .onDisappear { browser.closed() }
         .navigationTitle(browser.title.isEmpty ? "Browser" : browser.title)
     }
 
@@ -440,24 +423,66 @@ struct BrowserView: View {
     }
 }
 
-/// Hosts the browser's WKWebView. Whenever the browser makes a new one (a reopened window),
-/// it's put in place here, so the window never stays blank.
+/// Hosts the browser's WKWebView, following the real window rather than SwiftUI's appear and
+/// disappear (which can fire while the window is still showing, leaving it blank until Musiplex
+/// restarts). The page is freed only when the window closes, and whenever the window shows
+/// again without one, a fresh page is made.
 private struct WebViewHost: NSViewRepresentable {
-    let web: WKWebView?
+    let browser: Browser
 
-    func makeNSView(context: Context) -> NSView {
-        let container = NSView()
-        updateNSView(container, context: context)
-        return container
+    func makeNSView(context: Context) -> BrowserContainer { BrowserContainer(browser: browser) }
+    func updateNSView(_ view: BrowserContainer, context: Context) { view.install() }
+}
+
+final class BrowserContainer: NSView {
+    private let browser: Browser
+    private var watching: [NSObjectProtocol] = []
+
+    init(browser: Browser) {
+        self.browser = browser
+        super.init(frame: .zero)
     }
 
-    func updateNSView(_ container: NSView, context: Context) {
-        guard container.subviews.first !== web else { return }
-        container.subviews.forEach { $0.removeFromSuperview() }
-        guard let web else { return }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// Puts the browser's page in this view, making one if it was freed.
+    func install() {
+        guard window != nil else { return }
+        let web = browser.attach()
+        guard web.superview !== self else { return }
+        subviews.forEach { $0.removeFromSuperview() }
         web.removeFromSuperview()
-        web.frame = container.bounds
+        web.frame = bounds
         web.autoresizingMask = [.width, .height]
-        container.addSubview(web)
+        addSubview(web)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        watching.forEach(NotificationCenter.default.removeObserver)
+        watching = []
+        guard let window else { return }
+        let center = NotificationCenter.default
+        watching.append(center.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.subviews.forEach { $0.removeFromSuperview() }
+                self.browser.teardown()
+            }
+        })
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didChangeOcclusionStateNotification,
+                     NSWindow.didDeminiaturizeNotification] {
+            watching.append(center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.window?.isVisible == true else { return }
+                    self.install()
+                }
+            })
+        }
+        install()
+    }
+
+    deinit {
+        watching.forEach(NotificationCenter.default.removeObserver)
     }
 }
