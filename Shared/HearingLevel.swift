@@ -60,7 +60,7 @@ struct HearingEstimate: Equatable {
         case .safe: return "Safe volume"
         case .loud: return "Loud · about \(time) a day"
         case .tooLoud: return "Too loud · about \(time) a day"
-        case .danger: return "Way too loud · damage in \(time)"
+        case .danger: return "Way too loud · hearing damage in \(time)"
         }
     }
 
@@ -223,11 +223,11 @@ private enum MacOutput {
 }
 #endif
 
-/// The small ear (or two, when one side is louder) with a short note, for under a volume bar.
+/// The small ear (or two, when one side is louder) by a volume bar. Words show only when
+/// it's black (way too loud); otherwise the colour says it, and hovering tells more.
 struct HearingBadge: View {
     /// Musiplex's own volume, 0…1 (1 where only the device's volume counts).
     let app: Double
-    var showText = true
     private var monitor: HearingMonitor { .shared }
 
     var body: some View {
@@ -239,10 +239,10 @@ struct HearingBadge: View {
             } else {
                 ear(e.loudest, nil)
             }
-            if showText {
+            if e.risk == .danger {
                 Text(e.summary)
-                    .font(.caption2.weight(e.risk >= .tooLoud ? .bold : .medium))
-                    .foregroundStyle(e.risk == .safe ? Theme.dim : e.risk == .danger ? .white : e.risk.color)
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
                     .lineLimit(1)
                     .fixedSize()
             }

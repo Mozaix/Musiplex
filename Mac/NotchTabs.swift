@@ -231,8 +231,12 @@ struct NotchMusic: View {
                         Spacer(minLength: 0)
                         VStack(alignment: .trailing, spacing: 5) {
                             SpeakerButton()
-                            NotchVolume(value: state.volume) { model.send("volume", value: $0) }
-                                .frame(width: 120)
+                            HStack(spacing: 6) {
+                                // How loud that is at your ears (only when the sound is on this Mac).
+                                if state.activeDevice == "mac" { HearingBadge(app: state.volume) }
+                                NotchVolume(value: state.volume) { model.send("volume", value: $0) }
+                                    .frame(width: 120)
+                            }
                         }
                     }
                 }

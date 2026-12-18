@@ -163,7 +163,7 @@ body.desk .grid{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
 #bar .mid .ctl .big{width:38px;height:38px;font-size:16px}
 #bar .mid .sc{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums}#bar .mid .scrub{flex:1;padding:6px 0}
 #bar .mid .scrub .track{height:4px}#bar .mid .scrub.drag .track,#bar .mid .scrub:hover .track{height:6px}#bar .mid .scrub i{background:var(--grad)}
-#bar .right{display:flex;align-items:center;justify-content:flex-end;gap:8px}#bar .right .vol{width:120px}#bar .volw{display:flex;flex-direction:column;gap:3px}
+#bar .right{display:flex;align-items:center;justify-content:flex-end;gap:8px}#bar .right .vol{width:120px}
 .ear{display:flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:var(--dim);white-space:nowrap}.ear.hidden{display:none}.ear i{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;background:rgba(255,255,255,.08);flex:none}.ear i svg{width:11px;height:11px}.ear i.k{background:#fff;box-shadow:0 0 0 1.5px #ff453a}.ear sub{font-size:9px;font-weight:700;vertical-align:0;margin:0 2px 0 -3px}
 .ib{width:32px;height:32px;display:grid;place-items:center;border-radius:8px;font-size:17px;color:var(--dim)}.ib:hover{background:var(--hover);color:#fff}.ib.on{color:var(--accent)}
 .spk{display:flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;background:rgba(163,138,255,.15);color:var(--accent);font-size:12px;font-weight:600;max-width:170px}
@@ -927,9 +927,10 @@ function drawEar() {
     const uneven = e.left != null && e.right != null && Math.abs(e.left - e.right) >= 2;
     const ear = (db, side) => { const k = earRisk(db); return `<i class="${k === 3 ? "k" : ""}" style="color:${EAR_COLORS[k]}">${icon("ear")}</i>${side ? `<sub>${side}</sub>` : ""}`; };
     const mins = top == null ? 0 : 480 / Math.pow(2, (top - 85) / 3), time = mins >= 90 ? `${Math.round(mins / 60)} h` : `${Math.max(1, Math.round(mins))} min`;
-    const text = top == null ? "Silent" : ["Safe volume", `Loud · about ${time} a day`, `Too loud · about ${time} a day`, `Way too loud · damage in ${time}`][risk];
-    html = (uneven ? ear(e.left, "L") + ear(e.right, "R") : ear(top)) + `<span style="color:${risk === 0 ? "var(--dim)" : risk === 3 ? "#fff" : EAR_COLORS[risk]};${risk >= 2 ? "font-weight:800" : ""}">${text}</span>`;
-    title = `Estimated ${e.phones ? "at your ears" : "from the speakers"}: ${uneven ? `left about ${Math.round(e.left)} dB, right about ${Math.round(e.right)} dB` : top == null ? "silent" : `about ${Math.round(top)} dB`}. Under 80 dB is fine all day; 85 dB is safe for 8 hours, and every 3 dB more halves that. At 100 dB and up, hearing damage starts within about 15 minutes. It's a guess from the volume settings and typical music, not a measurement.`;
+    // Words only when it's black (way too loud); otherwise the colour says it, and hovering tells more.
+    const text = top == null ? "Silent" : ["Safe volume", `Loud · about ${time} a day`, `Too loud · about ${time} a day`, `Way too loud · hearing damage in ${time}`][risk];
+    html = (uneven ? ear(e.left, "L") + ear(e.right, "R") : ear(top)) + (risk === 3 ? `<span style="color:#fff;font-weight:800">${text}</span>` : "");
+    title = `${text}. Estimated ${e.phones ? "at your ears" : "from the speakers"}: ${uneven ? `left about ${Math.round(e.left)} dB, right about ${Math.round(e.right)} dB` : top == null ? "silent" : `about ${Math.round(top)} dB`}. Under 80 dB is fine all day; 85 dB is safe for 8 hours, and every 3 dB more halves that. At 100 dB and up, hearing damage starts within about 15 minutes. It's a guess from the volume settings and typical music, not a measurement.`;
   }
   els.forEach(el => { el.classList.toggle("hidden", !e); if (el.innerHTML !== html) el.innerHTML = html; el.title = title; });
 }
@@ -1915,7 +1916,7 @@ function buildDesk() {
     <footer id="bar">
       <button class="now" id="barnow" title="Up next"><div class="art np-art"></div><div><b class="np-title">Nothing playing</b><span class="np-artist"></span></div></button>
       <div class="mid">${controlsHTML(false)}<div class="sc"><span class="np-pos">0:00</span><div class="scrub"><div class="track"><i class="np-fill"></i></div></div><span class="np-dur">0:00</span></div></div>
-      <div class="right"><button class="spk" title="Choose the speaker">${icon("hifi")}<span>This computer</span></button><div class="volw"><div class="vol">${icon("speaker")}<input type="range" min="0" max="1" step="0.01" class="np-vol"></div><div class="ear hidden"></div></div>
+      <div class="right"><button class="spk" title="Choose the speaker">${icon("hifi")}<span>This computer</span></button><div class="vol">${icon("speaker")}<input type="range" min="0" max="1" step="0.01" class="np-vol"></div>
         ${local ? `<button class="ib" id="cupbtn">${icon("cup")}</button>` : ""}<button class="ib" id="qbtn" title="Up next">${icon("list")}</button>${api ? `<button class="ib" id="minibtn" title="Mini player">${icon("mini")}</button>` : ""}</div>
     </footer>
   </div>`;
@@ -2141,7 +2142,7 @@ function drawNotch() {
       if (!t) { p.innerHTML = `<div class="empty" style="padding:30px">${icon("note")}Nothing is playing</div>`; return; }
       p.innerHTML = `<div class="mus"><div class="art np-art"></div><div style="flex:1;min-width:0"><div class="np-title" style="font-size:16px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div><div class="np-artist dim" style="font-size:13px"></div>
         <div class="scrub" style="padding:6px 0"><div class="track" style="height:4px"><i class="np-fill" style="background:var(--grad)"></i></div></div><div class="times"><span class="np-pos"></span><span class="np-dur"></span></div>
-        <div style="display:flex;align-items:center;gap:10px">${controlsHTML(false).replace('class="ctl"', 'class="ctl" style="flex:1"')}<div class="nspk"><button class="spk">${icon("hifi")}<span></span></button><input type="range" min="0" max="1" step="0.01" class="np-vol" title="Volume"></div></div></div></div>`;
+        <div style="display:flex;align-items:center;gap:10px">${controlsHTML(false).replace('class="ctl"', 'class="ctl" style="flex:1"')}<div class="nspk"><button class="spk">${icon("hifi")}<span></span></button><div style="display:flex;align-items:center;gap:6px"><div class="ear hidden"></div><input type="range" min="0" max="1" step="0.01" class="np-vol" title="Volume"></div></div></div></div></div>`;
       wireControls(p);
       ["np-title", "np-artist", "np-art", "np-toggle", "np-shuffle", "np-repeat", "spk"].forEach(() => {});
       const save = notchDrawnFor; notchDrawnFor = ""; drawPlayerParts(p); notchDrawnFor = save;
