@@ -13,6 +13,7 @@ struct PhoneSidebar: View {
     let showLink: () -> Void
     let showWalkthrough: () -> Void
     let showBrowser: () -> Void
+    var showWrapped: () -> Void = {}
     @Namespace private var highlight
 
     var body: some View {
@@ -50,6 +51,10 @@ struct PhoneSidebar: View {
                     section("Tools").padding(.top, 16)
                     ForEach([PhoneTab.sound, .focus, .history]) { row($0) }
                     actionRow("globe", "Browser", action: showBrowser)
+                    // December 1 – January 1 only.
+                    if Wrapped.isOpen() {
+                        actionRow("gift.fill", "Wrapped \(String(Wrapped.year()))", action: showWrapped)
+                    }
                 }
                 .padding(.horizontal, 12)
             }

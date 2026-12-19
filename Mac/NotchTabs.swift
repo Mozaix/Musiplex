@@ -201,53 +201,87 @@ enum AirDrop {
 
 struct NotchMusic: View {
     @Environment(AppModel.self) private var model
+    /// Lyrics beside the cover (Settings › Lyrics).
+    @AppStorage("notchLyrics") private var lyricsOn = true
+    private var lyrics: LyricsStore { .shared }
 
     var body: some View {
         let session = model.session
         let state = session.state
         if let track = model.currentTrack {
-            HStack(spacing: 18) {
-                ArtworkView(id: track.id, radius: 12)
-                    .frame(width: 128, height: 128)
-                    .shadow(color: .black.opacity(0.6), radius: 12, y: 6)
-                VStack(alignment: .leading, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(track.title).font(.system(size: 16, weight: .bold)).lineLimit(1)
-                        Text(track.artist).font(.system(size: 13)).foregroundStyle(Theme.dim).lineLimit(1)
-                    }
-                    ScrubBar(duration: track.duration, position: { session.livePosition },
-                             onSeek: { model.send("seek", value: $0) }, playing: state.isPlaying)
-                    HStack(spacing: 22) {
-                        icon("shuffle", active: state.shuffle) { model.send("shuffle") }
-                        icon("backward.fill", size: 17) { model.send("prev") }
-                        Button { model.send("toggle") } label: {
-                            Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 16, weight: .bold)).foregroundStyle(.black)
-                                .frame(width: 38, height: 38).background(.white, in: Circle())
+            Group {
+                if lyricsOn, lyrics.trackID == track.id, lyrics.status == .found {
+                    // Lyrics: the cover on the left with the scrub bar under it, the words beside it.
+                    HStack(alignment: .top, spacing: 18) {
+                        VStack(spacing: 8) {
+                            ArtworkView(id: track.id, radius: 10)
+                                .frame(width: 112, height: 112)
+                                .shadow(color: .black.opacity(0.6), radius: 10, y: 5)
+                            ScrubBar(duration: track.duration, position: { session.livePosition },
+                                     onSeek: { model.send("seek", value: $0) }, playing: state.isPlaying)
                         }
-                        .buttonStyle(.plain)
-                        icon("forward.fill", size: 17) { model.send("next") }
-                        icon(state.repeatMode == .one ? "repeat.1" : "repeat", active: state.repeatMode != .off) { model.send("repeat") }
-                        Spacer(minLength: 0)
-                        VStack(alignment: .trailing, spacing: 5) {
-                            SpeakerButton()
+                        .frame(width: 128)
+                        VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 6) {
-                                // How loud that is at your ears (only when the sound is on this Mac).
-                                if state.activeDevice == "mac" { HearingBadge(app: state.volume) }
-                                NotchVolume(value: state.volume) { model.send("volume", value: $0) }
-                                    .frame(width: 120)
+                                Text(track.title).font(.system(size: 13, weight: .bold)).lineLimit(1)
+                                Text(track.artist).font(.system(size: 12)).foregroundStyle(Theme.dim).lineLimit(1)
                             }
+                            LyricsView(track: track, position: { session.livePosition }, playing: state.isPlaying,
+                                       onSeek: { model.send("seek", value: $0) }, fontSize: 15)
+                                .frame(maxHeight: .infinity)
+                            controls(state)
+                        }
+                    }
+                } else {
+                    HStack(spacing: 18) {
+                        ArtworkView(id: track.id, radius: 12)
+                            .frame(width: 128, height: 128)
+                            .shadow(color: .black.opacity(0.6), radius: 12, y: 6)
+                        VStack(alignment: .leading, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(track.title).font(.system(size: 16, weight: .bold)).lineLimit(1)
+                                Text(track.artist).font(.system(size: 13)).foregroundStyle(Theme.dim).lineLimit(1)
+                            }
+                            ScrubBar(duration: track.duration, position: { session.livePosition },
+                                     onSeek: { model.send("seek", value: $0) }, playing: state.isPlaying)
+                            controls(state)
                         }
                     }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .task(id: lyricsOn ? track.id : nil) { if lyricsOn { lyrics.load(track) } }
         } else {
             VStack(spacing: 8) {
                 Image(systemName: "music.note.list").font(.system(size: 24)).foregroundStyle(Theme.dim)
                 Text("Nothing is playing").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.dim)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func controls(_ state: SessionState) -> some View {
+        HStack(spacing: 22) {
+            icon("shuffle", active: state.shuffle) { model.send("shuffle") }
+            icon("backward.fill", size: 17) { model.send("prev") }
+            Button { model.send("toggle") } label: {
+                Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 16, weight: .bold)).foregroundStyle(.black)
+                    .frame(width: 38, height: 38).background(.white, in: Circle())
+            }
+            .buttonStyle(.plain)
+            icon("forward.fill", size: 17) { model.send("next") }
+            icon(state.repeatMode == .one ? "repeat.1" : "repeat", active: state.repeatMode != .off) { model.send("repeat") }
+            Spacer(minLength: 0)
+            VStack(alignment: .trailing, spacing: 5) {
+                SpeakerButton()
+                HStack(spacing: 6) {
+                    // How loud that is at your ears (only when the sound is on this Mac).
+                    if state.activeDevice == "mac" { HearingBadge(app: state.volume) }
+                    NotchVolume(value: state.volume) { model.send("volume", value: $0) }
+                        .frame(width: 120)
+                }
+            }
         }
     }
 

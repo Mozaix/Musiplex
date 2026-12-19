@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 import MediaPlayer
 
@@ -32,30 +33,95 @@ enum Theme {
 }
 
 /// In-memory artwork cache in front of a platform-specific loader.
+///
+/// Covers are decoded off the main thread, at most 600 px, so drawing them never
+/// stalls scrolling. The cache has a memory budget (by decoded size, not by count) and
+/// is emptied when the system runs low on memory.
 @MainActor
 final class ArtCache {
     static let shared = ArtCache()
     var loader: @Sendable (String) async -> PlatformImage? = { _ in nil }
     private let cache = NSCache<NSString, PlatformImage>()
+    private var tints: [String: Color] = [:]
+    private var palettes: [String: [Color]] = [:]
     /// Covers that weren't there, and when we asked. Asked again after a while: a song that's
     /// new on the Mac, or a cover asked for while still connecting, shows up on its own.
     private var misses: [String: Date] = [:]
+    /// Loads under way, so a cover shown in several places at once is read once.
+    private var loading: [String: Task<PlatformImage?, Never>] = [:]
     static let retryNotification = Notification.Name("ArtCacheRetry")
+    #if os(macOS)
+    private var pressure: DispatchSourceMemoryPressure?
+    #endif
 
-    init() { cache.countLimit = 400 }
+    init() {
+        cache.countLimit = 400
+        #if os(macOS)
+        cache.totalCostLimit = 64 << 20     // 64 MB of decoded covers
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        source.setEventHandler { MainActor.assumeIsolated { ArtCache.shared.purge() } }
+        source.resume()
+        pressure = source
+        #else
+        cache.totalCostLimit = 32 << 20     // 32 MB on iPhone and iPad
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { ArtCache.shared.purge() }
+        }
+        #endif
+    }
+
+    /// Lets go of every cover in memory (they reload from disk when shown again).
+    func purge() {
+        cache.removeAllObjects()
+        tints.removeAll()
+        palettes.removeAll()
+    }
 
     func cached(_ id: String) -> PlatformImage? { cache.object(forKey: id as NSString) }
 
     func image(_ id: String) async -> PlatformImage? {
         if let hit = cached(id) { return hit }
         if let missed = misses[id], Date().timeIntervalSince(missed) < 30 { return nil }
+        if let running = loading[id] { return await running.value }
         let loader = self.loader
-        guard let image = await Task.detached(operation: { await loader(id) }).value else {
+        let task = Task.detached(priority: .userInitiated) { await loader(id) }
+        loading[id] = task
+        let image = await task.value
+        loading[id] = nil
+        guard let image else {
             misses[id] = Date()
             return nil
         }
-        cache.setObject(image, forKey: id as NSString)
+        let px = image.cg.map { $0.width * $0.height * 4 } ?? 300 * 300 * 4
+        cache.setObject(image, forKey: id as NSString, cost: px)
         return image
+    }
+
+    /// Reads and fully decodes a cover on the calling (background) thread, shrunk to at most
+    /// `max` pixels, so the main thread only has to draw it.
+    nonisolated static func decode(_ source: CGImageSource?, max: Int = 600) -> PlatformImage? {
+        guard let source else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: max,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        #if os(macOS)
+        return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        #else
+        return UIImage(cgImage: cg)
+        #endif
+    }
+
+    nonisolated static func decode(file: URL) -> PlatformImage? {
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        return decode(CGImageSourceCreateWithURL(file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary))
+    }
+
+    nonisolated static func decode(data: Data) -> PlatformImage? {
+        decode(CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary))
     }
 
     /// Forget the misses and let artwork showing a placeholder try again (after connecting,
@@ -65,21 +131,63 @@ final class ArtCache {
         NotificationCenter.default.post(name: Self.retryNotification, object: nil)
     }
 
-    /// Average colour of a track's artwork, used to tint backgrounds.
+    /// Two colours from a cover (its top-left and bottom-right), brightened enough to show on a
+    /// dark menu bar: the menu bar icon and its popup card are drawn in this gradient.
+    func palette(_ id: String?) async -> [Color]? {
+        guard let id, let cg = await image(id)?.cg else { return nil }
+        if let known = palettes[id] { return known }
+        let colors = await Task.detached(priority: .utility) { () -> [Color]? in
+            var px = [UInt8](repeating: 0, count: 16)
+            let ok = px.withUnsafeMutableBytes { buf -> Bool in
+                guard let ctx = CGContext(data: buf.baseAddress, width: 2, height: 2, bitsPerComponent: 8,
+                                          bytesPerRow: 8, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                ctx.interpolationQuality = .medium
+                ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 2, height: 2))
+                return true
+            }
+            guard ok else { return nil }
+            return [0, 12].map { i -> Color in
+                var h: CGFloat = 0, sat: CGFloat = 0, b: CGFloat = 0
+                #if os(macOS)
+                NSColor(red: CGFloat(px[i]) / 255, green: CGFloat(px[i + 1]) / 255, blue: CGFloat(px[i + 2]) / 255, alpha: 1)
+                    .getHue(&h, saturation: &sat, brightness: &b, alpha: nil)
+                #else
+                UIColor(red: CGFloat(px[i]) / 255, green: CGFloat(px[i + 1]) / 255, blue: CGFloat(px[i + 2]) / 255, alpha: 1)
+                    .getHue(&h, saturation: &sat, brightness: &b, alpha: nil)
+                #endif
+                return Color(hue: h, saturation: min(1, sat * 1.15), brightness: max(b, 0.72))
+            }
+        }.value
+        if let colors {
+            if palettes.count > 100 { palettes.removeAll() }
+            palettes[id] = colors
+        }
+        return colors
+    }
+
+    /// Average colour of a track's artwork, used to tint backgrounds (worked out once per cover).
     func tint(_ id: String?) async -> Color {
         let fallback = Color(red: 0.32, green: 0.26, blue: 0.6)
-        guard let id, let cg = await image(id)?.cg else { return fallback }
-        var px = [UInt8](repeating: 0, count: 4)
-        let ok = px.withUnsafeMutableBytes { buf -> Bool in
-            guard let ctx = CGContext(data: buf.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
-                                      bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-            ctx.interpolationQuality = .medium
-            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-            return true
-        }
-        guard ok else { return fallback }
-        return Color(red: Double(px[0]) / 255, green: Double(px[1]) / 255, blue: Double(px[2]) / 255)
+        guard let id else { return fallback }
+        if let known = tints[id] { return known }
+        guard let cg = await image(id)?.cg else { return fallback }
+        let color = await Task.detached(priority: .utility) { () -> Color? in
+            var px = [UInt8](repeating: 0, count: 4)
+            let ok = px.withUnsafeMutableBytes { buf -> Bool in
+                guard let ctx = CGContext(data: buf.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                                          bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                ctx.interpolationQuality = .medium
+                ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                return true
+            }
+            return ok ? Color(red: Double(px[0]) / 255, green: Double(px[1]) / 255, blue: Double(px[2]) / 255) : nil
+        }.value
+        guard let color else { return fallback }
+        if tints.count > 200 { tints.removeAll() }
+        tints[id] = color
+        return color
     }
 }
 

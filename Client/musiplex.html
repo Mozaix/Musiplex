@@ -113,6 +113,13 @@ background:rgba(40,40,48,.82);backdrop-filter:blur(24px);-webkit-backdrop-filter
 .grab{height:34px;display:grid;place-items:center;width:100%;flex:none}.grab i{width:40px;height:5px;border-radius:3px;background:rgba(255,255,255,.35)}
 #bigart{width:100%;aspect-ratio:1;max-width:440px;margin:6px auto 0;border-radius:14px;box-shadow:0 12px 30px rgba(0,0,0,.5);transition:transform .4s cubic-bezier(.3,1.4,.5,1)}
 #bigart.paused{transform:scale(.9)}
+/* lyrics: cover on the left with the scrub bar under it, the words beside it */
+.lyr{overflow-y:auto;scrollbar-width:none;-webkit-mask-image:linear-gradient(transparent,#000 12%,#000 85%,transparent);mask-image:linear-gradient(transparent,#000 12%,#000 85%,transparent);padding:60px 0;scroll-behavior:smooth}.lyr::-webkit-scrollbar{display:none}
+.lyr p{margin:0 0 .7em;font-weight:800;color:rgba(255,255,255,.45);transition:color .25s,transform .25s;transform-origin:left;cursor:pointer;line-height:1.25}.lyr p.past{color:rgba(255,255,255,.32)}.lyr p.on{color:#fff;transform:scale(1.03)}.lyr.plain p{color:rgba(255,255,255,.85);cursor:default}
+.lyr-msg{display:grid;place-items:center;text-align:center;color:var(--dim);font-weight:600;font-size:14px;height:100%}
+#flyr{display:none;flex:1;min-height:0;gap:16px;margin-top:6px}#full.lyr-on #flyr{display:flex}#full.lyr-on #bigart,#full.lyr-on .mainscrub{display:none}
+#flyr .side{width:136px;flex:none}#flyr .art{width:136px;height:136px;border-radius:10px;box-shadow:0 8px 20px rgba(0,0,0,.5)}#flyr .lyr{flex:1;min-width:0;font-size:19px}
+#lyrbtn.on{color:var(--accent)}
 .np{display:flex;align-items:center;gap:12px;margin-top:24px}.np .t{flex:1;min-width:0}.np .t div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #ftitle{font-size:22px;font-weight:700}#fartist{color:var(--dim)}
 .np>button:not(.t){font-size:24px;width:36px;height:36px;display:grid;place-items:center}
@@ -345,7 +352,7 @@ let state = null, stateAt = 0, devices = [], noSpeaker = false;
 let downloads = {};
 const progress = {};
 const linked = () => authed;
-let settings = Object.assign({ hideDupes: true, notchIdle: true, notchBattery: true }, store.get("settings", {}));
+let settings = Object.assign({ hideDupes: true, notchIdle: true, notchBattery: true, notchLyrics: true, lyrics: true }, store.get("settings", {}));
 const saveSettings = () => store.set("settings", settings);
 
 function indexCatalog() { byId = {}; (catalog.tracks || []).forEach(t => byId[t.id] = t); }
@@ -886,6 +893,98 @@ function fxMeters() {
   const lim = n.lim ? fx.reduction : -(n.comp.reduction.value !== undefined ? n.comp.reduction.value : n.comp.reduction || 0);
   fx.reduction = 0;
   return { left: rms(n.meters[0]), right: rms(n.meters[1]), limiting: Math.max(0, lim) };
+}
+
+// ---- live lyrics, line by line, from LRCLIB (lrclib.net): free, no account. Only the song's
+// title, artist, album and length are sent, and only on Wi-Fi or a cable (never mobile data).
+// Found lyrics are kept on this device. Same as Shared/Lyrics.swift. Shown in the notch on
+// computers (Settings › Show lyrics in the notch) and in the full player on phones (mic button).
+const lyr = { id: null, status: "idle", lines: [], timed: false, instrumental: false, mem: new Map(), job: 0 };
+function onWiFi() {
+  if (bridge && bridge.onWifi) { try { return !!bridge.onWifi(); } catch {} }
+  const c = navigator.connection;
+  if (c && c.type && c.type !== "unknown") return c.type === "wifi" || c.type === "ethernet";
+  return !ANDROID;                   // a computer: Wi-Fi or a cable
+}
+const lyricsClean = s => String(s || "").replace(/\s*[(\[][^)\]]*(feat|ft\.|official|video|audio|lyric|remaster|live|explicit|clean)[^)\]]*[)\]]/gi, "").replace(/\s+-\s+.*(remaster|live|version|edit|mix).*$/i, "").trim();
+function parseLRC(text) {
+  const out = [];
+  for (const raw of String(text || "").split("\n")) {
+    let rest = raw; const times = []; let m;
+    while ((m = /^\[(\d+):(\d+(?:\.\d+)?)\]/.exec(rest))) { times.push(+m[1] * 60 + +m[2]); rest = rest.slice(m[0].length); }
+    for (const t of times) out.push({ time: t, text: rest.trim() });
+  }
+  return out.sort((a, b) => a.time - b.time);
+}
+function lyricsShow(id, l) {
+  if (id !== lyr.id) return;
+  lyr.mem.set(id, l); if (lyr.mem.size > 40) lyr.mem.delete(lyr.mem.keys().next().value);
+  lyr.timed = !!l.synced; lyr.instrumental = !!l.instrumental;
+  lyr.lines = l.synced ? parseLRC(l.synced) : String(l.plain || "").split("\n").map(text => ({ time: -1, text }));
+  lyr.status = l.synced || l.plain || l.instrumental ? "found" : "none";
+  drawLyrics();
+}
+function lyricsSaved(id) { const all = store.get("lyrics", {}); return all[id] || null; }
+function lyricsSave(id, l) {
+  const all = store.get("lyrics", {}); all[id] = l;
+  const keys = Object.keys(all); if (keys.length > 150) keys.sort((a, b) => (all[a].at || 0) - (all[b].at || 0)).slice(0, keys.length - 150).forEach(k => delete all[k]);
+  store.set("lyrics", all);
+}
+async function lyricsFetch(t) {
+  const title = lyricsClean(t.title), artist = lyricsClean(t.artist);
+  if (!title) return {};
+  const get = async q => { const r = await fetch(`https://lrclib.net/api/${q}`, { cache: "no-store" }); if (r.status === 404) return null; if (!r.ok) throw r.status; return r.json(); };
+  const useful = x => x && (x.syncedLyrics || x.plainLyrics || x.instrumental);
+  const pack = x => x ? { synced: x.syncedLyrics || null, plain: x.plainLyrics || null, instrumental: !!x.instrumental } : {};
+  const one = await get(`get?track_name=${encodeURIComponent(title)}&artist_name=${encodeURIComponent(artist)}&album_name=${encodeURIComponent(t.album || "")}&duration=${Math.round(t.duration || 0)}`);
+  if (useful(one)) return pack(one);
+  const hits = ((await get(`search?track_name=${encodeURIComponent(title)}&artist_name=${encodeURIComponent(artist)}`)) || []).filter(useful)
+    .filter(x => !t.duration || Math.abs((x.duration || 0) - t.duration) <= 4);
+  return pack(hits.find(x => x.syncedLyrics) || hits[0]);
+}
+// Makes sure the lyrics for this song are loaded or on their way; true once they're for it.
+function lyricsFor(t) {
+  if (!t) return false;
+  if (lyr.id === t.id) return true;
+  lyr.id = t.id; lyr.lines = []; lyr.status = "loading"; const job = ++lyr.job;
+  const hit = lyr.mem.get(t.id) || lyricsSaved(t.id);
+  if (hit && (hit.synced || hit.plain || hit.instrumental || Date.now() - (hit.at || 0) < 3 * 864e5)) { setTimeout(() => lyricsShow(t.id, hit)); return true; }
+  if (!onWiFi()) { lyr.status = "offline"; setTimeout(drawLyrics); return true; }
+  lyricsFetch(t).then(l => { l.at = Date.now(); lyricsSave(t.id, l); if (job === lyr.job) lyricsShow(t.id, l); })
+    .catch(() => { if (job === lyr.job) { lyr.status = "none"; drawLyrics(); } });
+  return true;
+}
+// Phones: the full player puts the cover on the left and the lyrics beside it (mic button).
+function drawLyrics() {
+  const full = $("full");
+  if (full) {
+    const t = byId[cur()], on = settings.lyrics !== false && !!t;
+    if (on) lyricsFor(t);
+    full.classList.toggle("lyr-on", on);
+    $("lyrbtn") && $("lyrbtn").classList.toggle("on", on);
+  }
+  if (MODE === "notch" && notchOpen && notchTab === "music" && !!document.querySelector("#npane .lyr") !== (lyr.status === "found" && settings.notchLyrics !== false)) { notchDrawnFor = ""; drawNotch(); }
+  document.querySelectorAll(".lyr").forEach(box => {
+    const key = `${lyr.id}|${lyr.status}|${lyr.lines.length}`;
+    if (box.dataset.k === key) return;
+    box.dataset.k = key; box.classList.toggle("plain", !lyr.timed); box.dataset.i = "";
+    if (lyr.status !== "found") { box.innerHTML = `<div class="lyr-msg">${{ loading: "Finding lyrics…", offline: "Lyrics load on Wi-Fi.", none: "No lyrics for this song." }[lyr.status] || ""}</div>`; return; }
+    box.innerHTML = (lyr.instrumental && !lyr.lines.length ? `<p>Instrumental</p>` : "") + lyr.lines.map(l => `<p data-t="${l.time}">${esc(l.text) || "♪"}</p>`).join("");
+    box.onclick = e => { const p = e.target.closest("p"); if (p && +p.dataset.t >= 0) { if (here()) P().currentTime = +p.dataset.t; command("seek", { value: +p.dataset.t }); } };
+  });
+  lyricsTick();
+}
+// Highlights the line being sung and keeps it in view (called with the scrub bar's tick).
+function lyricsTick() {
+  if (lyr.status !== "found" || !lyr.timed) return;
+  const now = (scrubbing ?? position()) + 0.2;
+  let i = -1; for (let k = 0; k < lyr.lines.length && lyr.lines[k].time <= now; k++) i = k;
+  document.querySelectorAll(".lyr").forEach(box => {
+    if (!box.offsetParent || box.dataset.i === String(i)) return;
+    box.dataset.i = i;
+    box.querySelectorAll("p").forEach((p, k) => { p.classList.toggle("on", k === i); p.classList.toggle("past", k < i); });
+    const p = box.children[Math.max(0, i)]; if (p) box.scrollTop = p.offsetTop - box.offsetTop - box.clientHeight * 0.35;
+  });
 }
 
 // ---- the ear under the volume bar: a rough guess at how loud the music is at your ears.
@@ -1608,6 +1707,7 @@ function viewSettings(c) {
       n.appendChild(toggleRow("Show the notch", p.notch, v => api.set_pref("notch", v), "A slim bar at the top of the screen. Hover over it for music, files, clipboard, notes, currency and battery."));
       n.appendChild(toggleRow("Hide the notch when nothing is playing", settings.notchIdle, v => { settings.notchIdle = v; saveSettings(); }));
       n.appendChild(toggleRow("Show battery in the notch", settings.notchBattery, v => { settings.notchBattery = v; saveSettings(); }));
+      n.appendChild(toggleRow("Show lyrics in the notch", settings.notchLyrics, v => { settings.notchLyrics = v; saveSettings(); }, "The words scroll line by line beside the cover. Free from LRCLIB (lrclib.net): only the song's name, artist, album and length are sent, and only on Wi-Fi or a cable."));
       n.appendChild(notchDelayRow());
       n.appendChild(toggleRow("Start Musiplex when Windows starts", p.startup, v => api.set_pref("startup", v)));
       const b = h(`<div class="btns" style="padding:8px 0 0"><button class="btn small">${icon("mini")} Open Mini Player</button></div>`); b.firstChild.onclick = () => api.toggle_mini(); n.appendChild(b);
@@ -1736,6 +1836,7 @@ function drawStatus() {
 function drawPlayer() {
   if (MODE === "notch") return drawNotchMusic();
   const id = cur(), t = id && byId[id];
+  if ($("full")) drawLyrics();
   const audible = linked() ? state && state.activeDevice : deviceID;
   const playing = !!(state && state.isPlaying);
   const set = (sel, fn) => document.querySelectorAll(sel).forEach(fn);
@@ -1778,6 +1879,7 @@ function tick() {
   document.querySelectorAll(".np-pos").forEach(e => e.textContent = fmt(p));
   document.querySelectorAll(".np-dur").forEach(e => e.textContent = "-" + fmt(Math.max(0, d - p)));
   document.querySelectorAll(".np-fill").forEach(e => e.style.width = d ? `${(p / d) * 100}%` : "0");
+  lyricsTick();
 }
 setInterval(tick, 500);
 function wireScrub(el) {
@@ -1859,9 +1961,10 @@ function buildPhone() {
   <div id="full"><div class="tint"></div><div class="in">
     <button class="grab" id="grab" aria-label="Close player"><i></i></button>
     <div class="art np-art" id="bigart"></div>
-    <div class="np"><button class="t" id="openqueue" style="text-align:left"><div id="ftitle" class="np-title">—</div><div id="fartist" class="np-artist"></div></button><button id="queuebtn">${icon("list")}</button><button id="dlbtn"></button></div>
-    <div class="scrub" style="margin-top:18px"><div class="track"><i class="np-fill"></i></div></div>
-    <div class="times"><span class="np-pos">0:00</span><span class="np-dur">0:00</span></div>
+    <div id="flyr"><div class="side"><div class="art np-art" id="flyrart"></div><div class="scrub" style="margin-top:12px"><div class="track"><i class="np-fill"></i></div></div><div class="times"><span class="np-pos">0:00</span><span class="np-dur">0:00</span></div></div><div class="lyr" id="flyrics"></div></div>
+    <div class="np"><button class="t" id="openqueue" style="text-align:left"><div id="ftitle" class="np-title">—</div><div id="fartist" class="np-artist"></div></button><button id="lyrbtn" aria-label="Lyrics">${icon("mic")}</button><button id="queuebtn">${icon("list")}</button><button id="dlbtn"></button></div>
+    <div class="scrub mainscrub" style="margin-top:18px"><div class="track"><i class="np-fill"></i></div></div>
+    <div class="times mainscrub"><span class="np-pos">0:00</span><span class="np-dur">0:00</span></div>
     ${controlsHTML(true)}
     <div class="chips" id="chips"></div>
     <div class="vol hidden" id="fvol" style="margin-top:12px">${icon("speaker")}<input type="range" min="0" max="1" step="0.01" class="np-vol">${icon("speaker")}</div>
@@ -1884,6 +1987,7 @@ function buildPhone() {
   $("mini").onclick = () => expand(true);
   $("grab").onclick = () => expand(false);
   $("queuebtn").onclick = $("openqueue").onclick = openQueue;
+  $("lyrbtn").onclick = () => { settings.lyrics = settings.lyrics === false; saveSettings(); drawLyrics(); };
   wireControls($("root"));
   const f = $("full"); let y0 = null, dy = 0;
   f.addEventListener("touchstart", e => { if (e.target.closest(".scrub,.chips,.vol")) { y0 = null; return; } y0 = e.touches[0].clientY; dy = 0; }, { passive: true });
@@ -1897,10 +2001,10 @@ function expand(on) {
     if (!cur()) return;
     const from = $("miniart").getBoundingClientRect();
     full.classList.add("open"); drawPlayer();
-    const to = big.getBoundingClientRect();
+    const art = full.classList.contains("lyr-on") ? $("flyrart") : big, to = art.getBoundingClientRect();
     if (to.width && from.width) {
       const dx = from.left - to.left, dy = from.top - (to.top - innerHeight), s = from.width / to.width;
-      big.animate([{ transform: `translate(${dx}px,${dy}px) scale(${s})`, borderRadius: "40px" }, { transform: "none", borderRadius: "14px" }], { duration: 420, easing: "cubic-bezier(.2,.9,.25,1)" });
+      art.animate([{ transform: `translate(${dx}px,${dy}px) scale(${s})`, borderRadius: "40px" }, { transform: "none", borderRadius: "14px" }], { duration: 420, easing: "cubic-bezier(.2,.9,.25,1)" });
     }
   } else { full.classList.remove("open"); full.style.transform = ""; setTimeout(drawPlayer, 380); }
 }
@@ -2136,16 +2240,23 @@ function drawNotch() {
   const p = $("npane");
   if (notchTab === "music") {
     const id = cur(), t = id && byId[id];
-    const key = `${id}|${state && state.isPlaying}|${state && state.shuffle}|${state && state.repeatMode}|${state && state.activeDevice}|${devices.length}`;
+    const words = !!t && settings.notchLyrics !== false && lyricsFor(t) && lyr.status === "found";
+    const key = `${id}|${state && state.isPlaying}|${state && state.shuffle}|${state && state.repeatMode}|${state && state.activeDevice}|${devices.length}|${words}`;
     if (notchDrawnFor !== key || !p.querySelector(".mus,.empty")) {
       notchDrawnFor = key;
       if (!t) { p.innerHTML = `<div class="empty" style="padding:30px">${icon("note")}Nothing is playing</div>`; return; }
-      p.innerHTML = `<div class="mus"><div class="art np-art"></div><div style="flex:1;min-width:0"><div class="np-title" style="font-size:16px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div><div class="np-artist dim" style="font-size:13px"></div>
+      if (words) p.innerHTML = `<div class="mus" style="align-items:stretch"><div style="width:128px;flex:none"><div class="art np-art" style="width:112px;height:112px;margin:0 8px"></div>
+        <div class="scrub" style="padding:8px 0 4px"><div class="track" style="height:4px"><i class="np-fill" style="background:var(--grad)"></i></div></div><div class="times"><span class="np-pos"></span><span class="np-dur"></span></div></div>
+        <div style="flex:1;min-width:0;display:flex;flex-direction:column"><div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><b class="np-title" style="font-size:13px"></b> <span class="np-artist dim" style="font-size:12px"></span></div>
+        <div class="lyr" style="flex:1;min-height:0;font-size:15px;padding:24px 0"></div>
+        <div style="display:flex;align-items:center;gap:10px">${controlsHTML(false).replace('class="ctl"', 'class="ctl" style="flex:1"')}<div class="nspk"><button class="spk">${icon("hifi")}<span></span></button><div style="display:flex;align-items:center;gap:6px"><div class="ear hidden"></div><input type="range" min="0" max="1" step="0.01" class="np-vol" title="Volume"></div></div></div></div></div>`;
+      else p.innerHTML = `<div class="mus"><div class="art np-art"></div><div style="flex:1;min-width:0"><div class="np-title" style="font-size:16px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div><div class="np-artist dim" style="font-size:13px"></div>
         <div class="scrub" style="padding:6px 0"><div class="track" style="height:4px"><i class="np-fill" style="background:var(--grad)"></i></div></div><div class="times"><span class="np-pos"></span><span class="np-dur"></span></div>
         <div style="display:flex;align-items:center;gap:10px">${controlsHTML(false).replace('class="ctl"', 'class="ctl" style="flex:1"')}<div class="nspk"><button class="spk">${icon("hifi")}<span></span></button><div style="display:flex;align-items:center;gap:6px"><div class="ear hidden"></div><input type="range" min="0" max="1" step="0.01" class="np-vol" title="Volume"></div></div></div></div></div>`;
       wireControls(p);
       ["np-title", "np-artist", "np-art", "np-toggle", "np-shuffle", "np-repeat", "spk"].forEach(() => {});
       const save = notchDrawnFor; notchDrawnFor = ""; drawPlayerParts(p); notchDrawnFor = save;
+      drawLyrics();
     } else drawPlayerParts(p);
     return;
   }

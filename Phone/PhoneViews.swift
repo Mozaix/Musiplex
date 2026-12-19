@@ -69,6 +69,7 @@ struct PhoneRoot: View {
     @State private var showWalkthrough = Walkthrough.isDue
     @State private var menuOpen = false
     @State private var showBrowser = false
+    @State private var showWrapped = false
     @GestureState(resetTransaction: Transaction(animation: .spring(response: 0.35, dampingFraction: 0.85)))
     private var menuDrag: CGFloat = 0
 
@@ -173,7 +174,7 @@ struct PhoneRoot: View {
             if PhoneTab.usesSidebar {
                 PhoneSidebar(tab: $tab, isOpen: $menuOpen, progress: menuProgress,
                              showLink: { showLink = true }, showWalkthrough: { showWalkthrough = true },
-                             showBrowser: { showBrowser = true })
+                             showBrowser: { showBrowser = true }, showWrapped: { showWrapped = true })
                     .simultaneousGesture(menuSwipe, including: menuOpen ? .all : .subviews)
             }
         }
@@ -219,6 +220,18 @@ struct PhoneRoot: View {
         .fullScreenCover(isPresented: Binding(get: { PhoneFocus.shared.bounced },
                                               set: { PhoneFocus.shared.bounced = $0 })) {
             FocusBounceView()
+        }
+        .fullScreenCover(isPresented: $showWrapped) {
+            let year = Wrapped.year()
+            WrappedView(report: Wrapped.report(model.recommender, tracks: model.songs,
+                                               genres: model.recommender.genres(model.songs), year: year),
+                        year: year,
+                        play: { ids in
+                            let tracks = ids.compactMap { model.track($0) }
+                            if !tracks.isEmpty { model.play(tracks, at: 0) }
+                            showWrapped = false
+                        },
+                        close: { showWrapped = false })
         }
         .fullScreenCover(isPresented: $showBrowser) {
             PhoneBrowserView()
@@ -1017,6 +1030,8 @@ struct NowPlayingView: View {
     var close: () -> Void
     @State private var tint = Color.clear
     @State private var showQueue = false
+    /// Lyrics next to a smaller cover (the button by the song's name switches it).
+    @AppStorage("showLyrics") private var showLyrics = true
 
     var body: some View {
         let session = model.session
@@ -1037,15 +1052,33 @@ struct NowPlayingView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close player")
-                Spacer(minLength: 4)
-                ArtworkView(id: track?.id, radius: 14)
-                    .matchedGeometryEffect(id: "art", in: space)
-                    .aspectRatio(1, contentMode: .fit)
-                    .frame(maxWidth: 440)
-                    .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
-                    .padding(.horizontal, 8)
-                    .scaleEffect(state.isPlaying ? 1 : 0.9)
-                    .animation(.spring(duration: 0.4), value: state.isPlaying)
+                if showLyrics, track != nil {
+                    // Lyrics: the cover on the left with the scrub bar under it, the words beside it.
+                    HStack(alignment: .top, spacing: 16) {
+                        VStack(spacing: 12) {
+                            ArtworkView(id: track?.id, radius: 10)
+                                .matchedGeometryEffect(id: "art", in: space)
+                                .aspectRatio(1, contentMode: .fit)
+                                .shadow(color: .black.opacity(0.5), radius: 14, y: 8)
+                            ScrubBar(duration: track?.duration ?? 0, position: { session.livePosition },
+                                     onSeek: { model.send("seek", value: $0) }, playing: state.isPlaying)
+                        }
+                        .frame(width: 136)
+                        LyricsView(track: track, position: { session.livePosition }, playing: state.isPlaying,
+                                   onSeek: { model.send("seek", value: $0) }, fontSize: 19)
+                    }
+                    .frame(maxHeight: .infinity)
+                } else {
+                    Spacer(minLength: 4)
+                    ArtworkView(id: track?.id, radius: 14)
+                        .matchedGeometryEffect(id: "art", in: space)
+                        .aspectRatio(1, contentMode: .fit)
+                        .frame(maxWidth: 440)
+                        .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
+                        .padding(.horizontal, 8)
+                        .scaleEffect(state.isPlaying ? 1 : 0.9)
+                        .animation(.spring(duration: 0.4), value: state.isPlaying)
+                }
 
                 HStack {
                     // Tap the song to see what's coming up.
@@ -1058,6 +1091,12 @@ struct NowPlayingView: View {
                     }
                     .buttonStyle(.plain)
                     Spacer()
+                    Button { withAnimation(.spring(duration: 0.4)) { showLyrics.toggle() } } label: {
+                        Image(systemName: "music.mic").font(.title2)
+                            .foregroundStyle(showLyrics ? Theme.accent : .white)
+                    }
+                    .accessibilityLabel(showLyrics ? "Hide lyrics" : "Show lyrics")
+                    .padding(.trailing, 6)
                     Button { showQueue = true } label: {
                         Image(systemName: "list.bullet").font(.title2).foregroundStyle(.white)
                     }
@@ -1075,8 +1114,10 @@ struct NowPlayingView: View {
                     }
                 }
 
-                ScrubBar(duration: track?.duration ?? 0, position: { session.livePosition },
-                         onSeek: { model.send("seek", value: $0) }, playing: state.isPlaying)
+                if !(showLyrics && track != nil) {
+                    ScrubBar(duration: track?.duration ?? 0, position: { session.livePosition },
+                             onSeek: { model.send("seek", value: $0) }, playing: state.isPlaying)
+                }
 
                 HStack {
                     control("shuffle", size: 20, active: state.shuffle) { model.send("shuffle") }

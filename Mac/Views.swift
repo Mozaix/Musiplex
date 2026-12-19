@@ -104,6 +104,9 @@ struct Sidebar: View {
                             .padding(.top, 12).padding(.horizontal, 10).padding(.bottom, 4)
                         forYouRow("Surprise", "sparkles", "Picks as it plays", id: "auto-surprise") { model.startSurprise() }
                         forYouRow("Guess", "wand.and.stars", model.library.guessMoment.capitalizedFirst, id: "auto-guess") {}
+                        if Wrapped.isOpen() {
+                            forYouRow("Wrapped \(String(Wrapped.year()))", "gift.fill", "Your year in music", id: "auto-wrapped") {}
+                        }
                         HStack {
                             Text("PLAYLISTS").font(.caption2.weight(.semibold)).foregroundStyle(Theme.dim)
                             Spacer()
@@ -431,6 +434,13 @@ struct MainView: View {
                 SoundView()
             case .playlist("auto-surprise"):
                 SurpriseView()
+            case .playlist("auto-wrapped"):
+                let year = Wrapped.year()
+                WrappedView(report: Wrapped.report(model.recommender, tracks: library.tracks,
+                                                   genres: model.recommender.genres(library.tracks), year: year),
+                            year: year,
+                            play: { ids in model.session.perform(Command(action: "play", ids: ids, index: 0)) },
+                            scrolls: false)
             case .playlist("auto-guess"):
                 if let guess = library.forYou.first(where: { $0.id == "auto-guess" }) {
                     CollectionView(kind: "Guess · made for this moment", title: "Guess",

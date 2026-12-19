@@ -9,6 +9,8 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
 import android.graphics.Color;
 import android.net.Uri;
 import android.net.nsd.NsdManager;
@@ -280,6 +282,19 @@ public class MainActivity extends Activity {
                 return "null";
             }
             return o.toString();
+        }
+
+        /** On Wi-Fi or a cable, and not a metered network (lyrics only load then, never on mobile data). */
+        @JavascriptInterface
+        public boolean onWifi() {
+            try {
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                NetworkCapabilities c = cm.getNetworkCapabilities(cm.getActiveNetwork());
+                return c != null && (c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || c.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+                        && c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+            } catch (Exception e) {
+                return false;
+            }
         }
 
         /** Shown as this phone's name on your other devices. */

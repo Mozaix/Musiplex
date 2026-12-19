@@ -76,7 +76,7 @@ final class AppModel {
         session.state.crossfade = UserDefaults.standard.object(forKey: "crossfade") as? Double ?? 0
         SoundTuning.shared.pauseMusic = { session.perform(Command(action: "pause")) }
         let artDir = library.artDir
-        ArtCache.shared.loader = { id in NSImage(contentsOf: artDir.appendingPathComponent("\(id).jpg")) }
+        ArtCache.shared.loader = { id in ArtCache.decode(file: artDir.appendingPathComponent("\(id).jpg")) }
 
         let bridge = NowPlayingBridge { session.perform($0) }
         nowPlaying = bridge
@@ -98,14 +98,7 @@ final class AppModel {
             self.sendToAppleMusic(list)
         }
         server.start()
-        remote.start()
-        USBLink.shared.start()
         library.setUpSongsFolders()
-        if linked.isLinked { linked.start() }
-        // Workload: this Mac keeps tasks (and checks Toddle) when it's the hub; Workload on
-        // this Mac asks /local/workload where to sync. Refreshed as the link changes.
-        TaskHub.shared.startToddle()
-        taskBluetooth = TaskBluetooth(accepts: server.taskKeyCheck)   // Workload sync with nearby phones
         // This Mac always keeps the full list (Workload here syncs with it, even when the
         // linked server is off), and replicates it with the linked server, so both are one.
         let publishHub = { [weak self] in
@@ -125,7 +118,6 @@ final class AppModel {
                 self?.replicateTasks()
             }
         }
-        replicateTasks()
         linked.nowPlaying = { [weak self] in
             guard let self, let t = self.library.track(self.session.state.currentID) else { return nil }
             return ["title": t.title, "artist": t.artist, "album": t.album, "duration": t.duration,
@@ -157,8 +149,22 @@ final class AppModel {
             self?.library.artistGenres = genres
             self?.refreshGuess(force: true)
         }
-        genreLookup.start()
-        refreshGuess(force: true)
+        // Startup: only what the first screen needs runs now. The rest (remote access, USB
+        // and Bluetooth links, the linked server, Toddle, genre lookups, the hourly guess)
+        // starts a moment later, so the window shows sooner.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self else { return }
+            self.remote.start()
+            USBLink.shared.start()
+            if self.linked.isLinked { self.linked.start() }
+            // Workload: this Mac keeps tasks (and checks Toddle) when it's the hub; Workload on
+            // this Mac asks /local/workload where to sync. Refreshed as the link changes.
+            TaskHub.shared.startToddle()
+            self.taskBluetooth = TaskBluetooth(accepts: self.server.taskKeyCheck)   // Workload sync with nearby phones
+            self.replicateTasks()
+            self.genreLookup.start()
+            self.refreshGuess(force: true)
+        }
         // Re-guess at the top of each hour (one cheap timer, ±1 min tolerance).
         guessTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshGuess() }

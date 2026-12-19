@@ -20,6 +20,8 @@ final class Recommender {
         var l = 0.0                             // last played (seconds since 1970)
         var h = [UInt16](repeating: 0, count: 24) // plays per hour of day
         var d = [UInt16](repeating: 0, count: 7)  // plays per weekday (0 = Sunday)
+        var y: [String: Int]? = nil             // plays per year ("2026"), for Wrapped
+        var s: [String: Double]? = nil          // seconds heard per year, for Wrapped
     }
 
     private struct Store: Codable {
@@ -71,6 +73,9 @@ final class Recommender {
             let hour = cal.component(.hour, from: date), day = cal.component(.weekday, from: date) - 1
             s.h[hour] = s.h[hour] &+ 1
             s.d[day] = s.d[day] &+ 1
+            let year = String(cal.component(.year, from: date))
+            s.y = (s.y ?? [:]).merging([year: (s.y?[year] ?? 0) + 1]) { $1 }
+            s.s = (s.s ?? [:]).merging([year: (s.s?[year] ?? 0) + heard]) { $1 }
             if let previous, previous != id {
                 var links = store.next[previous] ?? [:]
                 links[id, default: 0] &+= 1
@@ -90,6 +95,8 @@ final class Recommender {
             s.p = max(s.p, o.p); s.k = max(s.k, o.k); s.l = max(s.l, o.l)
             for i in 0..<24 { s.h[i] = max(s.h[i], o.h[i]) }
             for i in 0..<7 { s.d[i] = max(s.d[i], o.d[i]) }
+            if let oy = o.y { s.y = (s.y ?? [:]).merging(oy) { max($0, $1) } }
+            if let os = o.s { s.s = (s.s ?? [:]).merging(os) { max($0, $1) } }
             store.stats[id] = s
         }
         for (id, links) in other.next {
@@ -99,6 +106,31 @@ final class Recommender {
             store.next[id] = mine
         }
         scheduleSave()
+    }
+
+    /// One year of listening, for Wrapped: per song, plays and seconds heard (nil = estimate
+    /// from the song's length), and when in the day and week you listen.
+    func year(_ year: Int) -> (songs: [String: (plays: Int, seconds: Double?)], hours: [Int], days: [Int], skips: Int) {
+        let key = String(year)
+        var songs: [String: (Int, Double?)] = [:]
+        var hours = [Int](repeating: 0, count: 24), days = [Int](repeating: 0, count: 7), skips = 0
+        let cal = Calendar.current
+        for (id, st) in store.stats {
+            let plays: Int, seconds: Double?
+            if let y = st.y {
+                plays = y[key] ?? 0
+                seconds = st.s?[key]
+            } else if st.l > 0, cal.component(.year, from: Date(timeIntervalSince1970: st.l)) == year {
+                plays = st.p                // older history without years: counted in the year it was last played
+                seconds = nil
+            } else { continue }
+            guard plays > 0 else { continue }
+            songs[id] = (plays, seconds)
+            for i in 0..<24 { hours[i] += Int(st.h[i]) }
+            for i in 0..<7 { days[i] += Int(st.d[i]) }
+            skips += st.k
+        }
+        return (songs.mapValues { (plays: $0.0, seconds: $0.1) }, hours, days, skips)
     }
 
     /// The whole history, for handing to another device.

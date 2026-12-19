@@ -142,8 +142,8 @@ final class PhoneModel {
         let artDir = artDir
         ArtCache.shared.loader = { [weak self] id in
             let file = artDir.appendingPathComponent("\(id).jpg")
-            if let image = UIImage(contentsOfFile: file.path) { return image }
-            guard let data = await self?.artData(id), let image = UIImage(data: data) else { return nil }
+            if let image = ArtCache.decode(file: file) { return image }
+            guard let data = await self?.artData(id), let image = ArtCache.decode(data: data) else { return nil }
             try? data.write(to: file)
             return image
         }
@@ -632,8 +632,12 @@ final class PhoneModel {
         }
         guard let url = remoteURL("catalog") else { return }
         Task {
-            guard let (data, _) = try? await URLSession.shared.data(from: url),
-                  let catalog = try? JSONDecoder().decode(Catalog.self, from: data) else { return }
+            // Downloaded (gzip-compressed by the Mac) and decoded off the main thread.
+            let catalog = await Task.detached(priority: .userInitiated) { () -> Catalog? in
+                guard let (data, _) = try? await URLSession.shared.data(from: url) else { return nil }
+                return try? JSONDecoder().decode(Catalog.self, from: data)
+            }.value
+            guard let catalog else { return }
             apply(catalog)
         }
     }
@@ -643,10 +647,18 @@ final class PhoneModel {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("catalog.json")
     }
 
+    /// Read and decoded off the main thread, so the app's first screen isn't held up by it.
     private func loadSavedCatalog() {
-        guard let data = try? Data(contentsOf: catalogFile),
-              let catalog = try? JSONDecoder().decode(Catalog.self, from: data) else { return }
-        apply(catalog, save: false)
+        let file = catalogFile
+        Task {
+            let catalog = await Task.detached(priority: .userInitiated) { () -> Catalog? in
+                guard let data = try? Data(contentsOf: file) else { return nil }
+                return try? JSONDecoder().decode(Catalog.self, from: data)
+            }.value
+            // Something newer may have arrived from the Mac meanwhile.
+            guard let catalog, rawCatalog.tracks.isEmpty else { return }
+            apply(catalog, save: false)
+        }
     }
 
     private func apply(_ catalog: Catalog, save: Bool = true) {

@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import zlib
 
 
 /// Minimal HTTP file server (library JSON, artwork, audio with Range support).
@@ -10,6 +11,8 @@ final class HTTPServer: @unchecked Sendable {
     private var listener: NWListener?
     private var paths: [String: String] = [:]
     private var library = Data("[]".utf8)
+    /// The same, gzip-compressed once per change: phones download about a fifth as much.
+    private var libraryGzip: Data?
     private var focus = Data("{}".utf8)
     /// Where Workload on this Mac should sync (the linked Linux server, or this Mac): set by the app.
     private var hub: [String: Any] = [:]
@@ -28,7 +31,37 @@ final class HTTPServer: @unchecked Sendable {
         lock.lock()
         self.paths = paths
         self.library = library
+        self.libraryGzip = nil
         lock.unlock()
+        queue.async { [weak self] in
+            let packed = Self.gzip(library)
+            guard let self else { return }
+            self.lock.lock()
+            if self.library == library { self.libraryGzip = packed }
+            self.lock.unlock()
+        }
+    }
+
+    /// gzip (RFC 1952) with zlib.
+    static func gzip(_ data: Data) -> Data? {
+        guard !data.isEmpty else { return nil }
+        var stream = z_stream()
+        guard deflateInit2_(&stream, 6, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY,
+                            ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { return nil }
+        defer { deflateEnd(&stream) }
+        var out = Data(count: Int(deflateBound(&stream, uLong(data.count))) + 32)
+        let status: Int32 = data.withUnsafeBytes { src in
+            out.withUnsafeMutableBytes { dst in
+                stream.next_in = UnsafeMutablePointer(mutating: src.bindMemory(to: Bytef.self).baseAddress)
+                stream.avail_in = uInt(data.count)
+                stream.next_out = dst.bindMemory(to: Bytef.self).baseAddress
+                stream.avail_out = uInt(dst.count)
+                return deflate(&stream, Z_FINISH)
+            }
+        }
+        guard status == Z_STREAM_END else { return nil }
+        out.count = Int(stream.total_out)
+        return out
     }
 
     func setFocus(_ json: Data) {
@@ -167,8 +200,13 @@ final class HTTPServer: @unchecked Sendable {
             lock.lock(); let body = focus; lock.unlock()
             respond(conn, 200, "OK", type: "application/json", body: body)
         } else if path == "/catalog" {
-            lock.lock(); let body = library; lock.unlock()
-            respond(conn, 200, "OK", type: "application/json", body: body)
+            let gzipOK = lines.contains { $0.lowercased().hasPrefix("accept-encoding:") && $0.lowercased().contains("gzip") }
+            lock.lock(); let body = library, packed = libraryGzip; lock.unlock()
+            if gzipOK, let packed {
+                respond(conn, 200, "OK", type: "application/json", body: packed, extra: "Content-Encoding: gzip\r\n")
+            } else {
+                respond(conn, 200, "OK", type: "application/json", body: body)
+            }
         } else if path.hasPrefix("/art/") {
             let id = String(path.dropFirst(5)).filter { $0.isHexDigit }
             sendFile(conn, artDir.appendingPathComponent("\(id).jpg").path, type: "image/jpeg", range: nil, headOnly: method == "HEAD")
@@ -197,9 +235,9 @@ final class HTTPServer: @unchecked Sendable {
     }
 
     private func respond(_ conn: NWConnection, _ code: Int, _ reason: String,
-                         type: String = "text/plain", body: Data = Data(), cors: Bool = false) {
+                         type: String = "text/plain", body: Data = Data(), cors: Bool = false, extra: String = "") {
         let allow = cors ? "Access-Control-Allow-Origin: *\r\n" : ""
-        var out = Data("HTTP/1.1 \(code) \(reason)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\n\(allow)Connection: close\r\n\r\n".utf8)
+        var out = Data("HTTP/1.1 \(code) \(reason)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\n\(allow)\(extra)Connection: close\r\n\r\n".utf8)
         out.append(body)
         conn.send(content: out, contentContext: .finalMessage, isComplete: true,
                   completion: .contentProcessed { _ in conn.cancel() })

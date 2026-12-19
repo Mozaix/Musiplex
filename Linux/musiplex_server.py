@@ -957,7 +957,9 @@ class Server:
             return web.Response(status=401)
         if self.for_leader(request):
             return await self.proxy(request)
-        return web.Response(body=self.catalog_bytes(), content_type="application/json")
+        resp = web.Response(body=self.catalog_bytes(), content_type="application/json")
+        resp.enable_compression()          # gzip when the phone accepts it: about a fifth of the size
+        return resp
 
     async def art(self, request):
         if not self.authorized(request):

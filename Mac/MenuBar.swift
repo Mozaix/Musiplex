@@ -6,10 +6,11 @@ import SwiftUI
 struct MenuBarPlayer: View {
     @Environment(AppModel.self) private var model
     @State private var tint = Color(red: 0.32, green: 0.26, blue: 0.6)
+    @State private var colors: [Color]?
 
     var body: some View {
         VStack(spacing: 0) {
-            NowPlayingCard(tint: tint)
+            NowPlayingCard(tint: tint, colors: colors)
             VStack(alignment: .leading, spacing: 14) {
                 DeviceList()
                 QuickActions()
@@ -24,8 +25,10 @@ struct MenuBarPlayer: View {
         .environment(\.colorScheme, .dark)
         .preferredColorScheme(.dark)
         .task(id: model.session.state.currentID) {
-            let color = await ArtCache.shared.tint(model.session.state.currentID)
-            withAnimation(.easeInOut(duration: 0.6)) { tint = color }
+            let id = model.session.state.currentID
+            let color = await ArtCache.shared.tint(id)
+            let palette = await ArtCache.shared.palette(id)
+            withAnimation(.easeInOut(duration: 0.6)) { tint = color; colors = palette }
         }
     }
 }
@@ -33,6 +36,8 @@ struct MenuBarPlayer: View {
 private struct NowPlayingCard: View {
     @Environment(AppModel.self) private var model
     let tint: Color
+    /// The cover's two colours: the same gradient as the menu bar icon.
+    var colors: [Color]?
 
     var body: some View {
         let session = model.session
@@ -111,7 +116,8 @@ private struct NowPlayingCard: View {
         .padding(16)
         .background {
             ZStack {
-                LinearGradient(colors: [tint.opacity(0.85), tint.opacity(0.35)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                LinearGradient(colors: colors.map { $0.map { $0.opacity(0.85) } } ?? [tint.opacity(0.85), tint.opacity(0.35)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
                 // Keep white text readable even on very light artwork.
                 Color.black.opacity(0.28)
                 LinearGradient(colors: [.clear, Theme.bg.opacity(0.9)], startPoint: .center, endPoint: .bottom)
@@ -257,10 +263,37 @@ private struct QuickActions: View {
 }
 
 /// The icon itself: a waveform while music plays.
+/// The menu bar icon: drawn in the song cover's colours (the same gradient as the popup's
+/// card) while something plays; the plain system colour otherwise.
 struct MenuBarIcon: View {
     @Environment(AppModel.self) private var model
+    @State private var art: NSImage?
 
     var body: some View {
-        Image(systemName: model.session.state.isPlaying ? "waveform" : "waveform.circle")
+        let state = model.session.state
+        let symbol = state.isPlaying ? "waveform" : "waveform.circle"
+        Group {
+            if let art { Image(nsImage: art) } else { Image(systemName: symbol) }
+        }
+        .task(id: "\(state.currentID ?? "")|\(symbol)") {
+            guard let id = state.currentID, let colors = await ArtCache.shared.palette(id) else { art = nil; return }
+            art = Self.draw(symbol, colors.map { NSColor($0) })
+        }
+    }
+
+    /// The symbol filled with a diagonal gradient. Not a template image, so it keeps its colours.
+    static func draw(_ symbol: String, _ colors: [NSColor]) -> NSImage? {
+        let config = NSImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        guard let glyph = NSImage(systemSymbolName: symbol, accessibilityDescription: "Musiplex")?
+            .withSymbolConfiguration(config), let gradient = NSGradient(colors: colors) else { return nil }
+        let size = glyph.size
+        let image = NSImage(size: size, flipped: false) { rect in
+            gradient.draw(in: rect, angle: -45)
+            glyph.draw(in: rect, from: .zero, operation: .destinationIn, fraction: 1)
+            return true
+        }
+        image.isTemplate = false
+        image.accessibilityDescription = "Musiplex"
+        return image
     }
 }

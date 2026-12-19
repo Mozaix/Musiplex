@@ -17,6 +17,7 @@ struct SettingsView: View {
             .frame(maxWidth: 760)
             SettingsCard(title: "Server", symbol: "antenna.radiowaves.left.and.right") { DevicesCard() }
             FocusCard()
+            LyricsCard()
             TasteCard()
             FloatingCard()
             LinkedServerCard()
@@ -766,5 +767,20 @@ struct FocusCard: View {
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
         panel.allowsMultipleSelection = true
         if panel.runModal() == .OK { panel.urls.forEach(focus.addApp) }
+    }
+}
+
+/// Live lyrics in the notch, beside the cover.
+struct LyricsCard: View {
+    @AppStorage("notchLyrics") private var on = true
+
+    var body: some View {
+        SettingsCard(title: "Lyrics", symbol: "music.mic") {
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle("Show lyrics in the notch", isOn: $on).toggleStyle(.switch)
+                Text("The words scroll line by line beside the cover while a song plays. They come free from LRCLIB (lrclib.net): only the song's name, artist, album and length are sent, and only on Wi-Fi or a cable. Lyrics found are kept on this Mac.")
+                    .font(.caption).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
