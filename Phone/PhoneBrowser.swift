@@ -4,9 +4,10 @@ import WebKit
 
 /// Musiplex's built-in browser on the iPhone and iPad (like the Mac's): back, forward, reload,
 /// home and an address bar, with ads and trackers blocked. It opens at BrowserHome.url.
-/// While Focus is on, its websites don't open here either.
+/// While Focus is on, its websites don't open here either. Music you download goes to the
+/// Floaters folder (and on to your Mac); other files go to Files › Musiplex › Downloads.
 @MainActor @Observable
-final class PhoneBrowserModel: NSObject, WKNavigationDelegate, WKUIDelegate {
+final class PhoneBrowserModel: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     let web: WKWebView
     var address = ""
     private(set) var canGoBack = false
@@ -15,6 +16,9 @@ final class PhoneBrowserModel: NSObject, WKNavigationDelegate, WKUIDelegate {
     private(set) var progress = 0.0
     /// Shown for a moment when Focus mode stops a site.
     private(set) var blocked: String?
+    /// The latest download: its file name, how far along it is, and where it went.
+    private(set) var saving: (name: String, progress: Double, floater: Bool, done: Bool, failed: Bool)?
+    @ObservationIgnored private var downloadWatch: NSKeyValueObservation?
 
     @ObservationIgnored private var observers: [NSKeyValueObservation] = []
 
@@ -100,7 +104,65 @@ final class PhoneBrowserModel: NSObject, WKNavigationDelegate, WKUIDelegate {
             showBlocked(url.host() ?? "")
             return (.cancel, preferences)
         }
-        return (.allow, preferences)
+        return (navigationAction.shouldPerformDownload ? .download : .allow, preferences)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        // Anything the browser can't show, that says "attachment", or that is music, is a download.
+        if !navigationResponse.canShowMIMEType { return .download }
+        if let http = navigationResponse.response as? HTTPURLResponse,
+           let disposition = http.value(forHTTPHeaderField: "Content-Disposition"), disposition.lowercased().hasPrefix("attachment") {
+            return .download
+        }
+        if navigationResponse.isForMainFrame, let mime = navigationResponse.response.mimeType,
+           mime.hasPrefix("audio/") || mime == "application/octet-stream" {
+            return .download
+        }
+        return .allow
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { adopt(download) }
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { adopt(download) }
+
+    // MARK: Downloads → Floaters
+
+    private func adopt(_ download: WKDownload) {
+        download.delegate = self
+        saving = ("Downloading…", 0, false, false, false)
+        downloadWatch = download.progress.observe(\.fractionCompleted) { [weak self] p, _ in
+            let value = p.fractionCompleted
+            Task { @MainActor in
+                guard let self, var s = self.saving, !s.done, value - s.progress > 0.02 || value >= 1 else { return }
+                s.progress = value
+                self.saving = s
+            }
+        }
+    }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
+                  suggestedFilename: String) async -> URL? {
+        let target = PhoneFloaters.destination(for: suggestedFilename)
+        let floater = target.deletingLastPathComponent().standardizedFileURL == PhoneFloaters.folder.standardizedFileURL
+        saving = (target.lastPathComponent, saving?.progress ?? 0, floater, false, false)
+        return target
+    }
+
+    func downloadDidFinish(_ download: WKDownload) { finishDownload(failed: false) }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) { finishDownload(failed: true) }
+
+    private func finishDownload(failed: Bool) {
+        downloadWatch = nil
+        guard var s = saving else { return }
+        s.done = true
+        s.failed = failed
+        s.progress = failed ? s.progress : 1
+        saving = s
+        let name = s.name
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(4))
+            if self.saving?.name == name, self.saving?.done == true { self.saving = nil }
+        }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
@@ -186,6 +248,27 @@ struct PhoneBrowserView: View {
                 }
             }
             .animation(.spring(duration: 0.3), value: browser.blocked)
+            .overlay(alignment: .bottom) {
+                if let s = browser.saving {
+                    HStack(spacing: 10) {
+                        Image(systemName: s.failed ? "exclamationmark.triangle.fill" : s.done ? "checkmark.circle.fill" : "arrow.down.circle")
+                            .foregroundStyle(s.failed ? .orange : Theme.accent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(s.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                            Text(s.failed ? "Download failed"
+                                 : s.done ? (s.floater ? "Saved to Floaters · sending to your Mac" : "Saved to Files › Musiplex › Downloads")
+                                 : "Downloading… \(Int(s.progress * 100))%")
+                                .font(.caption).foregroundStyle(Theme.dim)
+                        }
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(Theme.panel, in: Capsule())
+                    .padding(.bottom, 12).padding(.horizontal, 16)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.spring(duration: 0.3), value: browser.saving?.name)
+            .animation(.spring(duration: 0.3), value: browser.saving?.done)
 
         HStack {
             toolButton("chevron.left", "Back", enabled: browser.canGoBack) { browser.web.goBack() }

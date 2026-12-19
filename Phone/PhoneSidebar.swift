@@ -47,7 +47,7 @@ struct PhoneSidebar: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     section("Library")
-                    ForEach([PhoneTab.songs, .albums, .playlists, .downloaded]) { row($0) }
+                    ForEach([PhoneTab.songs, .albums, .playlists, .downloaded, .floaters]) { row($0) }
                     section("Tools").padding(.top, 16)
                     ForEach([PhoneTab.sound, .focus, .history]) { row($0) }
                     actionRow("globe", "Browser", action: showBrowser)
@@ -162,6 +162,7 @@ struct PhoneSidebar: View {
         case .downloaded: return count(model.downloads.tracks.count)
         case .focus: return PhoneFocus.shared.state.on ? "On" : nil
         case .sound: return SoundTuning.shared.settings.enabled ? "On" : nil
+        case .floaters: return count(model.floaters.pending + model.floating.count)
         case .history: return nil
         }
     }

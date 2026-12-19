@@ -476,7 +476,10 @@ class Library:
 
     # ---- catalog
 
-    def catalog(self, extra_playlists: list[dict]) -> dict:
+    def catalog(self, extra_playlists: list[dict], settled=()) -> dict:
+        settled = set(settled)
+        floating = [t["id"] for t in sorted((t for t in self.tracks if t.get("floater") and t["id"] not in settled),
+                                            key=lambda t: t.get("addedAt") or 0, reverse=True)]
         groups: dict[str, list[dict]] = {}
         for t in self.tracks:
             key = f"?|{t['artist']}" if t["album"] == "Unknown Album" else t["album"].lower()
@@ -493,7 +496,8 @@ class Library:
             {"id": p["id"], "name": p["name"], "subtitle": "mine", "trackIDs": [i for i in p["trackIDs"] if i in self.by_id]}
             for p in self.playlists
         ]
-        return {"tracks": self.tracks, "albums": albums, "playlists": lists, "history": self.history[:100]}
+        return {"tracks": self.tracks, "albums": albums, "playlists": lists, "history": self.history[:100],
+                "floating": floating}
 
     # ---- playlists (with version history, like the Mac)
 
@@ -1133,7 +1137,7 @@ class Server:
         if not self.mix_cache or self.mix_cache[0] != time.strftime("%Y%m%d"):
             self.mix_cache = (time.strftime("%Y%m%d"), self.session.mixes())
         extra += self.mix_cache[1]
-        return json.dumps(self.library.catalog(extra)).encode()
+        return json.dumps(self.library.catalog(extra, self.cfg.get("settled") or [])).encode()
 
     # ---- HTTP
 
@@ -1409,6 +1413,43 @@ class Server:
             return web.Response(status=403)
         return web.json_response({"defaults": [str(Path(p).expanduser()) for p in self.default_folders],
                                   "folders": list(self.cfg.get("folders") or []), "songs": len(self.library.tracks)})
+
+    def settle_floaters(self, ids):
+        """Floaters put in a playlist from any device leave the Floating list."""
+        fl = [i for i in ids if isinstance(i, str) and (self.library.by_id.get(i) or {}).get("floater")]
+        settled = set(self.cfg.get("settled") or [])
+        if fl and not settled.issuperset(fl):
+            self.cfg["settled"] = sorted(settled.union(fl))[-5000:]
+            Library._save(self.cfg_file, self.cfg)
+
+    async def floater_add(self, request):
+        """A song from a phone's Floaters folder: saved to Floaters, where the library picks it up.
+        Answers with the ID it will have (the same on every Musiplex server)."""
+        if not self.authorized(request):
+            return web.Response(status=401)
+        name = os.path.basename(request.query.get("name", "")).strip()[:180]
+        if not name or name.startswith(".") or Path(name).suffix.lower() not in AUDIO:
+            return web.Response(status=400)
+        FLOATERS.mkdir(parents=True, exist_ok=True)
+        part = FLOATERS / f".incoming-{secrets.token_hex(8)}"
+        try:
+            with open(part, "wb") as f:
+                while chunk := await request.content.read(1 << 20):
+                    f.write(chunk)
+            if request.content_length is not None and part.stat().st_size != request.content_length:
+                raise ConnectionError("cut short")
+            target = FLOATERS / name
+            stem, n = target.stem, 1
+            while target.exists():
+                target = FLOATERS / f"{stem} ({n}){target.suffix}"
+                n += 1
+            part.rename(target)
+        except Exception:
+            part.unlink(missing_ok=True)
+            return web.Response(status=500)
+        if getattr(self, "rescan_now", None):
+            self.rescan_now.set()          # show up in seconds, not at the next 20 s check
+        return web.json_response({"id": track_id(str(target)), "name": target.name})
 
     async def local_floating(self, request):
         """Floaters you've already put in a playlist leave the Floating list."""
@@ -1944,6 +1985,7 @@ class Server:
             self.session.perform(command)
         elif kind == "playlist":
             self.library.edit_playlist(m.get("text"), m.get("name"), m.get("ids"), m.get("removeIDs"), source)
+            self.settle_floaters(m.get("ids") or [])
             self.broadcast({"type": "library"})
         elif kind == "focus":
             try:
@@ -1985,11 +2027,16 @@ class Server:
 
     async def rescanner(self):
         """Quick check every 20 s (only new/changed files are read), so new Floaters show up fast."""
+        self.rescan_now = asyncio.Event()
         while True:
             changed = await asyncio.get_running_loop().run_in_executor(None, self.library.scan)
             if changed:
                 self.broadcast({"type": "library"})
-            await asyncio.sleep(20)
+            try:
+                await asyncio.wait_for(self.rescan_now.wait(), 20)
+            except asyncio.TimeoutError:
+                pass
+            self.rescan_now.clear()
 
     async def advertise(self):
         if AsyncZeroconf is None:
@@ -2026,6 +2073,7 @@ class Server:
         http.router.add_get("/focus", self.focus_state)
         http.router.add_get("/floaters", self.floaters)
         http.router.add_get("/floater", self.floater)
+        http.router.add_post("/floaters/add", self.floater_add)
         # The desktop window (this computer only).
         http.router.add_get("/", self.dashboard)
         http.router.add_get("/local/status", self.local_status)

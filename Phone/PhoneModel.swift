@@ -41,6 +41,10 @@ final class PhoneModel {
     let session: SessionController
     let downloads = DownloadStore()
     let upcoming = UpcomingCache()
+    /// Files → Musiplex → Floaters: songs put there are sent to the Mac's Floaters.
+    let floaters = PhoneFloaters()
+    /// The Mac's Floating list: songs in its Floaters folder not yet put in a playlist.
+    private(set) var floating: [Track] = []
     let appleMusic: AppleMusicSync
     /// On-device taste model (shared with the Mac when connected). Powers Surprise and Guess offline.
     let recommender = Recommender()
@@ -172,6 +176,21 @@ final class PhoneModel {
         // A downloaded song keeps its cover on this device, so it shows offline too.
         downloads.onAdopted = { id in
             Task { @MainActor in _ = await ArtCache.shared.image(id) }
+        }
+
+        // Floaters go up over Wi‑Fi (or USB), never over mobile data.
+        floaters.uploadURL = { [unowned self] name in
+            guard link == .wifi, LyricsStore.shared.onWiFi || viaUSB,
+                  let url = remoteURL("floaters/add"),
+                  var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+            c.queryItems = (c.queryItems ?? []) + [URLQueryItem(name: "name", value: name)]
+            c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+            return c.url
+        }
+        floaters.adopt = { [unowned self] id, file in
+            guard let track = byID[id] else { return false }
+            if downloads.has(id) { try? FileManager.default.removeItem(at: file) } else { downloads.adopt(track, file: file) }
+            return true
         }
 
         loadSavedCatalog()
@@ -663,6 +682,7 @@ final class PhoneModel {
             recommender.saveNow()
             transmit(Message(type: "taste", text: String(decoding: recommender.export(), as: UTF8.self)))
             PhoneFocus.shared.connected()
+            if !viaNearby { floaters.retry(); floaters.scan() }
             if viaNearby {
                 retryLater()
             } else if bluetoothBackup {
@@ -781,6 +801,8 @@ final class PhoneModel {
         if save { DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.runSmartDownloads(); self?.enforceStorageLimit() } }
         appleMusic.schedule()
         byID = Dictionary(catalog.tracks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        floating = (catalog.floating ?? []).compactMap { byID[$0] }
+        floaters.takeIn()
         duplicates = findDuplicates(in: catalog.tracks)
         rebuildCopies()
         rebuildLists()

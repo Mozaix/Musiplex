@@ -173,10 +173,19 @@ public class BrowserActivity extends Activity {
                 r.addRequestHeader("User-Agent", agent);
                 r.setTitle(name);
                 r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
+                // Music goes to Music › Floaters (and on to your server); anything else to Downloads.
+                boolean music = Floaters.isAudio(name) || (mime != null && mime.startsWith("audio/"));
+                if (music && !Floaters.isAudio(name)) {
+                    String ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime);
+                    if (ext != null && Floaters.isAudio("x." + ext)) name = name.replaceAll("\\.[^.]*$", "") + "." + ext; else music = false;
+                }
+                if (music) Floaters.folder().mkdirs();
+                r.setTitle(name);
+                r.setDestinationInExternalPublicDir(music ? Environment.DIRECTORY_MUSIC : Environment.DIRECTORY_DOWNLOADS,
+                        music ? "Floaters/" + name : name);
                 DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
                 if (dm != null) dm.enqueue(r);
-                Toast.makeText(this, "Downloading " + name + " to Downloads", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Downloading " + name + (music ? " to Floaters" : " to Downloads"), Toast.LENGTH_SHORT).show();
             } catch (Exception e) {
                 Toast.makeText(this, "Couldn't download that", Toast.LENGTH_SHORT).show();
             }

@@ -121,6 +121,10 @@ final class HTTPServer: @unchecked Sendable {
                 let head = String(decoding: buffer[..<end.lowerBound], as: UTF8.self)
                 let length = head.components(separatedBy: "\r\n").first { $0.lowercased().hasPrefix("content-length:") }
                     .flatMap { Int($0.dropFirst(15).trimmingCharacters(in: .whitespaces)) } ?? 0
+                // A song from a phone's Floaters folder: streamed to disk, never held whole.
+                if head.hasPrefix("POST /floaters/add") {
+                    return self.receiveFloater(conn, head, Data(buffer[end.upperBound...]), length)
+                }
                 guard length > 0 else { return self.handle(conn, head, Data()) }
                 guard length <= 4 << 20 else { return self.respond(conn, 413, "Payload Too Large") }
                 self.readBody(conn, head, Data(buffer[end.upperBound...]), length)
@@ -258,6 +262,78 @@ final class HTTPServer: @unchecked Sendable {
         } else {
             respond(conn, 404, "Not Found")
         }
+    }
+
+    // MARK: Floaters from phones
+
+    /// Saves a song sent from a phone's Floaters folder into Documents/Songs/Floaters,
+    /// where the library picks it up. Answers with the ID the song will have.
+    private func receiveFloater(_ conn: NWConnection, _ head: String, _ first: Data, _ length: Int) {
+        let target = head.components(separatedBy: "\r\n")[0].split(separator: " ")
+        guard target.count >= 2, let comps = URLComponents(string: String(target[1])),
+              comps.queryItems?.first(where: { $0.name == "t" })?.value == token else {
+            return respond(conn, 401, "Unauthorized")
+        }
+        let raw = comps.queryItems?.first(where: { $0.name == "name" })?.value ?? ""
+        let name = String((raw as NSString).lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines).prefix(180))
+        let ext = (name as NSString).pathExtension.lowercased()
+        guard !name.hasPrefix("."), LibraryStore.extensions.contains(ext), length > 0, length <= 4 << 30 else {
+            return respond(conn, 400, "Bad Request")
+        }
+        let fm = FileManager.default
+        let folder = LibraryStore.floatersFolder
+        try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let part = folder.appendingPathComponent(".incoming-\(UUID().uuidString)")
+        guard fm.createFile(atPath: part.path, contents: nil), let out = FileHandle(forWritingAtPath: part.path) else {
+            return respond(conn, 500, "Internal Server Error")
+        }
+        let piece = first.prefix(length)
+        guard (try? out.write(contentsOf: piece)) != nil else {
+            try? out.close(); try? fm.removeItem(at: part)
+            return respond(conn, 507, "Insufficient Storage")
+        }
+        pumpFloater(conn, out, part, name, remaining: length - piece.count)
+    }
+
+    private func pumpFloater(_ conn: NWConnection, _ out: FileHandle, _ part: URL, _ name: String, remaining: Int) {
+        guard remaining > 0 else { return finishFloater(conn, out, part, name) }
+        conn.receive(minimumIncompleteLength: 1, maximumLength: min(remaining, 1 << 20)) { [weak self] data, _, done, error in
+            guard let self else { return }
+            var left = remaining
+            if let data, !data.isEmpty {
+                let piece = data.prefix(left)
+                guard (try? out.write(contentsOf: piece)) != nil else {
+                    try? out.close(); try? FileManager.default.removeItem(at: part)
+                    return self.respond(conn, 507, "Insufficient Storage")
+                }
+                left -= piece.count
+            }
+            if left <= 0 { return self.finishFloater(conn, out, part, name) }
+            if error != nil || done {
+                try? out.close(); try? FileManager.default.removeItem(at: part)
+                conn.cancel()
+                return
+            }
+            self.pumpFloater(conn, out, part, name, remaining: left)
+        }
+    }
+
+    private func finishFloater(_ conn: NWConnection, _ out: FileHandle, _ part: URL, _ name: String) {
+        try? out.close()
+        let fm = FileManager.default
+        let folder = part.deletingLastPathComponent()
+        let stem = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
+        var final = folder.appendingPathComponent(name)
+        var n = 1
+        while fm.fileExists(atPath: final.path) {
+            final = folder.appendingPathComponent("\(stem) (\(n)).\(ext)")
+            n += 1
+        }
+        guard (try? fm.moveItem(at: part, to: final)) != nil else {
+            try? fm.removeItem(at: part)
+            return respond(conn, 500, "Internal Server Error")
+        }
+        json(conn, ["id": LibraryStore.id(for: final.path), "name": final.lastPathComponent])
     }
 
     // MARK: Listen Together

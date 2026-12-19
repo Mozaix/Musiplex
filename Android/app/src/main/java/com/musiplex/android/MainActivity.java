@@ -21,6 +21,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.OpenableColumns;
+import android.database.Cursor;
+import android.widget.Toast;
 import android.provider.Settings;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
@@ -68,6 +71,7 @@ public class MainActivity extends Activity {
     private NsdManager nsd;
     private NsdManager.DiscoveryListener discovery;
     private WifiManager.MulticastLock multicast;
+    private Floaters floaters;
 
     /** A button outside the app (lock screen, notification, widget, shortcut) was pressed. */
     static void remote(Context ctx, String action, String value) {
@@ -85,6 +89,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         current = this;
+        floaters = new Floaters(this);
         getWindow().setStatusBarColor(Color.parseColor("#07070b"));
         getWindow().setNavigationBarColor(Color.parseColor("#07070b"));
         web = new WebView(this);
@@ -124,8 +129,75 @@ public class MainActivity extends Activity {
         handle(intent);
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (floaters != null) floaters.pump();      // songs added to Music › Floaters meanwhile
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(code, perms, results);
+        if (code == 7) { floaters.changed(false); floaters.pump(); }
+    }
+
+    /** Songs shared to Musiplex from another app go to Floaters. */
+    private boolean shared(Intent intent) {
+        String a = intent == null ? null : intent.getAction();
+        if (!Intent.ACTION_SEND.equals(a) && !Intent.ACTION_SEND_MULTIPLE.equals(a)) return false;
+        List<Uri> uris = new ArrayList<>();
+        if (Intent.ACTION_SEND.equals(a)) {
+            Uri u = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (u != null) uris.add(u);
+        } else {
+            ArrayList<Uri> list = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (list != null) uris.addAll(list);
+        }
+        intent.setAction(null);
+        if (uris.isEmpty()) return true;
+        io.execute(() -> {
+            int n = 0;
+            for (Uri u : uris) {
+                String name = null;
+                try (Cursor c = getContentResolver().query(u, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                    if (c != null && c.moveToFirst()) name = c.getString(0);
+                } catch (Exception ignored) {}
+                if (name == null) name = u.getLastPathSegment();
+                if (name == null) continue;
+                name = new File(name).getName().replaceAll("[\\\\/:*?\"<>|]", " ").trim();
+                if (!Floaters.isAudio(name)) {
+                    String type = getContentResolver().getType(u);
+                    String ext = type == null ? null : android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(type);
+                    if (ext == null || !Floaters.isAudio("x." + ext)) continue;
+                    name = name + "." + ext;
+                }
+                File target = new File(floaters.inbox(), name);
+                for (int i = 1; target.exists(); i++) {
+                    int dot = name.lastIndexOf('.');
+                    target = new File(floaters.inbox(), name.substring(0, dot) + " (" + i + ")" + name.substring(dot));
+                }
+                try (InputStream in = getContentResolver().openInputStream(u); FileOutputStream out = new FileOutputStream(target)) {
+                    if (in == null) continue;
+                    byte[] buf = new byte[131072];
+                    int r;
+                    while ((r = in.read(buf)) > 0) out.write(buf, 0, r);
+                    n++;
+                } catch (Exception e) {
+                    target.delete();
+                }
+            }
+            final int added = n;
+            main.post(() -> Toast.makeText(this, added == 0 ? "That isn't a song Musiplex can play"
+                    : added + (added == 1 ? " song" : " songs") + " added to Floaters", Toast.LENGTH_SHORT).show());
+            floaters.changed(false);
+            floaters.pump();
+        });
+        return true;
+    }
+
     /** Widgets and long-press shortcuts open the app with an action (surprise, continue, …). */
     private void handle(Intent intent) {
+        if (shared(intent)) return;
         String action = intent == null ? null : intent.getStringExtra("action");
         if (action != null && !action.equals("open")) {
             String value = intent.getStringExtra("value");
@@ -229,6 +301,16 @@ public class MainActivity extends Activity {
 
     void updateState(JSONObject state) {
         js("window.onUpdate && window.onUpdate(" + JSONObject.quote(state.toString()) + ")");
+    }
+
+    static byte[] drain(InputStream in) throws Exception {
+        try (InputStream i = in) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = i.read(buf)) > 0) out.write(buf, 0, n);
+            return out.toByteArray();
+        }
     }
 
     private static byte[] read(String url, int timeout) throws Exception {
@@ -429,6 +511,23 @@ public class MainActivity extends Activity {
             main.post(() -> {
                 try { startActivity(i); } catch (Exception ignored) {}
             });
+        }
+
+        // ---- Floaters (Music › Floaters and songs shared to Musiplex → the server's Floaters)
+
+        @JavascriptInterface
+        public String floaters() { return floaters.json(); }
+
+        /** The server's upload address while connected (null when not): sends what's waiting. */
+        @JavascriptInterface
+        public void sendFloaters(String url) { floaters.send(url == null || url.isEmpty() ? null : url); }
+
+        @JavascriptInterface
+        public void retryFloaters() { floaters.retry(); }
+
+        @JavascriptInterface
+        public void allowFloaters() {
+            main.post(() -> requestPermissions(floaters.permissions(), 7));
         }
 
         // ---- downloads (songs kept on this phone, for offline)

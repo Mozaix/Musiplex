@@ -577,6 +577,12 @@ final class LibraryStore {
             added.append(id)
         }
         guard !added.isEmpty else { return }
+        // Floaters put in a playlist from any device leave the Floating list.
+        let floating = added.filter { paths[$0]?.hasPrefix(Self.floatersFolder.path + "/") == true && !settled.contains($0) }
+        if !floating.isEmpty {
+            settled.formUnion(floating)
+            UserDefaults.standard.set(Array(settled), forKey: "settledFloaters")
+        }
         record([PlaylistChange(playlist: userPlaylists[i].name, kind: .added, songs: added.map(label), playlistID: id, ids: added)], source: source)
         saveUserPlaylists()
     }
@@ -648,9 +654,9 @@ final class LibraryStore {
     // Musiplex and sits in the "Floating" playlist (shown in Settings, not the
     // sidebar) until you move it into a playlist.
 
-    static let songsFolder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    nonisolated static let songsFolder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Songs", isDirectory: true)
-    static let floatersFolder = songsFolder.appendingPathComponent("Floaters", isDirectory: true)
+    nonisolated static let floatersFolder = songsFolder.appendingPathComponent("Floaters", isDirectory: true)
 
     /// Floater songs you've moved into a playlist (they leave the Floating list).
     private(set) var settled: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "settledFloaters") ?? [])
@@ -799,6 +805,7 @@ final class LibraryStore {
                                     trackIDs: list.tracks.map(\.id))
                 }
                     + playlists.map { Playlist(id: $0.id, name: $0.name, subtitle: $0.editable ? "mine" : nil, trackIDs: $0.tracks.map(\.id)) },
-                history: Array(history.prefix(100)))
+                history: Array(history.prefix(100)),
+                floating: floaters.map(\.id))
     }
 }

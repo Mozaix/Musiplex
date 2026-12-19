@@ -429,7 +429,7 @@ function handle(m) {
       noSpeaker = !!m.noSpeaker || /\((Linux|Windows)\)$/.test(serverName);
       devices = m.devices || [];
       if (sound.enabled) fxProbe(base());
-      setState(m.state); drawStatus(); loadCatalog();
+      setState(m.state); drawStatus(); loadCatalog(); sendFloaters();
       closeSheet("link"); setMsg("");
       if (!local) { send({ type: "focus", text: JSON.stringify(focus) }); focusToPhone(); }   // changed here while offline
       if (local && local.version) fetch("/local/token", { cache: "no-store" }).then(r => r.json()).then(t => { if (t.version && t.version !== local.version) location.reload(); }).catch(() => {});  // updated: load the new version
@@ -1462,7 +1462,7 @@ function render() {
   if (route.v !== "sound" && fx.check) checkStop();   // left the Sound page mid-check: stop the tone
   const q = query.trim().toLowerCase();
   if (wide() && q) return viewSearch(c, q);
-  const V = { home: viewHome, songs: viewSongs, albums: viewAlbums, artists: viewArtists, playlists: viewPlaylists, offline: viewOffline,
+  const V = { home: viewHome, songs: viewSongs, albums: viewAlbums, artists: viewArtists, playlists: viewPlaylists, offline: viewOffline, floaters: viewFloaters,
     history: viewHistory, settings: viewSettings, list: viewList, surprise: viewSurprise, calendar: viewCalendar, sound: viewSound, focus: viewFocus }[route.v] || viewSongs;
   V(c, q);
 }
@@ -1665,6 +1665,45 @@ function viewOffline(c, q) {
   }
   if (!ids.length) return empty(c, "down", count ? "No downloads match." : "Songs you download play here with no connection.");
   rows(c, ids);
+}
+// Floaters (Android): Music › Floaters on this phone, and songs shared to Musiplex, go to the
+// server's Floaters on Wi-Fi and join the library; the server's Floating list shows here too.
+const sendFloaters = () => { if (ANDROID && bridge && bridge.sendFloaters) bridge.sendFloaters(linked() ? `${base()}/floaters/add?t=${tok()}` : ""); };
+if (ANDROID) setInterval(() => { if (linked() && document.visibilityState === "visible") sendFloaters(); }, 30000);
+window.onFloaters = kept => { if (kept) loadDownloads(); if (route.v === "floaters") render(); };
+function viewFloaters(c) {
+  title(c, "Floaters");
+  let info = { items: [], allowed: true, wifi: true };
+  try { info = JSON.parse(bridge.floaters()); } catch {}
+  const server = linked() ? serverName : "your server";
+  const f = card(c, "folder", "Floaters folder");
+  f.appendChild(h(`<div class="note">Put songs in <b>Music › Floaters</b> on this phone, share them to Musiplex from another app, or download them in the Browser. They're sent to ${esc(server)} on Wi‑Fi, join your library on every device, and stay on this phone for offline.</div>`));
+  const btns = h(`<div class="btns" style="padding:8px 0 0"></div>`);
+  if (!info.allowed) { const b = h(`<button class="btn small primary">${icon("folder")} Allow Access to Music</button>`); b.onclick = () => bridge.allowFloaters(); btns.appendChild(b); }
+  if ((info.items || []).some(i => i.status === "failed")) { const b = h(`<button class="btn small">${icon("sync")} Retry</button>`); b.onclick = () => { bridge.retryFloaters(); sendFloaters(); }; btns.appendChild(b); }
+  if (btns.children.length) f.appendChild(btns);
+  if (!info.allowed) f.appendChild(h(`<div class="note">Musiplex needs access to your music to see songs other apps put in the folder. Songs you share or download in Musiplex work either way.</div>`));
+  if ((info.items || []).length) {
+    const on = card(c, "phone", "On this phone");
+    info.items.forEach(i => {
+      const mb = (i.size / 1e6).toFixed(1) + " MB";
+      const line = i.status === "sending" ? `Sending to ${esc(server)}… ${Math.round(i.progress * 100)}%`
+        : i.status === "failed" ? "Couldn't send · tap Retry"
+        : !linked() ? `Sends when you're connected to ${esc(server)} · ${mb}`
+        : !info.wifi ? `Sends on Wi‑Fi · ${mb}` : `Waiting to send · ${mb}`;
+      on.appendChild(h(`<div class="kv"><span>${esc(i.name.replace(/\.[^.]+$/, ""))}</span><span class="dim" style="font-size:12px;${i.status === "failed" ? "color:var(--orange,#ff9f0a)" : ""}">${line}</span></div>`));
+    });
+  }
+  const fl = card(c, "float", linked() ? `Floating on ${serverName}` : "Floating");
+  const ids = (catalog.floating || (catalog.tracks || []).filter(t => t.floater).map(t => t.id)).filter(id => byId[id]);
+  if (!linked()) fl.appendChild(h(`<div class="note">Connect to your server to see its Floating songs.</div>`));
+  else if (!ids.length) fl.appendChild(h(`<div class="note">Nothing floating. New songs in Floaters show up here until you add them to a playlist.</div>`));
+  else {
+    const top = h(`<div class="btns" style="align-items:center;padding:0 0 6px"><span class="dim" style="flex:1;font-size:13px">${ids.length} song${ids.length === 1 ? "" : "s"} · add one to a playlist and it leaves Floating.</span><button class="pill" style="background:rgba(163,138,255,.18);color:var(--accent)">${icon("play")} Play All</button></div>`);
+    top.querySelector("button").onclick = () => playList(ids, 0);
+    fl.appendChild(top);
+    const box = h(`<div style="margin:0 -16px"></div>`); fl.appendChild(box); rows(box, ids);
+  }
 }
 function viewHistory(c) {
   title(c, "Playlist History");
@@ -2079,7 +2118,7 @@ function openQueue() {
 }
 
 // ======================================================================= phone layout
-const PHONE_TABS = [["songs", "Songs", "note"], ["albums", "Albums", "stack"], ["playlists", "Playlists", "list"], ...(ANDROID ? [["offline", "Offline", "down"]] : []), ["history", "History", "clock"],
+const PHONE_TABS = [["songs", "Songs", "note"], ["albums", "Albums", "stack"], ["playlists", "Playlists", "list"], ...(ANDROID ? [["offline", "Offline", "down"], ["floaters", "Floaters", "float"]] : []), ["history", "History", "clock"],
   ["sound", "Sound", "eq"], ["focus", "Focus", "scope"], ["calendar", "Calendar", "cal"], ["settings", "Settings", "gear"]];
 function menu(open) { const m = $("menu"); if (!m) return; m.classList.toggle("open", open); $("scrim").classList.toggle("open", open); }
 function buildPhone() {
@@ -2742,6 +2781,8 @@ function tourPages() {
   if (ANDROID) P.push({ ic: "menu", t: "The menu", isNew: true, d: "The tabs moved into a menu: tap ☰ at the top left.", p: ["Library: Songs, Albums, Playlists, Offline and History.", "Tools: Sound, Focus and Calendar.", "Settings → Updates gets new versions of Musiplex."] });
   if (ANDROID) P.push({ ic: "down", t: "Take it offline", d: "Tap the arrow next to a song, album or playlist to keep it on this phone.",
     p: ["Offline, in the menu, shows what's here and plays without your server.", "Sync downloads every song you don't have yet.", "Controls are on the lock screen, in the notification and in the Musiplex widgets."] });
+  if (ANDROID) P.push({ ic: "float", t: "Floaters", d: "Put songs in Music › Floaters, share them to Musiplex, or download them in the Browser.",
+    p: ["On Wi-Fi they're sent to your server and join your library on every device.", "They stay on this phone for offline.", "Floaters, in the menu, shows what's on its way and the Floating songs."] });
   if (win) P.push({ ic: "expand", t: "The notch", d: "Rest your pointer at the top of the screen to open a slim bar with small tools:",
     p: ["Music: the song, controls and volume. Calendar: your Workload tasks. Focus: on, off and the websites.", "File Box, Clipboard history, Notes and a Currency converter.", "Battery, and Settings for how long to hover before it opens."] });
   if (win) P.push({ ic: "mini", t: "Mini player and tray", d: "Musiplex keeps running in the tray, so your phones can always play.",

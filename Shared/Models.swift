@@ -39,6 +39,8 @@ struct Catalog: Codable {
     var playlists: [Playlist]
     /// Playlist change history, newest first.
     var history: [PlaylistVersion]? = nil
+    /// Songs in the server's Floaters folder not yet put in a playlist, newest first.
+    var floating: [String]? = nil
 }
 
 /// One change to one playlist inside a version.

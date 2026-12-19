@@ -18,7 +18,8 @@ struct MusiplexPhoneApp: App {
 }
 
 enum PhoneTab: String, CaseIterable, Identifiable {
-    case songs = "Songs", albums = "Albums", playlists = "Playlists", downloaded = "Downloaded", history = "History", focus = "Focus", sound = "Sound"
+    case songs = "Songs", albums = "Albums", playlists = "Playlists", downloaded = "Downloaded", floaters = "Floaters",
+         history = "History", focus = "Focus", sound = "Sound"
     var id: String { rawValue }
 
     /// The iPhone's pages are in the sidebar; the iPad shows them as tabs.
@@ -38,6 +39,7 @@ enum PhoneTab: String, CaseIterable, Identifiable {
         case .albums: "square.stack.fill"
         case .playlists: "music.note.list"
         case .downloaded: "arrow.down.circle.fill"
+        case .floaters: "tray.and.arrow.down.fill"
         case .history: "clock.arrow.circlepath"
         case .focus: "scope"
         case .sound: "slider.vertical.3"
@@ -45,7 +47,7 @@ enum PhoneTab: String, CaseIterable, Identifiable {
     }
 
     /// Tabs without the search field and the download banner.
-    var isTool: Bool { self == .history || self == .focus || self == .sound }
+    var isTool: Bool { self == .history || self == .focus || self == .sound || self == .floaters }
 }
 
 enum PhoneRoute: Hashable {
@@ -358,6 +360,8 @@ struct PhoneRoot: View {
             }
             if tracks.isEmpty { EmptyState(tab: tab) }
             TrackRows(tracks: tracks)
+        case .floaters:
+            FloatersPanel()
         case .history:
             HistoryList()
         case .focus:
@@ -421,6 +425,101 @@ struct PhoneRoot: View {
         case .needsPIN: "Enter PIN"
         case .offline: "Offline"
         }
+    }
+}
+
+/// The Floaters page: this device's Floaters folder (songs on their way to the Mac)
+/// and the Mac's Floating list (songs not yet put in a playlist).
+struct FloatersPanel: View {
+    @Environment(PhoneModel.self) private var model
+
+    var body: some View {
+        let floaters = model.floaters
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Floaters folder", systemImage: "folder.fill").font(.headline)
+                Text("Put songs in **Files › On My \(model.deviceWord) › Musiplex › Floaters**, or download them in the Browser. They're sent to \(model.macName) on Wi‑Fi, join your library on every device, and stay on this \(model.deviceWord) for offline.")
+                    .font(.subheadline).foregroundStyle(Theme.dim)
+                HStack(spacing: 10) {
+                    pill("Open in Files", "folder") { PhoneFloaters.openInFiles() }
+                    if floaters.items.contains(where: { $0.status == .failed }) {
+                        pill("Retry", "arrow.clockwise") { floaters.retry() }
+                    }
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.horizontal, 16).padding(.bottom, 14)
+
+            if !floaters.items.isEmpty {
+                heading("On this \(model.deviceWord)")
+                ForEach(floaters.items) { item in
+                    HStack(spacing: 12) {
+                        Image(systemName: "music.note").foregroundStyle(Theme.accent)
+                            .frame(width: 48, height: 48)
+                            .background(Theme.raised, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text((item.name as NSString).deletingPathExtension).lineLimit(1)
+                            Text(status(item)).font(.footnote).foregroundStyle(item.status == .failed ? .orange : Theme.dim).lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        if case .sending(let p) = item.status {
+                            ProgressView(value: p).progressViewStyle(.circular).tint(Theme.accent).frame(width: 22)
+                        } else if item.status == .sent {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent)
+                        }
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 7)
+                }
+                .padding(.bottom, 14)
+            }
+
+            heading("Floating on \(model.macName)")
+            if model.floating.isEmpty {
+                Text(model.isLinked ? "Nothing floating. New songs in Floaters show up here until you add them to a playlist."
+                                    : "Connect to \(model.macName) to see its Floating songs.")
+                    .font(.subheadline).foregroundStyle(Theme.dim)
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+            } else {
+                HStack(spacing: 10) {
+                    pill("Play All", "play.fill") { model.play(model.floating, at: 0) }
+                    PhoneAddToPlaylistMenu(ids: model.floating.map(\.id), title: "Add All to Playlist")
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(Theme.accent.opacity(0.18), in: Capsule())
+                        .foregroundStyle(Theme.accent)
+                }
+                .padding(.horizontal, 16).padding(.bottom, 6)
+                TrackRows(tracks: model.floating)
+            }
+        }
+    }
+
+    private func status(_ item: PhoneFloaters.Item) -> String {
+        let size = ByteCountFormatter.string(fromByteCount: item.size, countStyle: .file)
+        switch item.status {
+        case .waiting: return model.link == .wifi ? "Waiting to send · \(size)" : "Sends when you're on Wi‑Fi with \(model.macName) · \(size)"
+        case .sending(let p): return "Sending to \(model.macName)… \(Int(p * 100))%"
+        case .sent: return "Sent · adding to your library…"
+        case .failed: return "Couldn't send · tap Retry"
+        }
+    }
+
+    private func heading(_ text: String) -> some View {
+        Text(text.uppercased()).font(.caption.weight(.bold)).kerning(0.6).foregroundStyle(Theme.dim)
+            .padding(.horizontal, 16).padding(.bottom, 6)
+    }
+
+    private func pill(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.footnote.weight(.semibold))
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .background(Theme.accent.opacity(0.18), in: Capsule())
+                .foregroundStyle(Theme.accent)
+        }
+        .buttonStyle(.plain)
     }
 }
 
