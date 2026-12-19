@@ -122,6 +122,14 @@ final class Server {
             // No Nagle: small control messages (pause, skip) go out immediately.
             let tcp = NWProtocolTCP.Options()
             tcp.noDelay = true
+            // Notice within about half a minute when a device leaves (you walk out with your
+            // phone). The phone's system answers these checks even while the app sleeps, so a
+            // locked phone at home stays connected.
+            tcp.enableKeepalive = true
+            tcp.keepaliveIdle = 10
+            tcp.keepaliveInterval = 6
+            tcp.keepaliveCount = 4
+            tcp.connectionDropTime = 40
             let params = NWParameters(tls: nil, tcp: tcp)
             // Not on peer-to-peer Wi‑Fi: keeping that link busy makes Wi‑Fi hop
             // channels, which causes audio dropouts.
@@ -154,7 +162,7 @@ final class Server {
         }
         nearby.onDisconnect = { [weak self] peer in
             guard let self, let client = self.clients.first(where: { $0.peer == peer }) else { return }
-            self.drop(client.id)
+            self.drop(client.id, lost: true)     // out of Bluetooth range
         }
         nearby.onData = { [weak self] data, peer in
             guard let self, let client = self.clients.first(where: { $0.peer == peer }),
@@ -202,7 +210,8 @@ final class Server {
         conn.stateUpdateHandler = { [weak self] state in
             MainActor.assumeIsolated {
                 switch state {
-                case .failed, .cancelled: self?.drop(id)
+                case .failed(let error): self?.drop(id, lost: Self.isLost(error))
+                case .cancelled: self?.drop(id)
                 default: break
                 }
             }
@@ -218,7 +227,7 @@ final class Server {
                 let meta = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
                 if error != nil || meta?.opcode == .close || (data == nil && context == nil) {
                     conn.cancel()
-                    self.drop(id)
+                    self.drop(id, lost: Self.isLost(error))
                     return
                 }
                 if let data, !data.isEmpty, let message = try? JSONDecoder().decode(Message.self, from: data) {
@@ -359,15 +368,28 @@ final class Server {
         }
     }
 
-    private func drop(_ id: UUID) {
+    /// The device is gone from the network (it left, or lost Wi‑Fi), rather than having
+    /// closed the link itself (the app quit, or the system tidied up a sleeping app).
+    private static func isLost(_ error: NWError?) -> Bool {
+        guard case .posix(let code)? = error else { return false }
+        return [.ETIMEDOUT, .ENETDOWN, .ENETUNREACH, .EHOSTDOWN, .EHOSTUNREACH, .ECONNABORTED].contains(code)
+    }
+
+    private func drop(_ id: UUID, lost: Bool = false) {
         guard let client = clients.first(where: { $0.id == id }) else { return }
         clients.removeAll { $0.id == id }
         // The main link went away: its standby (Bluetooth) link takes over at once.
+        var stillHere = false
         if client.authed, !client.backup, let j = clients.firstIndex(where: { $0.deviceID == client.deviceID && $0.backup }) {
             clients[j].backup = false
+            stillHere = true
             send(Message(type: "promoted", state: session.snapshot, devices: devices), to: clients[j])
         }
         if client.authed, !client.backup { devicesChanged() }
+        // A device left (you walked out with your phone): pause, so nothing keeps playing to an empty room.
+        if lost, client.authed, !client.backup, !stillHere, session.state.isPlaying {
+            session.perform(Command(action: "pause"))
+        }
         // If that device was the speaker, pause rather than suddenly blasting the Mac.
         let active = session.state.activeDevice
         if active != "mac", !phones.contains(where: { $0.deviceID == active }) {

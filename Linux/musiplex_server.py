@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import errno
 import hashlib
 import json
 import os
@@ -63,6 +64,45 @@ FILEBOX = Path(os.environ.get("MUSIPLEX_FILEBOX", HOME / "Documents" / "Musiplex
 # Device kinds that are windows of this computer showing the player (mini player, notch):
 # they control playback but aren't speakers, so they're left out of the device list.
 PANEL_KINDS = {"panel", "server"}
+
+
+# Errors that mean the device is gone from the network (it left the house, or lost Wi-Fi).
+_GONE = {getattr(errno, n) for n in ("ETIMEDOUT", "ENETDOWN", "ENETUNREACH", "EHOSTDOWN", "EHOSTUNREACH", "ECONNABORTED")
+         if hasattr(errno, n)} | {10050, 10051, 10052, 10053, 10060, 10064, 10065}      # Windows' own numbers
+
+
+def watch_link(transport) -> dict:
+    """Checks the link every few seconds at the system level, so a device that left is noticed
+    within about half a minute. A locked phone's system still answers these (unlike a ping,
+    which the sleeping app can't), so it stays connected at home. Also remembers why the
+    link ended: info["lost"] is True when the device vanished rather than hung up."""
+    info = {"lost": False}
+    sock = transport.get_extra_info("socket") if transport else None
+    if sock is not None:
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            idle = getattr(socket, "TCP_KEEPIDLE", None) or getattr(socket, "TCP_KEEPALIVE", None)
+            for opt, val in ((idle, 10), (getattr(socket, "TCP_KEEPINTVL", None), 6), (getattr(socket, "TCP_KEEPCNT", None), 4)):
+                if opt is not None:
+                    try:
+                        sock.setsockopt(socket.IPPROTO_TCP, opt, val)
+                    except OSError:
+                        pass
+            if hasattr(socket, "TCP_USER_TIMEOUT"):       # Linux: unanswered data gives up too
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT, 40000)
+        except OSError:
+            pass
+    force = getattr(transport, "_force_close", None)
+    if force is not None:
+        def closing(exc, _force=force):
+            if isinstance(exc, TimeoutError) or (isinstance(exc, OSError) and exc.errno in _GONE):
+                info["lost"] = True
+            return _force(exc)
+        try:
+            transport._force_close = closing
+        except (AttributeError, TypeError):
+            pass
+    return info
 
 
 def jam_page() -> str:
@@ -1728,8 +1768,11 @@ class Server:
     # ---- WebSocket
 
     async def socket(self, request):
-        ws = web.WebSocketResponse(heartbeat=30, max_msg_size=8 << 20)
+        # No app-level ping: a locked iPhone can't answer one and would be dropped. watch_link
+        # checks the link at the system level instead.
+        ws = web.WebSocketResponse(max_msg_size=8 << 20)
         await ws.prepare(request)
+        link = watch_link(request.transport)
         if self.leader_live():
             try:
                 up = await self.client.ws_connect(f"ws://{self.leader['host']}:{self.leader['ws']}/",
@@ -1752,7 +1795,7 @@ class Server:
         finally:
             client = self.clients.pop(ws, None)
             if client and client["authed"]:
-                self.device_left(client)
+                self.device_left(client, lost=link["lost"])
         return ws
 
     async def mac_link(self):
@@ -1845,15 +1888,19 @@ class Server:
             await up.close()
             await ws.close()
 
-    def device_left(self, client):
+    def device_left(self, client, lost=False):
+        """A device went away. If it was playing the music, or it left the network (you walked
+        out with your phone), pause: nothing should keep playing by itself."""
         self.broadcast({"type": "devices", "devices": self.devices()})
         s = self.session.state
-        if s["activeDevice"] == client["deviceID"]:
+        speaker = s["activeDevice"] == client["deviceID"]
+        if speaker:
             others = self.phones()
             if others:
                 s["activeDevice"] = others[0]["deviceID"]
-            else:
-                self.session.perform({"action": "pause"})
+        if (speaker or lost) and s["isPlaying"]:
+            self.session.perform({"action": "pause"})
+        if speaker or lost:
             self.state_changed()
 
     async def handle(self, ws, m: dict):

@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.net.ConnectivityManager;
@@ -110,6 +111,7 @@ public class MainActivity extends Activity {
         setContentView(web);
         web.loadUrl("file:///android_asset/index.html");
         handle(getIntent());
+        ((AudioManager) getSystemService(Context.AUDIO_SERVICE)).registerAudioDeviceCallback(speakers, main);
 
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
@@ -139,8 +141,32 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** Headphones, earbuds or a speaker connected or disconnected: the page pauses. */
+    private final AudioDeviceCallback speakers = new AudioDeviceCallback() {
+        private boolean primed;     // the first call just lists what's already connected
+
+        @Override
+        public void onAudioDevicesAdded(AudioDeviceInfo[] added) {
+            if (!primed) { primed = true; return; }
+            changed(added);
+        }
+
+        @Override
+        public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) { changed(removed); }
+
+        private void changed(AudioDeviceInfo[] devices) {
+            for (AudioDeviceInfo d : devices) {
+                if (d.isSink() && d.getType() != AudioDeviceInfo.TYPE_TELEPHONY) {
+                    if (ready) web.evaluateJavascript("window.speakerChanged && window.speakerChanged()", null);
+                    return;
+                }
+            }
+        }
+    };
+
     @Override
     protected void onDestroy() {
+        ((AudioManager) getSystemService(Context.AUDIO_SERVICE)).unregisterAudioDeviceCallback(speakers);
         stopDiscovery();
         current = null;
         PlaybackService.update(this, new JSONObject());

@@ -115,6 +115,16 @@ final class PhoneModel {
         try? FileManager.default.createDirectory(at: artDir, withIntermediateDirectories: true)
 
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+        // Headphones, AirPods or a speaker came or went: pause, rather than carrying on out loud.
+        NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
+            guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                  let reason = AVAudioSession.RouteChangeReason(rawValue: raw),
+                  reason == .oldDeviceUnavailable || reason == .newDeviceAvailable else { return }
+            MainActor.assumeIsolated {
+                guard let self, self.session.isAudibleHere, self.session.state.isPlaying else { return }
+                self.send(Command(action: "pause"))
+            }
+        }
         session.state.activeDevice = deviceID
         PhoneFocus.shared.send = { [weak self] focus in
             self?.transmit(Message(type: "focus", text: focus.json))

@@ -401,7 +401,10 @@ function open(list, i, pin) {
   sock.onclose = () => {
     clearTimeout(giveUp);
     if (ws !== sock) return;
-    const was = authed; authed = false; drawStatus(); if (was) drawPlayer();
+    const was = authed;
+    // Lost the server while playing its music here: pause, rather than play on by itself.
+    if (was && state && state.isPlaying && here()) { state.isPlaying = false; players.forEach(a => a.pause()); }
+    authed = false; drawStatus(); if (was) drawPlayer();
     if (wantPin) return;
     if (!was) setMsg("Can't reach it. Check the address and that the server is running.");
     later(list, i + 1, pin);
@@ -598,6 +601,18 @@ const offline = {
   },
   stop() { if (this.active) { this.active = false; P().pause(); loaded = ""; drawStatus(); } }
 };
+
+// ======================================================================= speakers coming and going
+// Headphones, AirPods or a speaker connected or disconnected: pause (like unplugging headphones).
+// Android tells the page itself (window.speakerChanged); browsers and Windows report devicechange.
+let speakerAt = 0;
+function speakerChanged() {
+  if (Date.now() - speakerAt < 1500 || performance.now() < 4000) return;
+  speakerAt = Date.now();
+  if (state && state.isPlaying && here()) command("pause");
+}
+window.speakerChanged = speakerChanged;
+if (!ANDROID && navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener("devicechange", speakerChanged);
 
 // ======================================================================= the sound (two players, for crossfade)
 const players = [$("a0"), $("a1")]; let pi = 0;

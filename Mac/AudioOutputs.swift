@@ -35,6 +35,9 @@ final class AudioOutputs {
 
     private(set) var outputs: [Output] = []
     private(set) var current: AudioDeviceID = 0
+    /// The Mac's output changed by itself or in Control Center (AirPods came or went, a speaker
+    /// connected): Musiplex pauses. Not called when you pick a speaker in Musiplex.
+    @ObservationIgnored var onSwap: (() -> Void)?
 
     init() {
         refresh()
@@ -50,7 +53,9 @@ final class AudioOutputs {
     var currentOutput: Output? { outputs.first { $0.id == current } }
 
     func refresh() {
+        let before = current
         current = Self.defaultOutput()
+        if before != 0, current != 0, before != current { onSwap?() }
         outputs = Self.deviceIDs().compactMap { id in
             guard Self.hasOutput(id) else { return nil }
             let transport = Self.uint32(id, kAudioDevicePropertyTransportType)
@@ -68,6 +73,7 @@ final class AudioOutputs {
         var address = Self.address(kAudioHardwarePropertyDefaultOutputDevice)
         AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil,
                                    UInt32(MemoryLayout<AudioDeviceID>.size), &id)
+        current = output.id          // your own pick: keep playing
         refresh()
     }
 

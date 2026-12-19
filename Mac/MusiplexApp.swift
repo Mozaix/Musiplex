@@ -86,6 +86,11 @@ final class AppModel {
         session.state.autoplay = UserDefaults.standard.object(forKey: "autoplay") as? Bool
         // Volume leveling: each song's measured gain, when the switch is on.
         session.gainOf = { id in SoundTuning.shared.settings.level ? (library.track(id)?.gain ?? 0) : 0 }
+        // AirPods or a speaker came or went: pause instead of carrying on through another speaker.
+        outputs.onSwap = {
+            guard session.state.isPlaying, session.state.activeDevice == "mac" else { return }
+            session.perform(Command(action: "pause"))
+        }
         library.setGains(loudness.gains)
         loudness.onUpdate = { gains in library.setGains(gains); session.refreshGain() }
         SoundTuning.shared.onLevel = { [weak self] in session.refreshGain(); self?.measureLibrary() }
