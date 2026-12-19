@@ -138,7 +138,12 @@ background:rgba(40,40,48,.82);backdrop-filter:blur(24px);-webkit-backdrop-filter
 .vol{display:flex;align-items:center;gap:10px;color:var(--dim);font-size:14px}.vol input{padding:0;background:none;accent-color:#fff}
 .hint{text-align:center;font-size:11px;color:var(--dim);margin-top:10px}
 /* ---------------- desktop layout (Mac app) ---------------- */
-#desk{position:absolute;inset:0;display:grid;grid-template-columns:240px 1fr;grid-template-rows:1fr auto}
+#desk{position:absolute;inset:0;display:grid;grid-template-columns:var(--sbw,240px) 1fr;grid-template-rows:1fr auto}
+#sbgrip{position:absolute;top:0;bottom:90px;left:calc(var(--sbw,240px) - 4px);width:8px;cursor:col-resize;z-index:6}
+body.sbmini #sidebar{padding:16px 6px;align-items:center}body.sbmini #sidebar .statuslabel{display:none}body.sbmini #sidebar .nav,body.sbmini #sidebar .fy,body.sbmini #sidebar .plrow{justify-content:center;width:52px;padding-left:0;padding-right:0}
+.mixrow{display:flex;gap:10px;overflow-x:auto;padding:0 16px 14px}.mix{flex:none;width:150px;height:118px;border-radius:14px;padding:12px;color:#fff;display:flex;flex-direction:column;justify-content:flex-end;text-align:left;border:0;cursor:pointer;font:inherit}.mix b{font-size:15px}.mix small{font-size:11px;opacity:.85;font-weight:600;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.qbadge{display:inline-block;font-size:10px;font-weight:700;padding:1px 6px;border:1px solid rgba(255,255,255,.35);border-radius:99px;color:rgba(255,255,255,.75);margin-top:4px;font-variant-numeric:tabular-nums}.qbadge:empty{display:none}.pinfo{color:var(--accent);font-size:10px;font-weight:700;margin-left:6px}
+.viz{display:none;height:40px;align-items:center;gap:3px;margin-top:10px}.viz.on{display:flex}.viz i{flex:1;border-radius:3px;background:var(--grad);height:4px;transition:height .08s}
 #sidebar{background:var(--side);border-right:1px solid var(--line);overflow-y:auto;padding:16px 10px 20px;display:flex;flex-direction:column;gap:2px}
 .logo{display:flex;align-items:center;gap:10px;padding:6px 8px 14px;font-size:19px;font-weight:700}
 .logo b{width:30px;height:30px;border-radius:8px;background:var(--grad);display:grid;place-items:center;color:#000;font-size:16px}
@@ -300,7 +305,7 @@ body.n{background:transparent}
 <symbol id="i-copy" viewBox="0 0 24 24"><path d="M8 3h11a2 2 0 0 1 2 2v11h-2V5H8zM5 7h11a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zm0 2v11h11V9z"/></symbol>
 <symbol id="i-cal" viewBox="0 0 24 24"><path d="M7 2h2v2h6V2h2v2h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2zM5 10v10h14V10zm2 2h4v4H7z"/></symbol>
 <symbol id="i-eq" viewBox="0 0 24 24"><path d="M5 3h2v6h2v2H7v10H5V11H3V9h2zm6 0h2v12h2v2h-2v4h-2v-4H9v-2h2zm6 0h2v4h2v2h-2v12h-2V9h-2V7h2z"/></symbol>
-<symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+<symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol><symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></symbol><symbol id="i-side" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><rect x="5" y="6" width="5" height="12" rx="1"/></symbol>
 </svg>
 
 <div id="root"></div>
@@ -571,12 +576,15 @@ const offline = {
         if (s.repeatMode === "one" && c.action === "auto") { restart = true; break; }
         if (s.radio === "surprise" && s.index >= s.queue.length - 1) { const n = offlinePick(new Set(s.queue.slice(-30))); if (n) s.queue.push(n); }
         if (s.index < s.queue.length - 1) s.index++; else if (s.repeatMode === "all") s.index = 0; else s.isPlaying = false;
-        if (c.action === "auto") s.fade = s.crossfade || 0;
+        if (c.action === "auto") { s.fade = s.crossfade || 0; if (s.sleepAt === -1) { s.sleepAt = null; s.isPlaying = false; } }
         restart = true; break;
       case "prev": if (now() < 3 && s.index > 0) s.index--; restart = true; break;
       case "seek": s.position = c.value || 0; P().currentTime = s.position; break;
       case "jump": s.index = c.index; s.isPlaying = true; restart = true; break;
-      case "shuffle": s.shuffle = !s.shuffle; break;
+      case "shuffle": if (s.shuffle && !s.smart) s.smart = true; else { s.smart = null; s.shuffle = !s.shuffle; } break;
+      case "rate": s.rate = Math.abs((c.value || 1) - 1) < 0.01 ? null : c.value; break;
+      case "sleep": s.sleepAt = !c.value ? null : c.value < 0 ? -1 : Date.now() / 1000 + c.value * 60; break;
+      case "autoplay": s.autoplay = !(s.autoplay ?? true); break;
       case "repeat": s.repeatMode = { off: "all", all: "one", one: "off" }[s.repeatMode] || "off"; break;
       case "playNext": s.queue.splice(s.index + 1, 0, ...(c.ids || []).filter(id => downloads[id])); break;
       case "enqueue": s.queue.push(...(c.ids || []).filter(id => downloads[id])); break;
@@ -608,7 +616,9 @@ players.forEach(a => {
 });
 const cur = () => state && state.queue[state.index];
 const here = () => !PANEL && (linked() ? !!state && state.activeDevice === deviceID : offline.active);
-const vol = () => Math.min(1, Math.max(0, state && state.volume != null ? state.volume : 0.8));
+const vol = () => Math.min(1, Math.max(0, state && state.volume != null ? state.volume : 0.8)) * levelGain();
+// Volume leveling: the server measures each song; loud ones come down to match (nothing goes up).
+const levelGain = () => { const t = settings.level && byId[cur()]; return t && t.gain < 0 ? Math.pow(10, t.gain / 20) : 1; };
 function position() {
   if (!state) return 0;
   if (here() && loaded === cur() && P().readyState > 0) return P().currentTime;
@@ -635,7 +645,8 @@ function syncAudio() {
     loaded = id;
     pi = 1 - pi; const a = P();
     const at = state.position || 0, wasAt = stateAt;
-    const url = dl ? dl.url : `${base()}/file/${id}.${(t && t.ext) || "m4a"}?t=${tok()}`;
+    const save = settings.dataSaver === "always" || (settings.dataSaver === "mobile" && !onWiFi());
+    const url = dl ? dl.url : `${base()}/file/${id}.${(t && t.ext) || "m4a"}?t=${tok()}${save ? "&q=low" : ""}`;
     fxPrepareLoad(a, url);
     a.src = url;
     if (sound.enabled) fxAttach();
@@ -1450,6 +1461,95 @@ function forYouCards(c) {
   cards.children[0].onclick = () => { if (!linked() && !Object.keys(downloads).length) return toast("Connect to your server first."); command("surprise"); if (!wide()) setTimeout(() => expand(true), 300); };
   if (guess) cards.children[1].onclick = () => go({ v: "list", id: "auto-guess", kind: "Guess" }, true);
   c.appendChild(cards);
+  madeForYou(c);
+}
+// Daily Mixes, Discover Weekly, moods and Forgotten Favorites (made by your server), then Blend.
+const MIXGRAD = ["#a48bff,#ff6ea3", "#22cc99,#1a73f2", "#ff9e33,#f2405a", "#594de0,#1abff2", "#f25abf,#8c33e6"];
+function madeForYou(c) {
+  const mixes = (catalog.playlists || []).filter(p => /^auto-(mix|discover|mood|forgotten)/.test(p.id));
+  if (!mixes.length && !linked()) return;
+  c.appendChild(h(`<div class="sec" style="padding:6px 16px 8px">MADE FOR YOU</div>`));
+  const row = h(`<div class="mixrow"></div>`);
+  mixes.forEach((m, i) => { const b = h(`<button class="mix" style="background:linear-gradient(135deg,${MIXGRAD[i % MIXGRAD.length]})"><b>${esc(m.name)}</b><small>${esc(moment(m))}</small></button>`); b.onclick = () => go({ v: "list", id: m.id, kind: "Made for You" }, true); row.appendChild(b); });
+  if (linked()) { const b = h(`<button class="mix" style="background:var(--raised)">${icon("heart")}<b>Blend</b><small>One playlist from you and a friend</small></button>`); b.onclick = blendSheet; row.appendChild(b); }
+  c.appendChild(row);
+}
+function blendSheet() {
+  const box = sheet("blend", `<h3>Blend <button class="x" data-close>Close</button></h3><div class="note" style="padding:0 16px 10px">Swap taste files with a friend and get one playlist from both of you, made from your songs. The file only has song names, artists and play counts.</div>
+    <div class="btns"><a class="btn" href="${base()}/blend/mine?t=${tok()}" download="Musiplex taste.json">${icon("down")} Download My Taste</a><label class="btn">${icon("plus")} Blend With a Friend…<input type="file" accept=".json,application/json" hidden></label></div><div class="note" id="blendnote" style="padding:8px 16px"></div>`);
+  box.querySelector("input").onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    const r = await fetch(`${base()}/blend?t=${tok()}`, { method: "POST", body: await f.text() }).catch(() => null);
+    box.querySelector("#blendnote").textContent = r && r.ok ? `Made “${(await r.json()).name}” in your playlists.` : "That isn't a Musiplex taste file, or you have none of the same music.";
+  };
+}
+const quality = t => { const k = t.duration > 0 ? Math.round(t.size * 8 / t.duration / 1000) : 0, x = (t.ext || "").toUpperCase(), kind = x === "M4A" ? (k > 500 ? "ALAC" : "AAC") : x; return ["FLAC", "ALAC", "WAV", "AIF", "AIFF"].includes(kind) ? `${kind} · Lossless` : k ? `${kind} · ${k} kbps` : kind; };
+const sleepText = () => state.sleepAt < 0 ? "Sleep: end of song" : `Sleep: ${Math.max(0, Math.ceil((state.sleepAt - Date.now() / 1000) / 60))} min`;
+// The player's ⋯ menu: song radio, sleep timer, speed, visualizer, share, Listen Together.
+function moreMenu(x, y) {
+  const t = byId[cur()];
+  showMenu([
+    ...(t ? [{ icon: "sparkles", label: "Start Song Radio", fn: () => command("radio", { text: "song:" + t.id }) },
+             { icon: "mic", label: "Artist Radio", fn: () => command("radio", { text: "artist:" + t.artist }) }] : []),
+    { icon: "clock", label: state && state.sleepAt ? sleepText() : "Sleep Timer…", fn: () => setTimeout(() => showMenu([15, 30, 45, 60, 90].map(m => ({ icon: "clock", label: `${m} minutes`, fn: () => command("sleep", { value: m }) }))
+        .concat([{ icon: "stop", label: "End of this song", fn: () => command("sleep", { value: -1 }) }], state && state.sleepAt ? [{ sep: true }, { icon: "trash", label: "Turn Off", cls: "red", fn: () => command("sleep", { value: 0 }) }] : []), "Sleep Timer", x, y), 50) },
+    { icon: "bolt", label: `Speed: ${state && state.rate ? state.rate + "×" : "Normal"}`, fn: () => setTimeout(() => showMenu([0.5, 0.75, 1, 1.25, 1.5, 2].map(v => ({ icon: (state.rate || 1) === v ? "tick" : "play", label: v === 1 ? "Normal" : `${v}×`, fn: () => command("rate", { value: v }) })), "Speed", x, y), 50) },
+    { icon: "eq", label: settings.visualizer ? "Hide Visualizer" : "Show Visualizer", fn: () => { settings.visualizer = !settings.visualizer; saveSettings(); drawPlayer(); } },
+    { sep: true },
+    ...(t ? [{ icon: "link", label: "Share Song Card…", fn: () => shareCard(t) }] : []),
+    ...(linked() ? [{ icon: "head", label: state && state.jam ? "Listening Together…" : "Listen Together…", fn: togetherSheet }] : []),
+  ], t ? t.title : "Player", x, y);
+}
+function togetherSheet() {
+  const code = state && state.jam, link = code ? `${base()}/jam?c=${code}` : "";
+  const box = sheet("jam", `<h3>Listen Together <button class="x" data-close>Close</button></h3>
+    <div class="note" style="padding:0 16px 10px">${code ? "Friends on the same Wi‑Fi open this link. They can search your songs and add them to the queue; only you control playback." : "Let friends on your Wi‑Fi add songs to what's playing, from their own phone's browser. No app or account needed."}</div>
+    ${code ? `<div style="padding:0 16px 10px"><code style="user-select:all;word-break:break-all">${esc(link)}</code></div>` : ""}
+    <div class="btns">${code ? `<button class="btn" id="jcopy">${icon("copy")} Copy Link</button><button class="btn red" id="jend">End</button>` : `<button class="btn" id="jstart">${icon("play")} Start</button>`}</div>`);
+  const q = id => box.querySelector(id);
+  if (q("#jstart")) q("#jstart").onclick = () => { const L = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; command("jam", { text: Array.from({ length: 6 }, () => L[Math.floor(Math.random() * L.length)]).join("") }); setTimeout(togetherSheet, 700); };
+  if (q("#jcopy")) q("#jcopy").onclick = () => { navigator.clipboard && navigator.clipboard.writeText(link); toast("Link copied"); };
+  if (q("#jend")) q("#jend").onclick = () => { command("jam"); setTimeout(togetherSheet, 700); };
+}
+// A square card with the cover, title and artist, to share or save.
+async function shareCard(t) {
+  const cv = document.createElement("canvas"); cv.width = 1080; cv.height = 1500; const g = cv.getContext("2d");
+  const grad = g.createLinearGradient(0, 0, 1080, 1500); grad.addColorStop(0, "#a48bff"); grad.addColorStop(1, "#ff6ea3"); g.fillStyle = grad; g.fillRect(0, 0, 1080, 1500);
+  const img = await new Promise(res => { const i = new Image(); i.crossOrigin = "anonymous"; i.onload = () => res(i); i.onerror = () => res(null); i.src = artURL(t.id); });
+  if (img) { try { g.drawImage(img, 90, 90, 900, 900); } catch {} }
+  g.fillStyle = "#fff"; g.font = "800 78px -apple-system,system-ui,sans-serif"; g.fillText(t.title.slice(0, 26), 90, 1130);
+  g.font = "600 52px -apple-system,system-ui,sans-serif"; g.globalAlpha = .85; g.fillText(t.artist.slice(0, 34), 90, 1210); g.globalAlpha = .75; g.font = "700 40px -apple-system,system-ui,sans-serif"; g.fillText("Musiplex", 90, 1400);
+  let blob = null; try { blob = await new Promise(res => cv.toBlob(res, "image/png")); } catch {}
+  if (!blob) return toast("Couldn't make the card (the cover blocked it).");
+  const file = new File([blob], `${t.title} - Musiplex.png`, { type: "image/png" });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) return navigator.share({ files: [file] }).catch(() => {});
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); toast("Song card saved");
+}
+// Visualizer: bars from the sound when it runs through the Sound tab here; a gentle sway otherwise.
+let vizOn = false;
+function vizLoop() {
+  if (vizOn) return; vizOn = true;
+  const step = () => {
+    const bars = [...document.querySelectorAll(".np-viz.on i")];
+    if (!bars.length || !settings.visualizer) { vizOn = false; return; }
+    let data = null;
+    if (fx.n && fx.n.input && here()) { if (!fx.an) { fx.an = fx.n.input.context.createAnalyser(); fx.an.fftSize = 128; fx.n.input.connect(fx.an); } data = new Uint8Array(fx.an.frequencyBinCount); fx.an.getByteFrequencyData(data); }
+    const tt = performance.now() / 1000, playing = state && state.isPlaying;
+    bars.forEach((b, i) => { const k = i % 24; let v = data ? data[Math.min(data.length - 1, Math.round(Math.pow(k / 23, 1.8) * (data.length - 1)))] / 255 : 0.2 + 0.14 * Math.sin(tt * 2.6 + k * 0.55) + 0.08 * Math.sin(tt * 4.1 + k * 1.3); if (!playing) v = 0.06; b.style.height = `${Math.max(4, v * 40)}px`; });
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+// Desktop sidebar: drag its edge to any width; far left folds it to icons (Windows and Linux).
+function sidebarGrip() {
+  const apply = () => { document.documentElement.style.setProperty("--sbw", settings.sbMini ? "72px" : `${settings.sbWidth || 240}px`); document.body.classList.toggle("sbmini", !!settings.sbMini); };
+  apply();
+  const g = $("sbgrip"); if (!g) return;
+  g.onpointerdown = e => {
+    g.setPointerCapture(e.pointerId); const mini0 = !!settings.sbMini;
+    g.onpointermove = m => { const w = m.clientX; const mini = w < 130; if (!mini) settings.sbWidth = Math.min(460, Math.max(180, w)); if (mini !== !!settings.sbMini) { settings.sbMini = mini; drawSidebar(); } apply(); };
+    g.onpointerup = () => { g.onpointermove = null; saveSettings(); if (mini0 !== !!settings.sbMini) drawSidebar(); };
+  };
 }
 const moment = g => (g.subtitle || "").replace("auto · ", "").replace("auto", "").replace(/^./, s => s.toUpperCase()) || "For right now";
 function viewHome(c) {
@@ -1471,8 +1571,16 @@ function viewHome(c) {
   if (!(catalog.tracks || []).length) empty(c, "note", linked() ? "No songs yet. Add a music folder in Settings, or put songs in Documents › Songs." : "Connecting to your music…");
 }
 function viewSongs(c, q) {
-  const all = songs();
+  let all = songs();
   title(c, "Songs", all.length);
+  const genres = [...new Set(all.map(t => t.genre).filter(Boolean))].sort();
+  const sf = h(`<div class="btns" style="gap:8px"><select class="btn small" id="ssort">${["Title", "Artist", "Album", "Recently Added", "Length"].map(o => `<option${settings.songSort === o ? " selected" : ""}>${o}</option>`).join("")}</select><select class="btn small" id="sgenre"><option value="">All Genres</option>${genres.map(g => `<option${settings.songGenre === g ? " selected" : ""}>${esc(g)}</option>`).join("")}</select></div>`);
+  sf.querySelector("#ssort").onchange = e => { settings.songSort = e.target.value; saveSettings(); render(); };
+  sf.querySelector("#sgenre").onchange = e => { settings.songGenre = e.target.value; saveSettings(); render(); };
+  c.appendChild(sf);
+  if (settings.songGenre) all = all.filter(t => t.genre === settings.songGenre);
+  const by = { Artist: (a, b) => a.artist.localeCompare(b.artist), Album: (a, b) => a.album.localeCompare(b.album), "Recently Added": (a, b) => (b.addedAt || 0) - (a.addedAt || 0), Length: (a, b) => b.duration - a.duration }[settings.songSort];
+  if (by) all = all.slice().sort(by);
   if (wide()) { const b = h(`<div class="btns"><button class="btn small">${icon("shuffle")} Shuffle All</button></div>`); b.firstChild.onclick = () => shuffleList(all.map(t => t.id)); c.appendChild(b); }
   const ids = all.filter(matches(q)).map(t => t.id);
   if (!ids.length) return empty(c, "search", (catalog.tracks || []).length ? "No songs match." : linked() ? "No songs yet." : "Connect to your server to see your songs.");
@@ -1611,6 +1719,8 @@ function crossfadePills(container) {
   [0, 2, 4, 6, 8, 12].forEach(v => { const b = h(`<button class="${(state && state.crossfade || 0) === v ? "on" : ""}">${v ? v + "s" : "Off"}</button>`); b.onclick = () => { command("crossfade", { value: v }); setTimeout(render, 300); }; p.appendChild(b); });
   container.appendChild(p);
 }
+const APP_VERSION = "2.9.5";
+function appVersion() { try { if (bridge && bridge.appVersion) return bridge.appVersion(); } catch {} return APP_VERSION; }
 function viewSettings(c) {
   if (!wide()) backButton(c, "Back");
   c.appendChild(h(`<h1>Settings</h1>`));
@@ -1637,6 +1747,13 @@ function viewSettings(c) {
   const pb = card(c, "speaker", "Playback");
   pb.appendChild(h(`<div class="kv"><span>Crossfade</span><span></span></div>`)); crossfadePills(pb);
   pb.appendChild(toggleRow("Hide duplicate songs", settings.hideDupes, v => { settings.hideDupes = v; saveSettings(); }, "Same title and artist, about the same length: one copy is shown."));
+  pb.appendChild(toggleRow("Autoplay when the queue ends", !(state && state.autoplay === false), () => command("autoplay"), "Keeps going with songs that fit. Shuffle has a third setting, Smart Shuffle (✨), which adds songs that fit as it plays."));
+  pb.appendChild(toggleRow("Volume leveling", !!settings.level, v => { settings.level = v; saveSettings(); syncAudio(); }, "Every song about as loud as the last: loud songs come down, nothing is pushed up. Your server measures each song once."));
+  if (ANDROID || !local) {
+    const ds = h(`<div class="kv"><span>Streaming quality</span><select class="btn small">${[["original", "Original"], ["mobile", "Save data on mobile"], ["always", "Always save data"]].map(([v, l]) => `<option value="${v}"${(settings.dataSaver || "original") === v ? " selected" : ""}>${l}</option>`).join("")}</select></div>`);
+    ds.querySelector("select").onchange = e => { settings.dataSaver = e.target.value; saveSettings(); };
+    pb.appendChild(ds);
+  }
   if (ANDROID) pb.appendChild(h(`<div class="note">Keeps playing with the screen off. Controls are on the lock screen, in the notification and in the Musiplex widgets.</div>`));
   // Music folders (this computer)
   if (local) {
@@ -1739,7 +1856,7 @@ function viewSettings(c) {
   const ab = card(c, "note", "About");
   const tb = h(`<div class="btns" style="padding:0 0 8px"><button class="btn small">${icon("sparkles")} Walkthrough</button></div>`);
   tb.firstChild.onclick = openTour; ab.appendChild(tb);
-  ab.appendChild(h(`<div class="note">Musiplex 2.9.5 · ${ANDROID ? "Android" : local && local.windows ? "Windows" : "Desktop"}. Nothing about you is built into the app: the server's PIN and key are made on it, and this ${myWord}'s ID is made here.</div>`));
+  ab.appendChild(h(`<div class="note">Musiplex ${esc(appVersion())} · ${ANDROID ? "Android" : local && local.windows ? "Windows" : "Desktop"}. Nothing about you is built into the app: the server's PIN and key are made on it, and this ${myWord}'s ID is made here.</div>`));
 }
 /** Android: check GitHub for a newer Musiplex and install it over this one. */
 function phoneUpdates(box) {
@@ -1845,7 +1962,12 @@ function drawPlayer() {
   set(".np-artist", e => e.textContent = t ? t.artist : "");
   set(".np-art", e => setArt(e, id));
   set(".np-toggle", e => e.innerHTML = icon(playing ? "pause" : "play"));
-  set(".np-shuffle", e => e.classList.toggle("on", !!(state && state.shuffle)));
+  set(".np-shuffle", e => { e.classList.toggle("on", !!(state && state.shuffle)); e.innerHTML = icon(state && state.smart ? "sparkles" : "shuffle"); e.title = state && state.smart ? "Smart Shuffle" : "Shuffle"; });
+  set(".np-quality", e => e.textContent = t ? quality(t) : "");
+  set(".np-pinfo", e => e.textContent = state ? [state.sleepAt ? sleepText() : "", state.rate ? `${state.rate}×` : ""].filter(Boolean).join(" · ") : "");
+  set(".np-viz", e => e.classList.toggle("on", !!settings.visualizer && !!t));
+  if (settings.visualizer) vizLoop();
+  P().playbackRate = (state && state.rate) || 1; P().preservesPitch = true;
   set(".np-repeat", e => { e.classList.toggle("on", !!(state && state.repeatMode !== "off")); e.innerHTML = icon("repeat") + (state && state.repeatMode === "one" ? '<b style="position:absolute;font-size:8px;margin:8px 0 0 9px">1</b>' : ""); e.style.position = "relative"; });
   set(".np-where", e => e.textContent = audible === deviceID ? `Playing on this ${myWord}` : `Playing on ${nameOf(audible)}`);
   set(".np-vol", e => { if (document.activeElement !== e) e.value = vol(); });
@@ -1943,7 +2065,7 @@ function openQueue() {
 
 // ======================================================================= phone layout
 const PHONE_TABS = [["songs", "Songs", "note"], ["albums", "Albums", "stack"], ["playlists", "Playlists", "list"], ...(ANDROID ? [["offline", "Offline", "down"]] : []), ["history", "History", "clock"],
-  ["sound", "Sound", "eq"], ["focus", "Focus", "scope"], ["calendar", "Calendar", "cal"]];
+  ["sound", "Sound", "eq"], ["focus", "Focus", "scope"], ["calendar", "Calendar", "cal"], ["settings", "Settings", "gear"]];
 function menu(open) { const m = $("menu"); if (!m) return; m.classList.toggle("open", open); $("scrim").classList.toggle("open", open); }
 function buildPhone() {
   document.body.className = "";
@@ -1957,15 +2079,16 @@ function buildPhone() {
   <nav id="menu" aria-label="Menu"><div class="logo"><b>${icon("note")}</b>Musiplex</div>
     ${PHONE_TABS.map(([v, t, i], n) => `${n === 0 ? `<div class="sec">LIBRARY</div>` : v === "sound" ? `<div class="sec">TOOLS</div>` : ""}<button class="nav" data-tab="${v}">${icon(i)}${t}${v === "focus" ? `<i class="focusdot hidden"></i>` : ""}</button>`).join("")}
     ${hasBrowser() ? `<button class="nav" id="mbrw">${icon("globe")}Browser</button>` : ""}
-    <div class="gap"></div><button class="nav" id="mtour">${icon("sparkles")}Walkthrough</button><button class="nav" id="mset">${icon("gear")}Settings</button></nav>
+    <div class="gap"></div><button class="nav" id="mtour">${icon("sparkles")}Walkthrough</button></nav>
   <div id="mini" class="hidden"><div class="art np-art" id="miniart"></div><div class="t"><div class="n np-title"></div><div class="w">${icon("speaker")}<span class="np-where"></span></div></div><button class="np-toggle"></button><button class="np-next" style="font-size:20px">${icon("next")}</button></div>
   <div id="full"><div class="tint"></div><div class="in">
     <button class="grab" id="grab" aria-label="Close player"><i></i></button>
     <div class="art np-art" id="bigart"></div>
     <div id="flyr"><div class="side"><div class="art np-art" id="flyrart"></div><div class="scrub" style="margin-top:12px"><div class="track"><i class="np-fill"></i></div></div></div><div class="lyr" id="flyrics"></div></div>
-    <div class="np"><button class="t" id="openqueue" style="text-align:left"><div id="ftitle" class="np-title">—</div><div id="fartist" class="np-artist"></div></button><button id="lyrbtn" aria-label="Lyrics">${icon("mic")}</button><button id="queuebtn">${icon("list")}</button><button id="dlbtn"></button></div>
+    <div class="np"><button class="t" id="openqueue" style="text-align:left"><div id="ftitle" class="np-title">—</div><div id="fartist" class="np-artist"></div><span class="qbadge np-quality"></span><span class="pinfo np-pinfo"></span></button><button id="morebtn" aria-label="More">${icon("more")}</button><button id="lyrbtn" aria-label="Lyrics">${icon("mic")}</button><button id="queuebtn">${icon("list")}</button><button id="dlbtn"></button></div>
     <div class="scrub mainscrub" style="margin-top:18px"><div class="track"><i class="np-fill"></i></div></div>
     <div class="times mainscrub"><span class="np-pos">0:00</span><span class="np-dur">0:00</span></div>
+    <div class="viz np-viz">${"<i></i>".repeat(24)}</div>
     ${controlsHTML(true)}
     <div class="chips" id="chips"></div>
     <div class="vol hidden" id="fvol" style="margin-top:12px">${icon("speaker")}<input type="range" min="0" max="1" step="0.01" class="np-vol">${icon("speaker")}</div>
@@ -1977,7 +2100,6 @@ function buildPhone() {
   $("scrim").onclick = () => menu(false);
   $("mtour").onclick = () => { menu(false); openTour(); };
   if ($("mbrw")) $("mbrw").onclick = () => { menu(false); openBrowser(); };
-  $("mset").onclick = () => { menu(false); go({ v: "settings" }, true); };
   const mn = $("menu"); let mx = null, md = 0;       // swipe it away
   mn.addEventListener("touchstart", e => { mx = e.touches[0].clientX; md = 0; }, { passive: true });
   mn.addEventListener("touchmove", e => { if (mx === null) return; md = Math.min(0, e.touches[0].clientX - mx); if (md < -8) { mn.style.transition = "none"; mn.style.transform = `translateX(${md}px)`; } }, { passive: true });
@@ -1989,6 +2111,7 @@ function buildPhone() {
   $("grab").onclick = () => expand(false);
   $("queuebtn").onclick = $("openqueue").onclick = openQueue;
   $("lyrbtn").onclick = () => { settings.lyrics = settings.lyrics === false; saveSettings(); drawLyrics(); };
+  $("morebtn").onclick = () => moreMenu();
   wireControls($("root"));
   const f = $("full"); let y0 = null, dy = 0;
   f.addEventListener("touchstart", e => { if (e.target.closest(".scrub,.chips,.vol")) { y0 = null; return; } y0 = e.touches[0].clientY; dy = 0; }, { passive: true });
@@ -2015,17 +2138,19 @@ function buildDesk() {
   document.body.className = "desk";
   $("root").innerHTML = `
   <div id="desk">
-    <nav id="sidebar"></nav>
+    <nav id="sidebar"></nav><div id="sbgrip" title="Drag to resize · drag far left to fold to icons"></div>
     <div style="position:relative;overflow:hidden;display:flex;flex-direction:column"><main id="main"><div id="content"></div></main>
       <aside id="drawer"><h3>Up Next</h3><div id="qlist"></div></aside></div>
     <footer id="bar">
-      <button class="now" id="barnow" title="Up next"><div class="art np-art"></div><div><b class="np-title">Nothing playing</b><span class="np-artist"></span></div></button>
+      <button class="now" id="barnow" title="Up next"><div class="art np-art"></div><div><b class="np-title">Nothing playing</b><span class="np-artist"></span><span class="qbadge np-quality"></span><span class="pinfo np-pinfo"></span></div></button>
       <div class="mid">${controlsHTML(false)}<div class="sc"><span class="np-pos">0:00</span><div class="scrub"><div class="track"><i class="np-fill"></i></div></div><span class="np-dur">0:00</span></div></div>
       <div class="right"><button class="spk" title="Choose the speaker">${icon("hifi")}<span>This computer</span></button><div class="vol">${icon("speaker")}<input type="range" min="0" max="1" step="0.01" class="np-vol"></div>
-        ${local ? `<button class="ib" id="cupbtn">${icon("cup")}</button>` : ""}<button class="ib" id="qbtn" title="Up next">${icon("list")}</button>${api ? `<button class="ib" id="minibtn" title="Mini player">${icon("mini")}</button>` : ""}</div>
+        ${local ? `<button class="ib" id="cupbtn">${icon("cup")}</button>` : ""}<button class="ib" id="morebtn" title="Sleep timer, speed, song radio, Listen Together…">${icon("more")}</button><button class="ib" id="qbtn" title="Up next">${icon("list")}</button>${api ? `<button class="ib" id="minibtn" title="Mini player">${icon("mini")}</button>` : ""}</div>
     </footer>
   </div>`;
   $("barnow").onclick = openQueue; $("qbtn").onclick = openQueue;
+  $("morebtn").onclick = e => moreMenu(e.clientX, e.clientY);
+  sidebarGrip();
   if ($("minibtn")) $("minibtn").onclick = () => api.toggle_mini();
   if ($("cupbtn")) { $("cupbtn").onclick = () => setAwake(!awake, true); loadAwake(); }
   wireControls($("root"));
@@ -2040,19 +2165,23 @@ function drawSidebar() {
   const s = $("sidebar"); if (!s) return;
   const navs = [["home", "Home", "home"], ["songs", "Songs", "note"], ["albums", "Albums", "stack"], ["artists", "Artists", "mic"], ["sound", "Sound", "eq"], ["focus", "Focus", "scope"], ["settings", "Settings", "gear"]];
   const guess = (catalog.playlists || []).find(p => p.id === "auto-guess");
-  s.innerHTML = `<div class="logo"><b>${icon("note")}</b>Musiplex</div>
-    <div class="search">${icon("search")}<input id="dsearch" placeholder="Search" type="search" autocomplete="off"></div>
-    ${navs.map(([v, t, i]) => `<button class="nav${route.v === v && !query ? " sel" : ""}" data-v="${v}">${icon(i)}${t}${v === "focus" ? `<i class="focusdot hidden"></i>` : ""}</button>`).join("")}
+  const mini = !!settings.sbMini;
+  s.innerHTML = `<div class="logo" style="display:flex;align-items:center;gap:8px">${mini ? "" : `<b>${icon("note")}</b>Musiplex<span style="flex:1"></span>`}<button class="ib" id="sbfold" title="${mini ? "Show the sidebar" : "Fold the sidebar to icons"}">${icon("side")}</button></div>
+    <div class="search"${mini ? ' style="display:none"' : ""}>${icon("search")}<input id="dsearch" placeholder="Search" type="search" autocomplete="off"></div>
+    ${navs.map(([v, t, i]) => `<button class="nav${route.v === v && !query ? " sel" : ""}" data-v="${v}" title="${t}">${icon(i)}${mini ? "" : t}${v === "focus" ? `<i class="focusdot hidden"></i>` : ""}</button>`).join("")}
     ${hasBrowser() ? `<button class="nav" id="brw" title="${api && api.open_browser ? "Downloads go to Floating" : "Opens at your home page"}">${icon("globe")}Browser</button>` : ""}
-    <div class="sec">LIBRARY</div>
+    <div class="sec">${mini ? "" : "LIBRARY"}</div>
     ${local ? `<button class="nav" id="imp">${icon("plus")}Import Folder…</button>` : ""}
     <button class="nav" id="conn"><span class="ring2 statusdot" style="margin:0 5px"></span><span class="statuslabel" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">…</span></button>
-    <div class="sec">FOR YOU</div>
-    <button class="fy${route.v === "surprise" ? " sel" : ""}" id="fys"><b>${icon("sparkles")}</b><div>Surprise<span>Picks as it plays</span></div></button>
-    ${guess ? `<button class="fy${route.v === "list" && route.id === "auto-guess" ? " sel" : ""}" id="fyg"><b>${icon("wand")}</b><div>Guess<span>${esc(moment(guess))}</span></div></button>` : ""}
-    <div class="sec">PLAYLISTS <button id="newpl" title="New Playlist">${icon("plus")}</button></div>
+    <div class="sec">${mini ? "" : "FOR YOU"}</div>
+    <button class="fy${route.v === "surprise" ? " sel" : ""}" id="fys" title="Surprise"><b>${icon("sparkles")}</b>${mini ? "" : `<div>Surprise<span>Picks as it plays</span></div>`}</button>
+    ${guess ? `<button class="fy${route.v === "list" && route.id === "auto-guess" ? " sel" : ""}" id="fyg" title="Guess"><b>${icon("wand")}</b>${mini ? "" : `<div>Guess<span>${esc(moment(guess))}</span></div>`}</button>` : ""}
+    <button class="fy" id="fym" title="Made for You"><b>${icon("stack")}</b>${mini ? "" : `<div>Made for You<span>Mixes and Blend</span></div>`}</button>
+    <div class="sec">${mini ? "" : "PLAYLISTS "}<button id="newpl" title="New Playlist">${icon("plus")}</button></div>
     <div id="pls"></div>`;
   const q = $("dsearch"); q.value = query; q.oninput = e => { query = e.target.value; render(); drawSidebarSel(); };
+  $("sbfold").onclick = () => { settings.sbMini = !settings.sbMini; saveSettings(); sidebarGrip(); drawSidebar(); };
+  $("fym").onclick = () => { query = ""; go({ v: "home" }); };
   s.querySelectorAll(".nav[data-v]").forEach(b => b.onclick = () => { query = ""; go({ v: b.dataset.v }); });
   if ($("imp")) $("imp").onclick = importFolder;
   if ($("brw")) $("brw").onclick = openBrowser;
@@ -2063,7 +2192,7 @@ function drawSidebar() {
   $("newpl").onclick = async () => { const n = await ask("New playlist", "New Playlist"); if (n) newPlaylist(n); };
   const pls = $("pls"); let dragId = null;
   myLists().forEach(p => {
-    const b = h(`<button class="plrow${route.v === "list" && route.id === p.id && !query ? " sel" : ""}" draggable="true"><div class="art"></div><span>${esc(p.name)}</span></button>`);
+    const b = h(`<button class="plrow${route.v === "list" && route.id === p.id && !query ? " sel" : ""}" draggable="true" title="${esc(p.name)}"><div class="art"></div>${mini ? "" : `<span>${esc(p.name)}</span>`}</button>`);
     setArt(b.querySelector(".art"), p.trackIDs[0]);
     b.onclick = () => { query = ""; go({ v: "list", id: p.id, kind: "Playlist" }); };
     b.oncontextmenu = e => { e.preventDefault(); listMenu(p, e.clientX, e.clientY); };

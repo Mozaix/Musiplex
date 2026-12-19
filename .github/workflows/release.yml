@@ -42,7 +42,7 @@ jobs:
           pyinstaller --onefile --noconsole --name Musiplex --icon Linux/musiplex.png `
             --paths Linux --hidden-import musiplex_server --hidden-import workload_tasks --hidden-import focus_mode --collect-submodules zeroconf `
             --collect-all webview --hidden-import clr --hidden-import pystray._win32 `
-            --add-data "Client/musiplex.html;." --add-data "Linux/musiplex.png;." --add-data "Windows/focus_blocker.ps1;." `
+            --add-data "Client/musiplex.html;." --add-data "Client/jam.html;." --add-data "Linux/musiplex.png;." --add-data "Windows/focus_blocker.ps1;." `
             Windows/musiplex_windows.py
       - name: Build Workload.exe (when the Workload sources are in the repo)
         if: hashFiles('Workload/Windows/workload_windows.py') != ''

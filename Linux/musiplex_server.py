@@ -65,6 +65,16 @@ FILEBOX = Path(os.environ.get("MUSIPLEX_FILEBOX", HOME / "Documents" / "Musiplex
 PANEL_KINDS = {"panel", "server"}
 
 
+def jam_page() -> str:
+    """Listen Together's guest page (Client/jam.html)."""
+    import sys
+    here = Path(__file__).resolve().parent
+    for p in (Path(getattr(sys, "_MEIPASS", here)) / "jam.html", here / "jam.html", here.parent / "Client" / "jam.html"):
+        if p.is_file():
+            return p.read_text(encoding="utf-8")
+    return "<p>Listen Together isn't available here.</p>"
+
+
 def client_page() -> Path | None:
     """The app's player page (Client/musiplex.html): next to this file, in the repo, or in the .exe."""
     import sys
@@ -538,7 +548,7 @@ class Session:
         self.recent: list[str] = []
 
     def position(self) -> float:
-        return self.anchor_pos + (now() - self.anchor_at if self.state["isPlaying"] else 0)
+        return self.anchor_pos + ((now() - self.anchor_at) * (self.state.get("rate") or 1) if self.state["isPlaying"] else 0)
 
     def current(self):
         q, i = self.state["queue"], self.state["index"]
@@ -594,10 +604,14 @@ class Session:
             s["isPlaying"] = True
         elif action in ("next", "auto"):
             self._listened(self.current(), pos, finished=action == "auto")
+            if action == "auto" and s.get("sleepAt") == -1:
+                s["sleepAt"], s["isPlaying"] = None, False
+            self._autoplay()
             self._advance(auto=action == "auto")
             if action == "auto":
                 s["fade"] = s["crossfade"]
             seek = 0
+            self._smart_and_autoplay()
         elif action == "prev":
             if pos < 3 and s["index"] > 0:
                 s["index"] -= 1
@@ -611,7 +625,31 @@ class Session:
         elif action == "device":
             if c.get("text"):
                 s["activeDevice"] = c["text"]
+        elif action == "sleep":
+            v = c.get("value") or 0
+            s["sleepAt"] = None if not v else -1 if v < 0 else now() + v * 60
+            self._watch_sleep()
+        elif action == "rate":
+            v = min(max(c.get("value") or 1, 0.5), 2)
+            s["rate"] = None if abs(v - 1) < 0.01 else v
+        elif action == "autoplay":
+            s["autoplay"] = not (s.get("autoplay") is None or s.get("autoplay"))
+            if s["autoplay"]:
+                s["autoplay"] = None
+        elif action == "jam":
+            s["jam"] = (c.get("text") or "")[:12] or None
+        elif action == "radio":
+            text = c.get("text") or ""
+            ids = self.radio(text[5:] if text.startswith("song:") else None, text[7:] if text.startswith("artist:") else None)
+            if ids:
+                self.perform({"action": "play", "ids": ids, "index": 0})
+                s["radio"] = "radio"
+                self.on_change()
+            return
+        elif action == "shuffle" and s["shuffle"] and not s.get("smart"):
+            s["smart"] = True          # third setting: Smart Shuffle
         elif action == "shuffle":
+            s["smart"] = None
             s["shuffle"] = not s["shuffle"]
             cur = self.current()
             if s["shuffle"]:
@@ -716,6 +754,111 @@ class Session:
             ids += extra[:size - len(ids)]
         return ids
 
+    def radio(self, song=None, artist=None, count=50) -> list[str]:
+        """Song or artist radio: the seed, then songs that fit (same genre and artist, what you play after it)."""
+        tracks = self.lib.tracks
+        seed = self.lib.by_id.get(song or "")
+        if artist:
+            mine = [t for t in tracks if t["artist"].lower() == artist.lower()]
+            if not mine:
+                return []
+            seed = max(mine, key=lambda t: self.stats.like(t["id"]))
+        if not seed:
+            return []
+        st, follows = self.stats, self.stats.follows.get(seed["id"], {})
+        def score(t):
+            w = st.like(t["id"]) + random.random() * 0.6
+            w += 2 if t.get("genre") and t.get("genre") == seed.get("genre") else 0
+            w += 1.5 if t["artist"] == seed["artist"] else 0
+            w += 2 * min(1, follows.get(t["id"], 0) / 3)
+            return w
+        rest = sorted((t for t in tracks if t["id"] != seed["id"]), key=score, reverse=True)
+        out, per = [seed["id"]], {}
+        for t in rest:
+            if per.get(t["artist"], 0) >= (8 if artist else 3):
+                continue
+            per[t["artist"]] = per.get(t["artist"], 0) + 1
+            out.append(t["id"])
+            if len(out) >= count:
+                break
+        return out
+
+    def mixes(self) -> list[dict]:
+        """Made for You: a Daily Mix per favourite genre, Discover Weekly, moods, Forgotten Favorites."""
+        tracks, st = self.lib.tracks, self.stats
+        if not tracks:
+            return []
+        liked = lambda t: st.songs.get(t["id"], {}).get("p", 0)
+        genres: dict[str, float] = {}
+        for t in tracks:
+            if t.get("genre"):
+                genres[t["genre"]] = genres.get(t["genre"], 0) + 1 + liked(t)
+        day = random.Random(time.strftime("%Y%m%d"))
+        def pick(pool, n=25):
+            pool = sorted(pool, key=lambda t: -(liked(t) + day.random() * 2))
+            out, per = [], {}
+            for t in pool:
+                if per.get(t["artist"], 0) < 3:
+                    per[t["artist"]] = per.get(t["artist"], 0) + 1
+                    out.append(t["id"])
+                if len(out) >= n:
+                    break
+            return out
+        lists = []
+        for i, (g, _) in enumerate(sorted(genres.items(), key=lambda kv: -kv[1])[:3]):
+            ids = pick([t for t in tracks if t.get("genre") == g])
+            if len(ids) >= 5:
+                lists.append({"id": f"auto-mix-{i + 1}", "name": f"Daily Mix {i + 1}", "subtitle": f"auto · {g}", "trackIDs": ids})
+        week = random.Random(time.strftime("%G%V"))
+        fresh = [t for t in tracks if liked(t) <= 1]
+        week.shuffle(fresh)
+        if len(fresh) >= 5:
+            lists.append({"id": "auto-discover", "name": "Discover Weekly", "subtitle": "auto · songs you haven't really heard", "trackIDs": [t["id"] for t in fresh[:30]]})
+        moods = {"chill": ("Chill", ("ambient", "acoustic", "jazz", "lo-fi", "classical", "folk", "soul", "r&b", "indie")),
+                 "energy": ("Energy", ("rock", "dance", "electronic", "hip-hop", "rap", "pop", "metal", "punk", "house")),
+                 "focus": ("Focus", ("classical", "ambient", "instrumental", "soundtrack", "lo-fi", "jazz", "electronic"))}
+        for key, (name, words) in moods.items():
+            ids = pick([t for t in tracks if any(w in (t.get("genre") or "").lower() for w in words)])
+            if len(ids) >= 8:
+                lists.append({"id": f"auto-mood-{key}", "name": name, "subtitle": f"auto · {name.lower()} songs from your library", "trackIDs": ids})
+        old = now() - 45 * 86400
+        forgot = [t for t in tracks if liked(t) >= 3 and st.songs[t["id"]].get("last", 0) < old]
+        if len(forgot) >= 5:
+            lists.append({"id": "auto-forgotten", "name": "Forgotten Favorites", "subtitle": "auto · loved, not heard in a while", "trackIDs": pick(forgot)})
+        return lists
+
+    def _smart_and_autoplay(self):
+        s = self.state
+        cur = self.current()
+        if s["shuffle"] and s.get("smart") and cur:
+            self.smart_count = getattr(self, "smart_count", 0) + 1
+            if self.smart_count >= 3:
+                self.smart_count = 0
+                nxt = self.pick()
+                if nxt and nxt not in s["queue"]:
+                    s["queue"].insert(s["index"] + 1, nxt)
+
+    def _autoplay(self):
+        """Autoplay: on the last song, add one that fits so the music keeps going."""
+        s = self.state
+        if s.get("autoplay", None) is not False and s.get("radio") != "surprise" and s["repeatMode"] == "off" \
+                and s["isPlaying"] and s["queue"] and s["index"] == len(s["queue"]) - 1:
+            nxt = self.pick()
+            if nxt:
+                s["queue"].append(nxt)
+
+    def _watch_sleep(self):
+        if getattr(self, "sleep_timer", None):
+            self.sleep_timer.cancel()
+            self.sleep_timer = None
+        at = self.state.get("sleepAt")
+        if at and at > 0:
+            def fire():
+                if self.state.get("sleepAt") and self.state["sleepAt"] > 0:
+                    self.state["sleepAt"] = None
+                    self.perform({"action": "pause"})
+            self.sleep_timer = asyncio.get_running_loop().call_later(max(1, at - now()), fire)
+
     def _keep_surprise_going(self):
         s = self.state
         if s.get("radio") == "surprise" and len(s["queue"]) - s["index"] <= 2:
@@ -732,7 +875,7 @@ class Session:
         if not self.state["isPlaying"] or not cur or cur["duration"] <= 0:
             return
         lead = self.state["crossfade"] if self.state["crossfade"] and cur["duration"] > self.state["crossfade"] + 2 else 0
-        remaining = cur["duration"] - lead - self.position() + (0 if lead else 0.8)
+        remaining = (cur["duration"] - lead - self.position()) / (self.state.get("rate") or 1) + (0 if lead else 0.8)
         loop = asyncio.get_running_loop()
         self.timer = loop.call_later(max(0.2, remaining), lambda: self.perform({"action": "auto"}))
 
@@ -760,6 +903,8 @@ class Server:
         self.session = Session(self.library, self.state_changed, self.stats)
         self.ui_hook = None          # set by the Windows app: shows its windows (main, mini)
         self.guess_cache: tuple[str, list[str]] | None = None
+        self.mix_cache: tuple[str, list[dict]] | None = None
+        self.jam_adds: dict[str, float] = {}
         self.awake = False
         self.clients: dict[web.WebSocketResponse, dict] = {}
         self.seen_seqs: dict[str, list[int]] = {}
@@ -945,6 +1090,9 @@ class Server:
             self.guess_cache = (moment + time.strftime("%H"), self.session.guess())
         extra = [{"id": "auto-surprise", "name": "Surprise", "subtitle": "auto", "trackIDs": []},
                  {"id": "auto-guess", "name": "Guess", "subtitle": f"auto · {moment}", "trackIDs": self.guess_cache[1]}]
+        if not self.mix_cache or self.mix_cache[0] != time.strftime("%Y%m%d"):
+            self.mix_cache = (time.strftime("%Y%m%d"), self.session.mixes())
+        extra += self.mix_cache[1]
         return json.dumps(self.library.catalog(extra)).encode()
 
     # ---- HTTP
@@ -982,6 +1130,42 @@ class Server:
         if not path or not os.path.exists(path):
             return web.Response(status=404)
         return web.FileResponse(path)  # handles Range requests
+
+    async def jam(self, request):
+        """Listen Together: friends on your Wi-Fi add songs from their phone's browser, with the code."""
+        path = request.path
+        if path == "/jam":
+            return web.Response(text=jam_page(), content_type="text/html")
+        code = self.session.state.get("jam")
+        if not code or request.query.get("c") != code:
+            return web.Response(status=403)
+        lib = self.library
+        if path == "/jam/state":
+            s = self.session.state
+            cur = lib.by_id.get(self.session.current() or "")
+            nxt = [lib.by_id[i] for i in s["queue"][s["index"] + 1:s["index"] + 6] if i in lib.by_id]
+            return web.json_response({"name": socket.gethostname(), "playing": s["isPlaying"],
+                                      "now": {"id": cur["id"], "title": cur["title"], "artist": cur["artist"]} if cur else None,
+                                      "next": [{"title": t["title"], "artist": t["artist"]} for t in nxt]})
+        if path == "/jam/search":
+            words = (request.query.get("q") or "").lower().split()
+            hits = [t for t in lib.tracks if words and all(w in f"{t['title']} {t['artist']} {t['album']}".lower() for w in words)][:30]
+            return web.json_response({"songs": [{"id": t["id"], "title": t["title"], "artist": t["artist"]} for t in hits]})
+        if path == "/jam/add" and request.method == "POST":
+            tid = request.query.get("id") or ""
+            if tid not in lib.by_id:
+                return web.Response(status=400)
+            who = request.remote or "?"
+            if now() - self.jam_adds.get(who, 0) < 4:
+                return web.Response(status=429)
+            self.jam_adds[who] = now()
+            self.session.perform({"action": "enqueue", "ids": [tid]})
+            return web.json_response({"ok": True})
+        if path.startswith("/jam/art/"):
+            tid = "".join(ch for ch in path[9:] if ch in "0123456789abcdef")
+            art = lib.art_dir / f"{tid}.jpg"
+            return web.FileResponse(art) if tid and art.exists() else web.Response(status=404)
+        return web.Response(status=404)
 
     async def focus_state(self, request):
         """Focus, for a phone that isn't connected right now (a blocked app was just opened)."""
@@ -1785,6 +1969,9 @@ class Server:
                 response.headers["Access-Control-Allow-Origin"] = "*"
         http.on_response_prepare.append(allow_player)
         http.router.add_get("/ping", self.ping)
+        http.router.add_get("/jam", self.jam)
+        http.router.add_get("/jam/{rest:.*}", self.jam)
+        http.router.add_post("/jam/add", self.jam)
         http.router.add_get("/catalog", self.catalog)
         http.router.add_get("/art/{id}", self.art)
         http.router.add_get("/file/{name}", self.file)
