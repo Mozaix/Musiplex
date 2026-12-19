@@ -70,6 +70,8 @@ struct PhoneRoot: View {
     @State private var menuOpen = false
     @State private var showBrowser = false
     @State private var showWrapped = false
+    @AppStorage("songSort") private var songSort = SongSort.title.rawValue
+    @AppStorage("songGenre") private var songGenre = ""
     @GestureState(resetTransaction: Transaction(animation: .spring(response: 0.35, dampingFraction: 0.85)))
     private var menuDrag: CGFloat = 0
 
@@ -222,16 +224,25 @@ struct PhoneRoot: View {
             FocusBounceView()
         }
         .fullScreenCover(isPresented: $showWrapped) {
-            let year = Wrapped.year()
-            WrappedView(report: Wrapped.report(model.recommender, tracks: model.songs,
-                                               genres: model.recommender.genres(model.songs), year: year),
-                        year: year,
-                        play: { ids in
-                            let tracks = ids.compactMap { model.track($0) }
-                            if !tracks.isEmpty { model.play(tracks, at: 0) }
-                            showWrapped = false
-                        },
-                        close: { showWrapped = false })
+            StatsView(recommender: model.recommender, tracks: model.songs,
+                      play: { ids in
+                          let tracks = ids.compactMap { model.track($0) }
+                          if !tracks.isEmpty { model.play(tracks, at: 0) }
+                          showWrapped = false
+                      },
+                      close: { showWrapped = false })
+        }
+        .sheet(item: Binding(get: { model.editing }, set: { model.editing = $0 })) { track in
+            EditInfoSheet(track: track, save: { model.editTrack(track.id, $0) }, close: { model.editing = nil })
+        }
+        .sheet(item: Binding(get: { model.sharing }, set: { model.sharing = $0 })) { track in
+            ShareCardSheet(track: track) { model.sharing = nil }.presentationDetents([.large])
+        }
+        .sheet(isPresented: Binding(get: { model.showTogether }, set: { model.showTogether = $0 })) {
+            TogetherSheet(state: model.session.state, link: { model.jamLink($0) },
+                          send: { a, v, t in model.send(Command(action: a, value: v, text: t)) },
+                          close: { model.showTogether = false })
+                .presentationDetents([.large])
         }
         .fullScreenCover(isPresented: $showBrowser) {
             PhoneBrowserView()
@@ -252,7 +263,12 @@ struct PhoneRoot: View {
         switch tab {
         case .songs:
             DuplicatesRow()
-            let tracks = model.songs.filter(matches)
+            HStack {
+                Spacer()
+                SortFilterMenu(sort: $songSort, genre: $songGenre, genres: model.recommender.taste(model.songs).map(\.genre))
+            }
+            .padding(.horizontal, 16).padding(.bottom, 4)
+            let tracks = SongSort.list(model.songs.filter(matches), sort: songSort, genre: songGenre, model.recommender)
             if tracks.isEmpty { EmptyState(tab: tab) }
             TrackRows(tracks: tracks)
         case .albums:
@@ -272,6 +288,7 @@ struct PhoneRoot: View {
             .padding(.horizontal, 16)
         case .playlists:
             ForYouCards()
+            MadeForYouRow()
             if model.isLinked {
                 HStack(spacing: 10) {
                     Button { model.newPlaylistIDs = [] } label: {
@@ -852,13 +869,17 @@ struct PhoneRow: View {
             if model.isLinked {
                 Button("Play Next", systemImage: "text.insert") { model.send(Command(action: "playNext", ids: [track.id])) }
                 Button("Add to Queue", systemImage: "text.append") { model.send(Command(action: "enqueue", ids: [track.id])) }
+                Button("Start Song Radio", systemImage: "dot.radiowaves.left.and.right") { model.startRadio(song: track.id) }
+                Button("Artist Radio", systemImage: "music.mic") { model.startRadio(artist: track.artist) }
                 PhoneAddToPlaylistMenu(ids: [track.id])
                 if let playlistID {
                     Button("Remove from Playlist", systemImage: "minus.circle", role: .destructive) {
                         model.removeFromPlaylist([track.id], playlistID: playlistID)
                     }
                 }
+                Button("Edit Info…", systemImage: "pencil") { model.editing = track }
             }
+            Button("Share Song Card…", systemImage: "square.and.arrow.up") { model.sharing = track }
         }
     }
 }
@@ -936,6 +957,81 @@ struct ForYouCards: View {
         .padding(14)
         .frame(maxWidth: .infinity, minHeight: 110, alignment: .leading)
         .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+/// Daily Mixes, Discover Weekly, moods and Forgotten Favorites, then Blend, in one swipeable row.
+struct MadeForYouRow: View {
+    @Environment(PhoneModel.self) private var model
+    @State private var importing = false
+    @State private var note: String?
+    private static let palettes: [[Color]] = [
+        [Color(red: 0.64, green: 0.54, blue: 1.0), Color(red: 1.0, green: 0.43, blue: 0.64)],
+        [Color(red: 0.13, green: 0.8, blue: 0.6), Color(red: 0.1, green: 0.45, blue: 0.95)],
+        [Color(red: 1.0, green: 0.62, blue: 0.2), Color(red: 0.95, green: 0.25, blue: 0.35)],
+        [Color(red: 0.35, green: 0.3, blue: 0.95), Color(red: 0.1, green: 0.75, blue: 0.95)],
+        [Color(red: 0.95, green: 0.35, blue: 0.75), Color(red: 0.55, green: 0.2, blue: 0.9)],
+    ]
+
+    var body: some View {
+        let mixes = model.forYou.filter { $0.id != "auto-surprise" && $0.id != "auto-guess" }
+        if model.isLinked || !mixes.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Made for You").font(.headline).padding(.horizontal, 16)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(Array(mixes.enumerated()), id: \.element.id) { i, mix in
+                            NavigationLink(value: PhoneRoute.playlist(mix.id)) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Spacer(minLength: 0)
+                                    Text(mix.name).font(.headline).lineLimit(1)
+                                    Text((mix.subtitle ?? "").replacingOccurrences(of: "auto · ", with: ""))
+                                        .font(.caption2.weight(.semibold)).opacity(0.85).lineLimit(2)
+                                }
+                                .foregroundStyle(.white)
+                                .padding(12)
+                                .frame(width: 140, height: 120, alignment: .leading)
+                                .background(LinearGradient(colors: Self.palettes[i % Self.palettes.count],
+                                                           startPoint: .topLeading, endPoint: .bottomTrailing),
+                                            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        if model.isLinked {
+                            Menu {
+                                if let url = model.blendExport() {
+                                    ShareLink(item: url) { Label("Share My Taste", systemImage: "square.and.arrow.up") }
+                                }
+                                Button { importing = true } label: { Label("Blend With a Friend…", systemImage: "plus.circle") }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Image(systemName: "person.2.fill").font(.title3)
+                                    Spacer(minLength: 0)
+                                    Text("Blend").font(.headline)
+                                    Text("One playlist from you and a friend").font(.caption2.weight(.semibold)).opacity(0.85).lineLimit(2)
+                                }
+                                .foregroundStyle(.white)
+                                .padding(12)
+                                .frame(width: 140, height: 120, alignment: .leading)
+                                .background(Theme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+            }
+            .padding(.bottom, 12)
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+                guard case .success(let url) = result else { return }
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                if let data = try? Data(contentsOf: url), let name = model.blendImport(data) { note = "Made “\(name)” in your playlists." }
+                else { note = "That isn't a Musiplex taste file, or you have none of the same music." }
+            }
+            .alert(note ?? "", isPresented: Binding(get: { note != nil }, set: { if !$0 { note = nil } })) {
+                Button("OK", role: .cancel) {}
+            }
+        }
     }
 }
 
@@ -1032,6 +1128,7 @@ struct NowPlayingView: View {
     @State private var showQueue = false
     /// Lyrics next to a smaller cover (the button by the song's name switches it).
     @AppStorage("showLyrics") private var showLyrics = true
+    @AppStorage("visualizer") private var visualizer = false
 
     var body: some View {
         let session = model.session
@@ -1061,7 +1158,7 @@ struct NowPlayingView: View {
                                 .aspectRatio(1, contentMode: .fit)
                                 .shadow(color: .black.opacity(0.5), radius: 14, y: 8)
                             ScrubBar(duration: track?.duration ?? 0, position: { session.livePosition },
-                                     onSeek: { model.send("seek", value: $0) }, playing: state.isPlaying)
+                                     onSeek: { model.send("seek", value: $0) }, showTimes: false, playing: state.isPlaying)
                         }
                         .frame(width: 136)
                         LyricsView(track: track, position: { session.livePosition }, playing: state.isPlaying,
@@ -1086,6 +1183,16 @@ struct NowPlayingView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(track?.title ?? "—").font(.title2.bold()).lineLimit(1)
                             Text(track?.artist ?? "").font(.body).foregroundStyle(Theme.dim).lineLimit(1)
+                            if let track {
+                                HStack(spacing: 6) {
+                                    QualityBadge(track: track)
+                                    if state.sleepAt != nil {
+                                        Label(PlayerMenuItems.sleepText(state), systemImage: "moon.zzz.fill")
+                                            .font(.caption2.weight(.semibold)).foregroundStyle(Theme.accent).lineLimit(1)
+                                    }
+                                    if let r = state.rate { Text(PlayerMenuItems.rateText(r)).font(.caption2.bold()).foregroundStyle(Theme.accent) }
+                                }
+                            }
                         }
                         .contentShape(Rectangle())
                     }
@@ -1097,9 +1204,19 @@ struct NowPlayingView: View {
                     }
                     .accessibilityLabel(showLyrics ? "Hide lyrics" : "Show lyrics")
                     .padding(.trailing, 6)
-                    Button { showQueue = true } label: {
-                        Image(systemName: "list.bullet").font(.title2).foregroundStyle(.white)
+                    Menu {
+                        PlayerMenuItems(state: state, track: track,
+                                        send: { a, v, t in model.send(Command(action: a, value: v, text: t)) },
+                                        radio: { if let track { model.startRadio(song: track.id) } },
+                                        share: { model.sharing = track },
+                                        together: { model.showTogether = true },
+                                        edit: model.isLinked ? { model.editing = track } : nil,
+                                        visualizer: $visualizer)
+                    } label: {
+                        Image(systemName: "ellipsis.circle").font(.title2)
+                            .foregroundStyle(state.sleepAt != nil || state.jam != nil ? Theme.accent : .white)
                     }
+                    .accessibilityLabel("More")
                     .padding(.trailing, 6)
                     if let track {
                         if model.isDownloaded(track.id) {
@@ -1119,8 +1236,13 @@ struct NowPlayingView: View {
                              onSeek: { model.send("seek", value: $0) }, playing: state.isPlaying)
                 }
 
+                if visualizer, track != nil {
+                    VisualizerView(playing: state.isPlaying).frame(height: 40)
+                }
+
                 HStack {
-                    control("shuffle", size: 20, active: state.shuffle) { model.send("shuffle") }
+                    control(state.smart == true ? "sparkles" : "shuffle", size: 20, active: state.shuffle) { model.send("shuffle") }
+                        .accessibilityLabel(state.smart == true ? "Smart Shuffle" : "Shuffle")
                     Spacer()
                     control("backward.fill", size: 28) { model.send("prev") }
                     Spacer()
@@ -1301,6 +1423,8 @@ struct LinkSheet: View {
                         Text("Off").tag(0.0)
                         ForEach([2.0, 4, 6, 8, 12], id: \.self) { Text("\(Int($0)) seconds").tag($0) }
                     }
+                    Toggle("Autoplay when the queue ends", isOn: Binding(get: { model.session.state.autoplay ?? true },
+                                                                       set: { _ in model.send("autoplay") }))
                     Toggle("Cache upcoming songs", isOn: Binding(get: { model.upcoming.enabled },
                                                                  set: { model.upcoming.enabled = $0 }))
                     if model.upcoming.enabled {
@@ -1313,6 +1437,22 @@ struct LinkSheet: View {
                     Text("Crossfade blends each song into the next, on every device. Caching quietly saves the next few songs while streaming from your Mac, so songs change instantly even on weak Wi‑Fi. Cached songs don't count as downloads.")
                 }
                 Section {
+                    Picker("Streaming quality", selection: Binding(get: { model.streamQuality }, set: { model.streamQuality = $0 })) {
+                        Text("Original").tag("original")
+                        Text("Save data on mobile").tag("cellular")
+                        Text("Always save data").tag("always")
+                    }
+                    Toggle("Smart downloads", isOn: Binding(get: { model.smartDownloads }, set: { model.smartDownloads = $0 }))
+                    Picker("Storage limit", selection: Binding(get: { model.storageLimit }, set: { model.storageLimit = $0 })) {
+                        Text("No limit").tag(0)
+                        ForEach([1, 2, 5, 10, 20], id: \.self) { Text("\($0) GB").tag($0) }
+                    }
+                } header: {
+                    Text("Streaming & Downloads")
+                } footer: {
+                    Text("Saving data streams a smaller copy (96 kbps) your Mac makes. Smart downloads keeps your 50 most played songs on this \(model.deviceWord), on Wi‑Fi only. Over the limit, the downloads you haven't played for longest are removed (your Mac keeps them).")
+                }
+                Section {
                     Label("Home Wi‑Fi — found automatically", systemImage: "wifi")
                     Label("Bluetooth — when there's no Wi‑Fi, if your Mac is nearby", systemImage: "dot.radiowaves.left.and.right")
                 } header: {
@@ -1320,6 +1460,9 @@ struct LinkSheet: View {
                 } footer: {
                     Text("Over Bluetooth you can control playback and download songs (keep the devices close — it's slower than Wi‑Fi). Songs that aren't downloaded can only stream over Wi‑Fi or Tailscale.")
                 }
+            }
+            .safeAreaInset(edge: .bottom) {
+                Text(AppVersion.line).font(.caption).foregroundStyle(Theme.dim).padding(.bottom, 6)
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)

@@ -77,7 +77,9 @@ final class Server {
     /// This Mac's listening history, sent to devices so their offline Guess knows you.
     @ObservationIgnored var tasteData: (() -> Data)?
     @ObservationIgnored private let token: String
-    @ObservationIgnored private let http: HTTPServer
+    @ObservationIgnored let http: HTTPServer
+    /// A device edited a song's info (song ID, the changes).
+    @ObservationIgnored var onEditTrack: ((String, TrackEdit) -> Void)?
     @ObservationIgnored private let nearby: NearbyHost
     @ObservationIgnored private var listener: NWListener?
     @ObservationIgnored private var ticker: Timer?
@@ -309,6 +311,10 @@ final class Server {
         case "deletePlaylist":
             guard clients[i].authed, let id = m.text else { return }
             library.deletePlaylist(id, source: m.source ?? clients[i].name)
+        case "editTrack":
+            guard clients[i].authed, let id = m.ids?.first, let text = m.text,
+                  let edit = try? JSONDecoder().decode(TrackEdit.self, from: Data(text.utf8)) else { return }
+            onEditTrack?(id, edit)
         case "exportPlaylist":
             guard clients[i].authed, let id = m.text else { return }
             onExport?(id)

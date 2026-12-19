@@ -288,8 +288,17 @@ struct LyricsView: View {
                     guard let i else { return }
                     withAnimation(.easeInOut(duration: 0.45)) { proxy.scrollTo(i, anchor: UnitPoint(x: 0, y: 0.35)) }
                 }
+                // Opening the notch (or the player) again lands on the line being sung, not the top.
+                .onAppear { jump(proxy, now) }
+                .onChange(of: all.count) { _, _ in jump(proxy, store.lineIndex(at: position())) }
             }
         }
+    }
+
+    private func jump(_ proxy: ScrollViewProxy, _ line: Int?) {
+        guard let line else { return }
+        proxy.scrollTo(line, anchor: UnitPoint(x: 0, y: 0.35))
+        DispatchQueue.main.async { proxy.scrollTo(line, anchor: UnitPoint(x: 0, y: 0.35)) }
     }
 
     private func lineColor(_ i: Int, _ now: Int?) -> Color {

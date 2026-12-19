@@ -6,6 +6,8 @@ import SwiftUI
 
 struct WrappedReport {
     let year: Int
+    /// "Your 2026", "Your last 4 weeks", "Your all-time"
+    var heading: String = ""
     let minutes: Int
     let songCount: Int
     let artistCount: Int
@@ -41,7 +43,17 @@ enum Wrapped {
     }
 
     static func report(_ recommender: Recommender, tracks: [Track], genres: [String: String], year: Int) -> WrappedReport? {
-        let y = recommender.year(year)
+        report(recommender.year(year), tracks: tracks, genres: genres, year: year, heading: "Your \(year)")
+    }
+
+    /// Your Stats: the last four weeks or all time.
+    static func stats(_ recommender: Recommender, tracks: [Track], genres: [String: String], allTime: Bool) -> WrappedReport? {
+        report(recommender.recent(allTime: allTime), tracks: tracks, genres: genres, year: year(),
+               heading: allTime ? "Your all-time" : "Your last 4 weeks")
+    }
+
+    static func report(_ y: (songs: [String: (plays: Int, seconds: Double?)], hours: [Int], days: [Int], skips: Int),
+                       tracks: [Track], genres: [String: String], year: Int, heading: String) -> WrappedReport? {
         let byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var seconds = 0.0, plays = 0
         var songs: [(Track, Int)] = []
@@ -62,6 +74,7 @@ enum Wrapped {
         let totalGenre = max(genreTime.values.reduce(0, +), 1)
         return WrappedReport(
             year: year,
+            heading: heading,
             minutes: Int(seconds / 60),
             songCount: songs.count,
             artistCount: artists.count,
@@ -131,7 +144,7 @@ struct WrappedView: View {
 
     @ViewBuilder private func cards(_ r: WrappedReport) -> some View {
         card(0) {
-            Text("Your \(String(r.year))").font(.title2.weight(.bold)).opacity(0.85)
+            Text(r.heading.isEmpty ? "Your \(String(r.year))" : r.heading).font(.title2.weight(.bold)).opacity(0.85)
             Text("in Musiplex").font(.system(size: 44, weight: .heavy))
             Spacer().frame(height: 10)
             big(r.minutes.formatted(), "minutes of music")
@@ -194,7 +207,7 @@ struct WrappedView: View {
         }
         card(5) {
             Text("That's a wrap").font(.system(size: 40, weight: .heavy))
-            Text("Your top \(r.topSongs.count) songs of \(String(r.year)), ready to play.").font(.title3.weight(.semibold))
+            Text("Your top \(r.topSongs.count) songs, ready to play.").font(.title3.weight(.semibold))
             Button { play(r.topSongs.map(\.track.id)) } label: {
                 Label("Play My Top Songs", systemImage: "play.fill").font(.headline)
                     .padding(.horizontal, 20).padding(.vertical, 12)

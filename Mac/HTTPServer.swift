@@ -22,6 +22,21 @@ final class HTTPServer: @unchecked Sendable {
     private let token: String
     private let artDir: URL
 
+    // Listen Together: guests with the code can search the songs and add to the queue.
+    private var jamCode: String?
+    private var jamState = Data("{}".utf8)
+    private var jamSongs: [(id: String, title: String, artist: String, text: String)] = []
+    private var lastAdd: [String: Date] = [:]
+    /// Adds a guest's song to the queue (called on the main thread).
+    var onJamAdd: ((String) -> Void)?
+    /// Blend: your taste file, and making a playlist from a friend's (main thread; returns its name).
+    var onBlendExport: (() -> Data)?
+    var onBlendImport: ((Data) -> String?)?
+
+    func setJam(code: String?, state: Data) {
+        lock.lock(); jamCode = code; jamState = state; lock.unlock()
+    }
+
     init(token: String, artDir: URL) {
         self.token = token
         self.artDir = artDir
@@ -35,9 +50,13 @@ final class HTTPServer: @unchecked Sendable {
         lock.unlock()
         queue.async { [weak self] in
             let packed = Self.gzip(library)
+            struct Lite: Decodable { let tracks: [Track] }
+            let songs = ((try? JSONDecoder().decode(Lite.self, from: library))?.tracks ?? []).map {
+                (id: $0.id, title: $0.title, artist: $0.artist, text: "\($0.title) \($0.artist) \($0.album)".lowercased())
+            }
             guard let self else { return }
             self.lock.lock()
-            if self.library == library { self.libraryGzip = packed }
+            if self.library == library { self.libraryGzip = packed; self.jamSongs = songs }
             self.lock.unlock()
         }
     }
@@ -185,6 +204,7 @@ final class HTTPServer: @unchecked Sendable {
                 return respond(conn, 404, "Not Found")
             }
         }
+        if path == "/jam" || path.hasPrefix("/jam/") { return jam(conn, path, comps, method, lines) }
         let key = comps.queryItems?.first(where: { $0.name == "t" })?.value
         if path == "/tasks" {
             guard acceptsTaskKey(key) else { return respond(conn, 401, "Unauthorized") }
@@ -215,8 +235,67 @@ final class HTTPServer: @unchecked Sendable {
             let id = name.split(separator: ".").first.map(String.init) ?? name
             lock.lock(); let file = paths[id]; lock.unlock()
             guard let file else { return respond(conn, 404, "Not Found") }
+            if comps.queryItems?.first(where: { $0.name == "q" })?.value == "low" {
+                // Data saver: a small copy, made on a background queue the first time.
+                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                    guard let self else { return }
+                    let small = LowQuality.file(id: id, source: file)
+                    self.queue.async {
+                        if let small { self.sendFile(conn, small.path, type: "audio/mp4", range: range, headOnly: method == "HEAD") }
+                        else { self.sendFile(conn, file, type: Self.mime((file as NSString).pathExtension), range: range, headOnly: method == "HEAD") }
+                    }
+                }
+                return
+            }
             sendFile(conn, file, type: Self.mime((file as NSString).pathExtension), range: range, headOnly: method == "HEAD")
+        } else if path == "/blend/mine" {
+            let data = DispatchQueue.main.sync { onBlendExport?() } ?? Data()
+            respond(conn, 200, "OK", type: "application/json", body: data,
+                    extra: "Content-Disposition: attachment; filename=\"Musiplex taste.json\"\r\n")
+        } else if path == "/blend", method == "POST" {
+            let name = DispatchQueue.main.sync { onBlendImport?(body) }
+            if let name { json(conn, ["name": name]) } else { respond(conn, 400, "Bad Request", body: Data("Not a Musiplex taste file".utf8)) }
         } else {
+            respond(conn, 404, "Not Found")
+        }
+    }
+
+    // MARK: Listen Together
+
+    private func jam(_ conn: NWConnection, _ path: String, _ comps: URLComponents, _ method: String, _ lines: [String]) {
+        if path == "/jam" {
+            return respond(conn, 200, "OK", type: "text/html; charset=utf-8", body: Data(JamPage.html.utf8))
+        }
+        let code = comps.queryItems?.first(where: { $0.name == "c" })?.value
+        lock.lock(); let live = jamCode, state = jamState, songs = jamSongs; lock.unlock()
+        guard let live, code == live else { return respond(conn, 403, "Forbidden") }
+        let q = comps.queryItems?.first(where: { $0.name == "q" })?.value?.lowercased().trimmingCharacters(in: .whitespaces) ?? ""
+        switch path {
+        case "/jam/state":
+            respond(conn, 200, "OK", type: "application/json", body: state)
+        case "/jam/search":
+            let words = q.split(separator: " ").map(String.init)
+            let hits = (words.isEmpty ? Array(songs.shuffled().prefix(30)) : Array(songs.filter { s in words.allSatisfy { s.text.contains($0) } }.prefix(40)))
+            json(conn, ["songs": hits.map { ["id": $0.id, "title": $0.title, "artist": $0.artist] }])
+        case "/jam/add":
+            guard method == "POST", let id = comps.queryItems?.first(where: { $0.name == "id" })?.value,
+                  songs.contains(where: { $0.id == id }) else { return respond(conn, 400, "Bad Request") }
+            // One song every few seconds per guest, so nobody floods the queue.
+            let who: String = {
+                if case .hostPort(let host, _) = conn.endpoint { return "\(host)" }
+                return "?"
+            }()
+            lock.lock()
+            let recent = lastAdd[who].map { Date().timeIntervalSince($0) < 4 } ?? false
+            if !recent { lastAdd[who] = Date() }
+            lock.unlock()
+            if recent { return respond(conn, 429, "Too Many Requests") }
+            DispatchQueue.main.async { [weak self] in self?.onJamAdd?(id) }
+            json(conn, ["ok": true])
+        case let p where p.hasPrefix("/jam/art/"):
+            let id = String(p.dropFirst(9)).filter { $0.isHexDigit }
+            sendFile(conn, artDir.appendingPathComponent("\(id).jpg").path, type: "image/jpeg", range: nil, headOnly: false)
+        default:
             respond(conn, 404, "Not Found")
         }
     }

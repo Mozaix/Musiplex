@@ -25,6 +25,17 @@ struct RootView: View {
             model.library.add(urls)
             return true
         }
+        .sheet(item: Binding(get: { model.editing }, set: { model.editing = $0 })) { track in
+            EditInfoSheet(track: track, save: { model.library.edit(track.id, $0) }, close: { model.editing = nil })
+        }
+        .sheet(item: Binding(get: { model.sharing }, set: { model.sharing = $0 })) { track in
+            ShareCardSheet(track: track) { model.sharing = nil }
+        }
+        .sheet(isPresented: Binding(get: { model.showTogether }, set: { model.showTogether = $0 })) {
+            TogetherSheet(state: model.session.state, link: { model.jamLink($0) },
+                          send: { a, v, t in model.session.perform(Command(action: a, value: v, text: t)) },
+                          close: { model.showTogether = false })
+        }
         .sheet(isPresented: Binding(get: { model.showWalkthrough }, set: { model.showWalkthrough = $0; if !$0 { Walkthrough.markSeen() } })) {
             WalkthroughView(pages: Walkthrough.pages) { model.showWalkthrough = false }
                 .frame(width: 640, height: 560)
@@ -56,19 +67,33 @@ struct RootView: View {
 struct Sidebar: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
+    @AppStorage("sidebarWidth") private var width: Double = 236
+    @AppStorage("sidebarCollapsed") private var collapsed = false
+    @State private var dragStart: Double?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
-                Image(systemName: "waveform")
-                    .font(.system(size: 15, weight: .bold))
-                    .frame(width: 30, height: 30)
-                    .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                Text("Musiplex").font(.system(size: 19, weight: .bold))
+                if !collapsed {
+                    Image(systemName: "waveform")
+                        .font(.system(size: 15, weight: .bold))
+                        .frame(width: 30, height: 30)
+                        .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    Text("Musiplex").font(.system(size: 19, weight: .bold)).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                Button { withAnimation(.snappy(duration: 0.25)) { collapsed.toggle() } } label: {
+                    Image(systemName: "sidebar.left").font(.system(size: 14, weight: .semibold))
+                        .frame(width: 30, height: 30).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.dim)
+                .help(collapsed ? "Show the sidebar" : "Collapse the sidebar to icons")
             }
+            .frame(maxWidth: .infinity, alignment: collapsed ? .center : .leading)
             .padding(.top, 34)
             .padding(.bottom, 18)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, collapsed ? 0 : 8)
 
             nav("Home", "house.fill", .home)
             nav("Songs", "music.note", .songs)
@@ -79,9 +104,12 @@ struct Sidebar: View {
             Button { openWindow(id: "browser") } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "safari").frame(width: 20)
-                    Text("Browser").fontWeight(.semibold)
-                    Spacer()
+                    if !collapsed {
+                        Text("Browser").fontWeight(.semibold).lineLimit(1)
+                        Spacer()
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: collapsed ? .center : .leading)
                 .padding(.horizontal, 10).padding(.vertical, 8)
                 .foregroundStyle(Theme.dim)
                 .contentShape(Rectangle())
@@ -89,8 +117,12 @@ struct Sidebar: View {
             .buttonStyle(.plain)
             .help("Open the browser — downloads go to Floating")
 
-            Text("LIBRARY").font(.caption2.weight(.semibold)).foregroundStyle(Theme.dim)
-                .padding(.top, 22).padding(.horizontal, 10).padding(.bottom, 4)
+            if collapsed {
+                Divider().padding(.vertical, 10)
+            } else {
+                Text("LIBRARY").font(.caption2.weight(.semibold)).foregroundStyle(Theme.dim)
+                    .padding(.top, 22).padding(.horizontal, 10).padding(.bottom, 4)
+            }
 
             if !model.library.appleMusicConnected {
                 action("Connect Apple Music", "applelogo") { model.connectAppleMusic() }
@@ -100,13 +132,22 @@ struct Sidebar: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     do {
-                        Text("FOR YOU").font(.caption2.weight(.semibold)).foregroundStyle(Theme.dim)
-                            .padding(.top, 12).padding(.horizontal, 10).padding(.bottom, 4)
+                        if !collapsed {
+                            Text("FOR YOU").font(.caption2.weight(.semibold)).foregroundStyle(Theme.dim)
+                                .padding(.top, 12).padding(.horizontal, 10).padding(.bottom, 4)
+                        }
                         forYouRow("Surprise", "sparkles", "Picks as it plays", id: "auto-surprise") { model.startSurprise() }
                         forYouRow("Guess", "wand.and.stars", model.library.guessMoment.capitalizedFirst, id: "auto-guess") {}
+                        forYouRow("Made for You", "square.grid.2x2.fill",
+                                  model.library.mixes.isEmpty ? "Mixes from your taste" : "\(model.library.mixes.count) mixes · Blend",
+                                  id: "auto-made") {}
+                        // December 1 – January 1 this is Wrapped; the rest of the year, Your Stats.
                         if Wrapped.isOpen() {
-                            forYouRow("Wrapped \(String(Wrapped.year()))", "gift.fill", "Your year in music", id: "auto-wrapped") {}
+                            forYouRow("Wrapped \(String(Wrapped.year()))", "gift.fill", "Your year in music", id: "auto-stats") {}
+                        } else {
+                            forYouRow("Your Stats", "chart.bar.fill", "Top songs, artists, genres", id: "auto-stats") {}
                         }
+                        if collapsed { Divider().padding(.vertical, 8) } else {
                         HStack {
                             Text("PLAYLISTS").font(.caption2.weight(.semibold)).foregroundStyle(Theme.dim)
                             Spacer()
@@ -118,7 +159,8 @@ struct Sidebar: View {
                             .help("New Playlist")
                         }
                         .padding(.top, 12).padding(.horizontal, 10).padding(.bottom, 4)
-                        if !model.library.playlists.contains(where: \.editable) {
+                        }
+                        if !collapsed, !model.library.playlists.contains(where: \.editable) {
                             Button { model.newPlaylist() } label: {
                                 Label("Create Playlist", systemImage: "plus.rectangle.on.rectangle")
                                     .font(.callout).padding(.horizontal, 10).padding(.vertical, 4)
@@ -134,15 +176,20 @@ struct Sidebar: View {
                                 model.route = .playlist(list.id)
                             } label: {
                                 HStack(spacing: 10) {
-                                    ArtworkView(id: list.artID, radius: 4).frame(width: 26, height: 26)
-                                    Text(list.name).lineLimit(1).font(.callout)
-                                    Spacer(minLength: 0)
-                                    if !list.editable {
-                                        Image(systemName: list.id.hasPrefix("am-") ? "applelogo" : "doc.text")
-                                            .font(.system(size: 9)).foregroundStyle(Theme.dim.opacity(0.6))
+                                    ArtworkView(id: list.artID, radius: collapsed ? 6 : 4)
+                                        .frame(width: collapsed ? 34 : 26, height: collapsed ? 34 : 26)
+                                    if !collapsed {
+                                        Text(list.name).lineLimit(1).font(.callout)
+                                        Spacer(minLength: 0)
+                                        if !list.editable {
+                                            Image(systemName: list.id.hasPrefix("am-") ? "applelogo" : "doc.text")
+                                                .font(.system(size: 9)).foregroundStyle(Theme.dim.opacity(0.6))
+                                        }
                                     }
                                 }
-                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .frame(maxWidth: .infinity, alignment: collapsed ? .center : .leading)
+                                .help(list.name)
+                                .padding(.horizontal, collapsed ? 0 : 8).padding(.vertical, 4)
                                 .foregroundStyle(selected ? .white : Theme.dim)
                                 .background(selected ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                                 .contentShape(Rectangle())
@@ -159,10 +206,12 @@ struct Sidebar: View {
                                 return true
                             }
                         }
-                        Text("FOLDERS").font(.caption2.weight(.semibold)).foregroundStyle(Theme.dim)
-                            .padding(.top, 12).padding(.horizontal, 10).padding(.bottom, 4)
+                        if !collapsed {
+                            Text("FOLDERS").font(.caption2.weight(.semibold)).foregroundStyle(Theme.dim)
+                                .padding(.top, 12).padding(.horizontal, 10).padding(.bottom, 4)
+                        }
                     }
-                    ForEach(model.library.sources, id: \.self) { source in
+                    ForEach(collapsed ? [] : model.library.sources, id: \.self) { source in
                         HStack(spacing: 8) {
                             Image(systemName: "folder.fill").font(.caption).foregroundStyle(Theme.accent)
                             Text((source as NSString).lastPathComponent).lineLimit(1).font(.callout)
@@ -182,9 +231,27 @@ struct Sidebar: View {
 
             Spacer(minLength: 0)
         }
-        .padding(10)
-        .frame(width: 236)
+        .padding(collapsed ? 6 : 10)
+        .frame(width: collapsed ? 68 : CGFloat(width))
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        // Drag the edge to make it any width; drag it far left to fold it down to icons.
+        .overlay(alignment: .trailing) {
+            Color.clear.frame(width: 8).contentShape(Rectangle())
+                .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+                .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { v in
+                        let start = dragStart ?? (collapsed ? 68 : width)
+                        if dragStart == nil { dragStart = start }
+                        let w = start + v.translation.width
+                        if w < 130 { if !collapsed { withAnimation(.snappy(duration: 0.2)) { collapsed = true } } }
+                        else {
+                            if collapsed { withAnimation(.snappy(duration: 0.2)) { collapsed = false } }
+                            width = min(max(w, 180), 460)
+                        }
+                    }
+                    .onEnded { _ in dragStart = nil })
+                .offset(x: 4)
+        }
     }
 
     private func nav(_ title: String, _ icon: String, _ route: Route) -> some View {
@@ -195,9 +262,13 @@ struct Sidebar: View {
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: icon).frame(width: 20)
-                Text(title).fontWeight(.semibold)
-                Spacer()
+                if !collapsed {
+                    Text(title).fontWeight(.semibold).lineLimit(1)
+                    Spacer()
+                }
             }
+            .frame(maxWidth: .infinity, alignment: collapsed ? .center : .leading)
+            .help(title)
             .padding(.horizontal, 10).padding(.vertical, 8)
             .foregroundStyle(selected ? .white : Theme.dim)
             .background(selected ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -216,15 +287,19 @@ struct Sidebar: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: icon).font(.system(size: 12, weight: .bold)).foregroundStyle(.black)
-                    .frame(width: 26, height: 26)
+                    .frame(width: collapsed ? 34 : 26, height: collapsed ? 34 : 26)
                     .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(title).font(.callout).lineLimit(1)
-                    Text(subtitle).font(.caption2).foregroundStyle(Theme.dim).lineLimit(1)
+                if !collapsed {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(title).font(.callout).lineLimit(1)
+                        Text(subtitle).font(.caption2).foregroundStyle(Theme.dim).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 8).padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: collapsed ? .center : .leading)
+            .help(title)
+            .padding(.horizontal, collapsed ? 0 : 8).padding(.vertical, 4)
             .foregroundStyle(selected ? .white : Theme.dim)
             .background(selected ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .contentShape(Rectangle())
@@ -236,9 +311,13 @@ struct Sidebar: View {
         Button(action: run) {
             HStack(spacing: 12) {
                 Image(systemName: icon).frame(width: 20)
-                Text(title)
-                Spacer()
+                if !collapsed {
+                    Text(title).lineLimit(1)
+                    Spacer()
+                }
             }
+            .frame(maxWidth: .infinity, alignment: collapsed ? .center : .leading)
+            .help(title)
             .font(.callout)
             .padding(.horizontal, 10).padding(.vertical, 6)
             .foregroundStyle(Theme.dim)
@@ -333,6 +412,8 @@ struct DevicesCard: View {
 
 struct MainView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage("songSort") private var songSort = SongSort.title.rawValue
+    @AppStorage("songGenre") private var songGenre = ""
     let tint: Color
 
     var body: some View {
@@ -404,9 +485,13 @@ struct MainView: View {
                         Text("Songs").font(.system(size: 26, weight: .bold))
                         Text("\(library.tracks.count)").font(.title3).foregroundStyle(Theme.dim)
                         Spacer()
+                        SortFilterMenu(sort: $songSort, genre: $songGenre,
+                                       genres: model.recommender.taste(library.tracks).map(\.genre))
                         DuplicateButtons()
                     }
-                    if library.tracks.isEmpty { EmptyLibrary() } else { TrackList(tracks: library.tracks) }
+                    if library.tracks.isEmpty { EmptyLibrary() } else {
+                        TrackList(tracks: SongSort.list(library.tracks, sort: songSort, genre: songGenre, model.recommender))
+                    }
                 }
             case .albums:
                 VStack(alignment: .leading, spacing: 14) {
@@ -434,13 +519,12 @@ struct MainView: View {
                 SoundView()
             case .playlist("auto-surprise"):
                 SurpriseView()
-            case .playlist("auto-wrapped"):
-                let year = Wrapped.year()
-                WrappedView(report: Wrapped.report(model.recommender, tracks: library.tracks,
-                                                   genres: model.recommender.genres(library.tracks), year: year),
-                            year: year,
-                            play: { ids in model.session.perform(Command(action: "play", ids: ids, index: 0)) },
-                            scrolls: false)
+            case .playlist("auto-stats"):
+                StatsView(recommender: model.recommender, tracks: library.tracks,
+                          play: { ids in model.session.perform(Command(action: "play", ids: ids, index: 0)) },
+                          scrolls: false)
+            case .playlist("auto-made"):
+                MadeForYouView()
             case .playlist("auto-guess"):
                 if let guess = library.forYou.first(where: { $0.id == "auto-guess" }) {
                     CollectionView(kind: "Guess · made for this moment", title: "Guess",
@@ -450,6 +534,10 @@ struct MainView: View {
             case .playlist(let id):
                 if let list = library.playlists.first(where: { $0.id == id }) {
                     CollectionView(playlist: list, kind: "Playlist", title: list.name, subtitle: nil,
+                                   artID: list.artID, tracks: list.tracks, round: false)
+                } else if let mix = library.mixes.first(where: { $0.id == id }),
+                          let list = library.forYou.first(where: { $0.id == id }) {
+                    CollectionView(kind: "Made for You", title: mix.name, subtitle: mix.subtitle,
                                    artID: list.artID, tracks: list.tracks, round: false)
                 }
             }
@@ -701,6 +789,13 @@ struct CollectionView: View {
             }
             HStack(spacing: 18) {
                 PlayCircle(size: 52) { model.play(tracks) }
+                if kind == "Artist" {
+                    Button { model.startRadio(artist: title) } label: {
+                        Label("Radio", systemImage: "dot.radiowaves.left.and.right")
+                    }
+                    .buttonStyle(PillButton(filled: false))
+                    .help("Songs like \(title), from your library")
+                }
                 Button {
                     if !model.session.state.shuffle { model.send("shuffle") }
                     model.play(tracks, at: Int.random(in: 0..<max(tracks.count, 1)))
@@ -747,6 +842,37 @@ struct CollectionView: View {
                     .foregroundStyle(Theme.dim)
             }
             TrackList(tracks: tracks, playlistID: playlist?.editable == true ? playlist?.id : nil)
+            if kind == "Artist" { SimilarArtists(artist: title) }
+        }
+    }
+}
+
+/// Artists in your library that sound like this one.
+struct SimilarArtists: View {
+    @Environment(AppModel.self) private var model
+    let artist: String
+
+    var body: some View {
+        let names = model.recommender.similarArtists(artist, tracks: model.library.tracks)
+        let artists = names.compactMap { n in model.library.artists.first { $0.name == n } }
+        if !artists.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Similar Artists").font(.title3.bold())
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 18) {
+                        ForEach(artists) { a in
+                            Button { model.route = .artist(a.name) } label: {
+                                VStack(spacing: 8) {
+                                    ArtworkView(id: a.artID, radius: 400).frame(width: 110, height: 110)
+                                    Text(a.name).font(.callout.weight(.semibold)).lineLimit(1).frame(width: 120)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .padding(.top, 10)
         }
     }
 }
@@ -818,11 +944,14 @@ struct TrackRow: View {
             Button("Play") { play() }
             Button("Play Next") { model.session.perform(Command(action: "playNext", ids: [track.id])) }
             Button("Add to Queue") { model.session.perform(Command(action: "enqueue", ids: [track.id])) }
+            Button("Start Song Radio") { model.startRadio(song: track.id) }
             AddToPlaylistMenu(ids: [track.id])
             if let playlistID {
                 Button("Remove from This Playlist") { model.library.remove(track.id, fromPlaylist: playlistID) }
             }
             Divider()
+            Button("Edit Info…") { model.editing = track }
+            Button("Share Song Card…") { model.sharing = track }
             Button("Show in Finder") {
                 if let url = model.library.url(for: track.id) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             }

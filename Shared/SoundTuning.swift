@@ -21,7 +21,8 @@ final class SoundTuning {
             guard settings != oldValue else { return }
             SoundBus.shared.publish(settings)
             if let data = try? JSONEncoder().encode(settings) { UserDefaults.standard.set(data, forKey: Self.key) }
-            if settings.enabled != oldValue.enabled { refreshPlayers() }
+            if settings.enabled != oldValue.enabled || settings.analyse != oldValue.analyse { refreshPlayers() }
+            if settings.level != oldValue.level { onLevel?() }
         }
     }
     private(set) var meters = SoundMeters()
@@ -34,6 +35,8 @@ final class SoundTuning {
     private(set) var systemBalance: Float?
     /// Pauses the music during the check (set by the app).
     @ObservationIgnored var pauseMusic: (() -> Void)?
+    /// Volume leveling switched on or off (the player re-applies it).
+    @ObservationIgnored var onLevel: (() -> Void)?
 
     @ObservationIgnored private weak var core: PlayerCore?
     @ObservationIgnored private var meterTimer: Timer?
@@ -94,10 +97,10 @@ final class SoundTuning {
 
     /// Called for every song the player loads.
     func prepare(_ item: AVPlayerItem) {
-        guard settings.enabled else { return }
+        guard settings.enabled || settings.analyse else { return }
         Task { @MainActor in
             guard let track = try? await item.asset.loadTracks(withMediaType: .audio).first,
-                  self.settings.enabled, item.audioMix == nil else { return }
+                  self.settings.enabled || self.settings.analyse, item.audioMix == nil else { return }
             item.audioMix = SoundTap.mix(for: track)
         }
     }
@@ -105,7 +108,7 @@ final class SoundTuning {
     /// Sound tuning turned on or off: add or remove it on what's already playing.
     private func refreshPlayers() {
         for item in core?.items ?? [] {
-            if settings.enabled { prepare(item) } else { item.audioMix = nil }
+            if settings.enabled || settings.analyse { prepare(item) } else { item.audioMix = nil }
         }
     }
 
@@ -141,6 +144,9 @@ final class SoundTuning {
         readSystemBalance()
         #endif
     }
+
+    /// The visualizer's bands right now (empty when nothing is measured).
+    func bands() -> [Double] { SoundBus.shared.bands() }
 
     func stopMeters() {
         meterTimer?.invalidate()
@@ -205,6 +211,8 @@ final class SoundBus: @unchecked Sendable {
         var settings = SoundSettings()
         var version = 0
         var meters = SoundMeters()
+        var bands: [Double] = []
+        var bandsAt = 0.0
     }
     private let lock = OSAllocatedUnfairLock(initialState: State())
 
@@ -222,7 +230,15 @@ final class SoundBus: @unchecked Sendable {
 
     /// Never blocks (audio thread); a missed report just means one less meter update.
     func report(_ m: SoundMeters) {
-        _ = lock.withLockIfAvailable { $0.meters.merge(m) }
+        _ = lock.withLockIfAvailable {
+            $0.meters.merge(m)
+            if !m.bands.isEmpty { $0.bands = m.bands; $0.bandsAt = Date().timeIntervalSince1970 }
+        }
+    }
+
+    /// Latest visualizer bands (not cleared by the Sound tab's meters); empty once stale.
+    func bands() -> [Double] {
+        lock.withLock { Date().timeIntervalSince1970 - $0.bandsAt < 0.5 ? $0.bands : [] }
     }
 
     func takeMeters() -> SoundMeters {
@@ -301,13 +317,17 @@ private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, frames, _, 
     if let fresh = SoundBus.shared.read(newerThan: b.version) {
         b.version = fresh.1
         b.active = fresh.0.enabled
+        p.analyse = fresh.0.analyse
         if b.active { p.update(fresh.0) }
     }
-    guard b.active else { return }
+    guard b.active || p.analyse else { return }
     let list = UnsafeMutableAudioBufferListPointer(buffers)
     let n = Int(framesOut.pointee)
     guard n > 0, list.count > 0, let first = list[0].mData?.assumingMemoryBound(to: Float.self) else { return }
-    if b.interleaved {
+    if !b.active {
+        let second = !b.interleaved && list.count > 1 ? list[1].mData?.assumingMemoryBound(to: Float.self) : nil
+        p.measure(first, second: second, frames: n, channels: b.interleaved ? max(1, Int(list[0].mNumberChannels)) : 1)
+    } else if b.interleaved {
         p.processInterleaved(first, frames: n, channels: max(1, Int(list[0].mNumberChannels)))
     } else {
         let second = list.count > 1 ? list[1].mData?.assumingMemoryBound(to: Float.self) : nil

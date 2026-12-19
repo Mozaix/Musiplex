@@ -44,6 +44,15 @@ final class AppModel {
 
     /// Learns from what you play; powers Surprise and Guess. Runs on this Mac only.
     let recommender = Recommender()
+    let loudness = LoudnessScanner()
+    let lastfm = LastFM()
+    /// Sheets opened from the player's ⋯ menu.
+    var editing: Track?
+    var sharing: Track?
+    var showTogether = false
+    @ObservationIgnored private var lastSeenID: String?
+    @ObservationIgnored private var sinceSmart = 0
+    @ObservationIgnored private var autoplayFor: String?
     let genreLookup = GenreLookup()
     /// The built-in browser (only exists while its window is open).
     let browser = Browser()
@@ -74,6 +83,13 @@ final class AppModel {
         session.resolveURL = { library.url(for: $0) }
         session.durationOf = { library.track($0)?.duration ?? 0 }
         session.state.crossfade = UserDefaults.standard.object(forKey: "crossfade") as? Double ?? 0
+        session.state.autoplay = UserDefaults.standard.object(forKey: "autoplay") as? Bool
+        // Volume leveling: each song's measured gain, when the switch is on.
+        session.gainOf = { id in SoundTuning.shared.settings.level ? (library.track(id)?.gain ?? 0) : 0 }
+        library.setGains(loudness.gains)
+        loudness.onUpdate = { gains in library.setGains(gains); session.refreshGain() }
+        SoundTuning.shared.onLevel = { [weak self] in session.refreshGain(); self?.measureLibrary() }
+        session.custom = { [weak self] c in self?.custom(c) ?? false }
         SoundTuning.shared.pauseMusic = { session.perform(Command(action: "pause")) }
         let artDir = library.artDir
         ArtCache.shared.loader = { id in ArtCache.decode(file: artDir.appendingPathComponent("\(id).jpg")) }
@@ -91,7 +107,14 @@ final class AppModel {
                           position: session.livePosition, playing: session.state.isPlaying)
             UserDefaults.standard.set(session.state.volume, forKey: "volume")
             UserDefaults.standard.set(session.state.crossfade, forKey: "crossfade")
+            if let a = session.state.autoplay { UserDefaults.standard.set(a, forKey: "autoplay") }
+            self?.publishJam()
+            self?.lastfm.observe(library.track(session.state.currentID), playing: session.state.isPlaying)
         }
+        server.http.onJamAdd = { id in session.perform(Command(action: "enqueue", ids: [id])) }
+        server.http.onBlendExport = { [weak self] in self?.blendExport() ?? Data() }
+        server.http.onBlendImport = { [weak self] data in self?.blendImport(data) }
+        server.onEditTrack = { id, edit in library.edit(id, edit) }
         library.onChange = { server.libraryChanged() }
         server.onExport = { [weak self] id in
             guard let self, let list = self.library.playlists.first(where: { $0.id == id }) else { return }
@@ -164,6 +187,8 @@ final class AppModel {
             self.replicateTasks()
             self.genreLookup.start()
             self.refreshGuess(force: true)
+            self.measureLibrary()
+            self.lastfm.flush()
         }
         // Re-guess at the top of each hour (one cheap timer, ±1 min tolerance).
         guessTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
@@ -347,11 +372,93 @@ final class AppModel {
     private func listened() {
         let state = session.state
         recorder.observe(id: state.currentID, playing: state.isPlaying) { [library] in library.track($0)?.duration ?? 0 }
+        if state.currentID != lastSeenID {
+            lastSeenID = state.currentID
+            songChanged(state)
+        }
+        // Autoplay: on the last song in the queue, add one that fits so the music keeps going.
+        if state.radio != "surprise", state.autoplay ?? true, state.repeatMode == .off, state.isPlaying,
+           !state.queue.isEmpty, state.index == state.queue.count - 1, let id = state.currentID, autoplayFor != id {
+            autoplayFor = id
+            if let next = recommender.surpriseNext(after: id, recent: recorder.recent + state.queue.suffix(60), tracks: library.tracks) {
+                session.perform(Command(action: "enqueue", ids: [next]))
+            }
+        }
         guard state.radio == "surprise", state.queue.count - state.index <= 2 else { return }
         if let next = recommender.surpriseNext(after: state.queue.last, recent: recorder.recent + state.queue,
                                                tracks: library.tracks) {
             session.perform(Command(action: "enqueue", ids: [next]))
         }
+    }
+
+    /// A new song started: measure its loudness if needed, and let Smart Shuffle add a pick.
+    private func songChanged(_ state: SessionState) {
+        if SoundTuning.shared.settings.level, let id = state.currentID, let url = library.url(for: id) {
+            loudness.want(id, url, first: true)
+        }
+        // Smart Shuffle: after every three songs, one you don't have in this list but that fits.
+        guard state.shuffle, state.smart == true, let id = state.currentID else { sinceSmart = 0; return }
+        sinceSmart += 1
+        guard sinceSmart >= 3 else { return }
+        sinceSmart = 0
+        let inList = Set(state.queue)
+        if let pick = recommender.surpriseNext(after: id, recent: recorder.recent,
+                                               tracks: library.tracks.filter { !inList.contains($0.id) }) {
+            session.perform(Command(action: "playNext", ids: [pick]))
+        }
+    }
+
+    /// Volume leveling on: measure the songs not measured yet, slowly, in the background.
+    func measureLibrary() {
+        guard SoundTuning.shared.settings.level else { return }
+        loudness.wantAll(library.tracks.compactMap { t in library.url(for: t.id).map { (t.id, $0) } })
+    }
+
+    /// Song and artist radio ("song:<id>" or "artist:<name>"), from any device.
+    private func custom(_ c: Command) -> Bool {
+        guard c.action == "radio", let text = c.text else { return false }
+        let ids = text.hasPrefix("artist:")
+            ? recommender.artistRadio(String(text.dropFirst(7)), tracks: library.tracks)
+            : recommender.radio(seed: text.hasPrefix("song:") ? String(text.dropFirst(5)) : text, tracks: library.tracks)
+        if !ids.isEmpty { session.perform(Command(action: "play", ids: ids, index: 0, text: "radio")) }
+        return true
+    }
+
+    func startRadio(song id: String) { session.perform(Command(action: "radio", text: "song:\(id)")) }
+    func startRadio(artist: String) { session.perform(Command(action: "radio", text: "artist:\(artist)")) }
+
+    // MARK: Listen Together
+
+    /// The link friends open: this Mac's address on the home network.
+    func jamLink(_ code: String) -> String? {
+        let ip = Server.localIPs().first { !Server.isTailscale($0) && $0.contains(".") } ?? Server.localIPs().first
+        return ip.map { "http://\($0):\(Net.httpPort)/jam?c=\(code)" }
+    }
+
+    private func publishJam() {
+        let s = session.state
+        guard let code = s.jam else { server.http.setJam(code: nil, state: Data()); return }
+        let now = library.track(s.currentID)
+        let next = s.queue.dropFirst(s.index + 1).prefix(5).compactMap { library.track($0) }
+        let obj: [String: Any] = [
+            "name": Host.current().localizedName ?? "Musiplex", "playing": s.isPlaying,
+            "now": now.map { ["id": $0.id, "title": $0.title, "artist": $0.artist] } as Any,
+            "next": next.map { ["title": $0.title, "artist": $0.artist] },
+        ]
+        server.http.setJam(code: code, state: (try? JSONSerialization.data(withJSONObject: obj)) ?? Data("{}".utf8))
+    }
+
+    // MARK: Blend
+
+    func blendExport() -> Data {
+        Blend.export(recommender, tracks: library.tracks, name: NSFullUserName().split(separator: " ").first.map(String.init) ?? "")
+    }
+
+    @discardableResult
+    func blendImport(_ data: Data) -> String? {
+        guard let r = Blend.make(recommender, tracks: library.tracks, friend: data) else { return nil }
+        library.createPlaylist(named: r.name, with: r.ids)
+        return r.name
     }
 
     /// Starts Surprise: one song now, more picked as it plays.
@@ -366,7 +473,8 @@ final class AppModel {
         let hour = Calendar.current.component(.hour, from: Date())
         guard force || hour != guessHour || library.forYou.isEmpty else { return }
         guessHour = hour
-        library.setForYou(guess: recommender.guess(tracks: library.tracks), moment: Recommender.moment())
+        library.setForYou(guess: recommender.guess(tracks: library.tracks), moment: Recommender.moment(),
+                          mixes: recommender.mixes(tracks: library.tracks))
     }
 
     // MARK: Mini player

@@ -24,6 +24,14 @@ struct SoundSettings: Codable, Equatable, Sendable {
     /// Correction from the left–right check.
     var fix = EarFix()
     var fixOn = false
+    /// Volume leveling: every song about as loud as the others (done by the player, not here).
+    var level = false
+    /// Headphone crossfeed: a little of each side in the other, so it sounds less "inside your head".
+    var crossfeed = false
+    /// A starting curve for popular headphones, added on top of the equalizer.
+    var headphone = "None"
+    /// The visualizer is open: measure the music without changing it.
+    var analyse = false
 
     init() {}
 
@@ -38,6 +46,16 @@ struct SoundSettings: Codable, Equatable, Sendable {
         balance = try c.decodeIfPresent(Double.self, forKey: .balance) ?? 0
         fix = try c.decodeIfPresent(EarFix.self, forKey: .fix) ?? EarFix()
         fixOn = try c.decodeIfPresent(Bool.self, forKey: .fixOn) ?? false
+        level = try c.decodeIfPresent(Bool.self, forKey: .level) ?? false
+        crossfeed = try c.decodeIfPresent(Bool.self, forKey: .crossfeed) ?? false
+        headphone = try c.decodeIfPresent(String.self, forKey: .headphone) ?? "None"
+        analyse = try c.decodeIfPresent(Bool.self, forKey: .analyse) ?? false
+    }
+
+    /// Equalizer plus the headphone curve.
+    var totalEQ: [Double] {
+        let hp = SoundPresets.headphones.first { $0.name == headphone }?.gains ?? Array(repeating: 0, count: 10)
+        return zip(eq, hp).map { max(min($0 + $1, 12), -12) }
     }
 }
 
@@ -63,6 +81,21 @@ enum SoundPresets {
         ("Hip-Hop", [5, 4, 2, 3, -1, -1, 1, 0, 2, 3]),
         ("Podcast", [-4, -3, -1, 1, 3, 4, 3, 1, -1, -3]),
     ]
+
+    /// Gentle starting curves for popular headphones, from how these models are usually
+    /// measured (not your own pair). Added on top of the equalizer.
+    static let headphones: [(name: String, gains: [Double])] = [
+        ("None", [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        ("AirPods", [3, 2.5, 1.5, 0, 0, 0, -1, -1.5, 1, 2]),
+        ("AirPods Pro", [1.5, 1, 0.5, 0, 0, 0, -0.5, -1, 0.5, 1.5]),
+        ("AirPods Max", [0, 0, -0.5, -1, 0, 0.5, 1, -1, -1.5, 1]),
+        ("EarPods (wired)", [5, 4.5, 3, 1, 0, 0, -0.5, -1, 1, 2]),
+        ("Beats", [-3, -3.5, -3, -1.5, 0, 0.5, 1.5, 2.5, 1, 1]),
+        ("Bose QuietComfort", [0, -1, -1.5, -1, 0, 0, 1, 1, -0.5, 1.5]),
+        ("Galaxy Buds", [0, -1, -1.5, -1, 0, 0.5, 1, 0.5, -1, 1]),
+        ("Sennheiser HD 600/650", [5, 3.5, 1.5, 0, 0, 0, 0.5, -0.5, 1, 3]),
+        ("Sony WH-1000XM", [-1, -2, -2.5, -2, -0.5, 0, 1.5, 2, -1, 1]),
+    ]
 }
 
 // MARK: - Filters
@@ -76,6 +109,12 @@ struct Biquad {
         let a0 = 1 + alpha / A
         return Biquad(b0: (1 + alpha * A) / a0, b1: -2 * cw / a0, b2: (1 - alpha * A) / a0,
                       a1: -2 * cw / a0, a2: (1 - alpha / A) / a0)
+    }
+
+    /// Band-pass (constant peak gain) for measuring one band.
+    static func peakBand(_ f: Double, rate: Double) -> Biquad {
+        let w = 2 * Double.pi * f / rate, alpha = sin(w) / (2 * 1.2), a0 = 1 + alpha
+        return Biquad(b0: alpha / a0, b1: 0, b2: -alpha / a0, a1: -2 * cos(w) / a0, a2: (1 - alpha) / a0)
     }
 
     static func lowShelf(_ f: Double, db: Double, rate: Double) -> Biquad {
@@ -139,8 +178,11 @@ struct SoundMeters: Sendable, Equatable {
     var right: Double = 0
     /// How much the limiter turned the music down to keep it clean, in dB (0 = not at all).
     var limiting: Double = 0
+    /// Seven bands, low to high, 0…1 (for the visualizer).
+    var bands: [Double] = []
 
     mutating func merge(_ m: SoundMeters) {
+        if !m.bands.isEmpty { bands = m.bands }
         left = max(left, m.left)
         right = max(right, m.right)
         limiting = max(limiting, m.limiting)
@@ -174,6 +216,14 @@ final class SoundProcessor {
     private var qh = 0, qt = 0, index = 0
     private let release: Double
 
+    // Crossfeed: the other side, low-passed at 700 Hz, mixed in at about −10 dB.
+    private var feed = false
+    private var lpL = 0.0, lpR = 0.0
+    private let lpA: Double
+    // Visualizer: seven band-pass filters over the mono mix.
+    var analyse = false
+    private var bandFilters: [FilterChain]
+    private var bandSums = [Double](repeating: 0, count: 7)
     // Meters
     private var sumL = 0.0, sumR = 0.0, count = 0, minEnv = 1.0
     private(set) var meters = SoundMeters()
@@ -190,6 +240,27 @@ final class SoundProcessor {
         queueAt = Array(repeating: 0, count: n + hold + 2)
         release = 1 - exp(-1 / (0.15 * r))
         ease = 1 - exp(-1 / (0.02 * r))
+        lpA = 1 - exp(-2 * Double.pi * 700 / r)
+        bandFilters = [60, 150, 400, 1000, 2500, 6000, 12000].map { f in
+            var c = FilterChain()
+            c.set(f < r * 0.45 ? [.peakBand(f, rate: r)] : [])
+            return c
+        }
+    }
+
+    /// Crossfeed, then the visualizer's measuring (both cheap when off).
+    @inline(__always) private func extras(_ l: Double, _ r: Double) -> (Double, Double) {
+        var l = l, r = r
+        if feed {
+            lpL += (l - lpL) * lpA
+            lpR += (r - lpR) * lpA
+            (l, r) = (l * 0.86 + lpR * 0.3, r * 0.86 + lpL * 0.3)
+        }
+        if analyse {
+            let m = (l + r) * 0.5
+            for i in 0..<7 { let v = bandFilters[i].run(m); bandSums[i] += v * v }
+        }
+        return (l, r)
     }
 
     /// Applies new settings (cheap; called when they change).
@@ -198,14 +269,16 @@ final class SoundProcessor {
         // Headroom: whatever the equalizer boosts comes back off the overall level, so a
         // boost never pushes the song past its own peak level. Otherwise the limiter has to
         // squash it all the time, and earbuds turn that into crackling and farting bass.
-        let lift = max(0, s.eq.max() ?? 0)
+        let eq = s.totalEQ
+        feed = s.crossfeed
+        let lift = max(0, eq.max() ?? 0)
         let pre = pow(10, -lift / 20)
         // The ear fix only ever turns a side down: the quieter side stays where it was and
         // the louder side comes down to match. (Turning the quieter side up made it distort.)
         let fixLift = s.fixOn ? max(0, (s.fix.left + s.fix.right).max() ?? 0) : 0
         var shared: [Biquad] = []
-        for (i, f) in SoundSettings.bands.enumerated() where i < s.eq.count && abs(s.eq[i]) >= 0.05 && f < nyquist {
-            shared.append(.peak(f, q: 1.41, db: s.eq[i], rate: rate))
+        for (i, f) in SoundSettings.bands.enumerated() where i < eq.count && abs(eq[i]) >= 0.05 && f < nyquist {
+            shared.append(.peak(f, q: 1.41, db: eq[i], rate: rate))
         }
         var sideGain = [1.0, 1.0]
         for (ch, ear) in [s.fix.left, s.fix.right].enumerated() {
@@ -229,8 +302,9 @@ final class SoundProcessor {
         for n in 0..<frames {
             gain.0 += (target.0 - gain.0) * ease
             gain.1 += (target.1 - gain.1) * ease
-            let l = chains[0].run(Double(left[n])) * gain.0
-            let r = right.map { chains[1].run(Double($0[n])) * gain.1 } ?? l
+            let l0 = chains[0].run(Double(left[n])) * gain.0
+            let r0 = right.map { chains[1].run(Double($0[n])) * gain.1 } ?? l0
+            let (l, r) = extras(l0, r0)
             let (ol, or) = limit(l, r)
             left[n] = Float(ol)
             right?[n] = Float(or)
@@ -248,8 +322,9 @@ final class SoundProcessor {
             gain.0 += (target.0 - gain.0) * ease
             gain.1 += (target.1 - gain.1) * ease
             let i = n * channels
-            let l = chains[0].run(Double(data[i])) * gain.0
-            let r = channels > 1 ? chains[1].run(Double(data[i + 1])) * gain.1 : l
+            let l0 = chains[0].run(Double(data[i])) * gain.0
+            let r0 = channels > 1 ? chains[1].run(Double(data[i + 1])) * gain.1 : l0
+            let (l, r) = extras(l0, r0)
             let (ol, or) = limit(l, r)
             data[i] = Float(ol)
             if channels > 1 { data[i + 1] = Float(or) }
@@ -291,8 +366,23 @@ final class SoundProcessor {
 
     private func publishMeters() {
         let c = Double(max(count, 1))
-        meters = SoundMeters(left: sqrt(sumL / c), right: sqrt(sumR / c), limiting: -20 * log10(max(minEnv, 1e-4)))
+        meters = SoundMeters(left: sqrt(sumL / c), right: sqrt(sumR / c), limiting: -20 * log10(max(minEnv, 1e-4)),
+                             bands: analyse ? bandSums.map { min(sqrt($0 / c) * 3.2, 1) } : [])
         sumL = 0; sumR = 0; count = 0; minEnv = 1
+        if analyse { bandSums = [Double](repeating: 0, count: 7) }
+    }
+
+    /// Only measures (the Sound settings are off but the visualizer is open).
+    func measure(_ data: UnsafeMutablePointer<Float>, second: UnsafeMutablePointer<Float>?, frames: Int, channels: Int) {
+        for n in 0..<frames {
+            let l: Double, r: Double
+            if let second { l = Double(data[n]); r = Double(second[n]) }
+            else { l = Double(data[n * channels]); r = channels > 1 ? Double(data[n * channels + 1]) : l }
+            let m = (l + r) * 0.5
+            for i in 0..<7 { let v = bandFilters[i].run(m); bandSums[i] += v * v }
+        }
+        count += frames
+        if count >= Int(rate / 20) { publishMeters() }
     }
 }
 

@@ -218,7 +218,8 @@ struct NotchMusic: View {
                                 .frame(width: 112, height: 112)
                                 .shadow(color: .black.opacity(0.6), radius: 10, y: 5)
                             ScrubBar(duration: track.duration, position: { session.livePosition },
-                                     onSeek: { model.send("seek", value: $0) }, playing: state.isPlaying)
+                                     onSeek: { model.send("seek", value: $0) }, showTimes: false, playing: state.isPlaying)
+                                .frame(width: 112)
                         }
                         .frame(width: 128)
                         VStack(alignment: .leading, spacing: 4) {

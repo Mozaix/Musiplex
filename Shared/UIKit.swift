@@ -50,6 +50,8 @@ final class ArtCache {
     /// Loads under way, so a cover shown in several places at once is read once.
     private var loading: [String: Task<PlatformImage?, Never>] = [:]
     static let retryNotification = Notification.Name("ArtCacheRetry")
+    /// A song's cover was replaced (object: the song ID).
+    static let changedNotification = Notification.Name("ArtCacheChanged")
     #if os(macOS)
     private var pressure: DispatchSourceMemoryPressure?
     #endif
@@ -215,6 +217,9 @@ struct ArtworkView: View {
         }
         .aspectRatio(1, contentMode: .fit)
         .task(id: id) { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: ArtCache.changedNotification)) { n in
+            if n.object as? String == id { image = nil; Task { await load() } }
+        }
         .onReceive(NotificationCenter.default.publisher(for: ArtCache.retryNotification)) { _ in
             if image == nil { Task { await load() } }
         }
@@ -256,7 +261,7 @@ struct ScrubBar: View {
                             .offset(x: geo.size.width * frac - 6)
                             .opacity(active ? 1 : 0)
                     }
-                    .frame(height: 4)
+                    .frame(height: showTimes ? 4 : 6)
                     .frame(maxHeight: .infinity)
                     .contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 0)
@@ -269,7 +274,7 @@ struct ScrubBar: View {
                             drag = nil
                         })
                 }
-                .frame(height: 18)
+                .frame(height: showTimes ? 18 : 22)
                 if showTimes {
                     Text(timeString(duration)).frame(width: 44, alignment: .leading)
                 }

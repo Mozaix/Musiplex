@@ -22,6 +22,7 @@ final class Recommender {
         var d = [UInt16](repeating: 0, count: 7)  // plays per weekday (0 = Sunday)
         var y: [String: Int]? = nil             // plays per year ("2026"), for Wrapped
         var s: [String: Double]? = nil          // seconds heard per year, for Wrapped
+        var m: [String: Int]? = nil             // plays per month ("2026-12"), for Your Stats
     }
 
     private struct Store: Codable {
@@ -76,6 +77,8 @@ final class Recommender {
             let year = String(cal.component(.year, from: date))
             s.y = (s.y ?? [:]).merging([year: (s.y?[year] ?? 0) + 1]) { $1 }
             s.s = (s.s ?? [:]).merging([year: (s.s?[year] ?? 0) + heard]) { $1 }
+            let month = Self.monthKey(date)
+            s.m = (s.m ?? [:]).merging([month: (s.m?[month] ?? 0) + 1]) { $1 }
             if let previous, previous != id {
                 var links = store.next[previous] ?? [:]
                 links[id, default: 0] &+= 1
@@ -97,6 +100,7 @@ final class Recommender {
             for i in 0..<7 { s.d[i] = max(s.d[i], o.d[i]) }
             if let oy = o.y { s.y = (s.y ?? [:]).merging(oy) { max($0, $1) } }
             if let os = o.s { s.s = (s.s ?? [:]).merging(os) { max($0, $1) } }
+            if let om = o.m { s.m = (s.m ?? [:]).merging(om) { max($0, $1) } }
             store.stats[id] = s
         }
         for (id, links) in other.next {
@@ -106,6 +110,38 @@ final class Recommender {
             store.next[id] = mine
         }
         scheduleSave()
+    }
+
+    static func monthKey(_ date: Date) -> String {
+        let c = Calendar.current.dateComponents([.year, .month], from: date)
+        return String(format: "%04d-%02d", c.year ?? 0, c.month ?? 0)
+    }
+
+    /// What's known about one song (nil = never played or skipped).
+    func stat(_ id: String) -> Stat? { store.stats[id] }
+    /// Songs often played right after this one.
+    func links(_ id: String) -> [String: UInt16] { store.next[id] ?? [:] }
+    /// Every song with history.
+    var allStats: [String: Stat] { store.stats }
+
+    /// The last four weeks (this month and last), or everything: same shape as `year`.
+    func recent(allTime: Bool) -> (songs: [String: (plays: Int, seconds: Double?)], hours: [Int], days: [Int], skips: Int) {
+        let now = Date()
+        let keys = [Self.monthKey(now), Self.monthKey(Calendar.current.date(byAdding: .month, value: -1, to: now) ?? now)]
+        var songs: [String: (plays: Int, seconds: Double?)] = [:]
+        var hours = [Int](repeating: 0, count: 24), days = [Int](repeating: 0, count: 7), skips = 0
+        for (id, st) in store.stats {
+            let plays: Int
+            if allTime { plays = st.p }
+            else if let m = st.m { plays = keys.reduce(0) { $0 + (m[$1] ?? 0) } }
+            else { plays = st.l > now.timeIntervalSince1970 - 28 * 86400 ? min(st.p, 3) : 0 }
+            guard plays > 0 else { continue }
+            songs[id] = (plays, nil)
+            for i in 0..<24 { hours[i] += Int(st.h[i]) }
+            for i in 0..<7 { days[i] += Int(st.d[i]) }
+            skips += st.k
+        }
+        return (songs, hours, days, skips)
     }
 
     /// One year of listening, for Wrapped: per song, plays and seconds heard (nil = estimate
@@ -210,7 +246,7 @@ final class Recommender {
     // MARK: Picking
 
     /// How much you like a song in general (plays vs skips, softened).
-    private func liking(_ id: String) -> Double {
+    func liking(_ id: String) -> Double {
         guard let s = store.stats[id] else { return 0 }
         let plays = Double(s.p), skips = Double(s.k)
         return log1p(plays) - 1.5 * skips / (plays + skips + 1)
@@ -328,7 +364,7 @@ final class Recommender {
     }
 
     /// Weighted random pick among the best few (softmax), so it isn't predictable.
-    private static func sample(_ scored: [(id: String, score: Double)], top: Int) -> String? {
+    static func sample(_ scored: [(id: String, score: Double)], top: Int) -> String? {
         let best = scored.sorted { $0.score > $1.score }.prefix(top)
         guard let maxScore = best.first?.score else { return nil }
         let weights = best.map { exp(($0.score - maxScore) * 1.6) }

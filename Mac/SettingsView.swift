@@ -17,7 +17,9 @@ struct SettingsView: View {
             .frame(maxWidth: 760)
             SettingsCard(title: "Server", symbol: "antenna.radiowaves.left.and.right") { DevicesCard() }
             FocusCard()
+            PlaybackCard()
             LyricsCard()
+            LastFMCard()
             TasteCard()
             FloatingCard()
             LinkedServerCard()
@@ -27,6 +29,67 @@ struct SettingsView: View {
             RemoteAccessCard()
             VersionHistoryCard(history: model.library.history)
             SpotifyCard()
+            Text(AppVersion.line).font(.caption).foregroundStyle(Theme.dim).textSelection(.enabled)
+                .frame(maxWidth: 760, alignment: .center).padding(.top, 4)
+        }
+    }
+}
+
+/// Autoplay and Smart Shuffle (the rest is in the player's ⋯ menu).
+struct PlaybackCard: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let state = model.session.state
+        SettingsCard(title: "Playback", symbol: "play.circle") {
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle("Autoplay similar songs when the queue ends", isOn: Binding(
+                    get: { state.autoplay ?? true }, set: { _ in model.send("autoplay") }))
+                    .toggleStyle(.switch)
+                Text("Shuffle has a third setting, Smart Shuffle (✨): click the shuffle button twice and every few songs it adds one you don't have in that list but that fits. The ⋯ button by the volume has the sleep timer, speed, song radio, Listen Together and the visualizer. Volume leveling, headphone curves and crossfeed are in Sound.")
+                    .font(.caption).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+/// Scrobbling to Last.fm with your own free API key.
+struct LastFMCard: View {
+    @Environment(AppModel.self) private var model
+    @State private var key = ""
+    @State private var secret = ""
+
+    var body: some View {
+        let fm = model.lastfm
+        SettingsCard(title: "Last.fm", symbol: "dot.radiowaves.up.forward") {
+            VStack(alignment: .leading, spacing: 10) {
+                if let user = fm.user {
+                    HStack {
+                        Text("Scrobbling as \(user)").fontWeight(.semibold)
+                        Spacer()
+                        Button("Disconnect") { fm.disconnect() }
+                    }
+                    Text("Songs played from any of your devices are logged once you've heard half (or 4 minutes). Ones played offline are sent later.")
+                        .font(.caption).foregroundStyle(Theme.dim)
+                } else {
+                    Text("Log what you play to your Last.fm profile. Make a free API account at last.fm/api/account/create, then paste its key and shared secret here. They're kept in this Mac's Keychain.")
+                        .font(.caption).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+                    if !fm.hasKeys {
+                        HStack {
+                            TextField("API key", text: $key).textFieldStyle(.roundedBorder)
+                            SecureField("Shared secret", text: $secret).textFieldStyle(.roundedBorder)
+                            Button("Save") { fm.setKeys(key: key, secret: secret); key = ""; secret = "" }
+                                .disabled(key.count < 20 || secret.count < 20)
+                        }
+                    } else {
+                        HStack {
+                            Button(fm.waitingForApproval ? "Open Last.fm Again" : "Connect Account") { fm.connect() }
+                            if fm.waitingForApproval { Button("Finish") { fm.finish() }.buttonStyle(.borderedProminent) }
+                        }
+                    }
+                }
+                if !fm.status.isEmpty { Text(fm.status).font(.caption).foregroundStyle(Theme.dim) }
+            }
         }
     }
 }

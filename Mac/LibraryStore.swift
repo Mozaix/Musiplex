@@ -57,15 +57,49 @@ final class LibraryStore {
     /// "Surprise" (no songs: picks as it goes) and "Guess" (for this time of day).
     private(set) var forYou: [LibraryPlaylist] = []
 
-    func setForYou(guess: [String], moment: String) {
+    func setForYou(guess: [String], moment: String, mixes: [Mix] = []) {
         let guessTracks = guess.compactMap { byID[$0] }
         forYou = [
             LibraryPlaylist(id: "auto-surprise", name: "Surprise", tracks: []),
             LibraryPlaylist(id: "auto-guess", name: "Guess", tracks: guessTracks),
-        ]
+        ] + mixes.map { LibraryPlaylist(id: $0.id, name: $0.name, tracks: $0.trackIDs.compactMap { byID[$0] }) }
+        self.mixes = mixes
         guessMoment = moment
         onChange?()
     }
+    /// Daily Mixes, Discover Weekly, moods and Forgotten Favorites (Made for You).
+    private(set) var mixes: [Mix] = []
+
+    // MARK: Edited song info and volume leveling
+
+    /// Your edits to songs' details, by song (the files aren't touched).
+    @ObservationIgnored private var overrides: [String: TrackEdit] = [:]
+    @ObservationIgnored private var overridesURL: URL { artDir.deletingLastPathComponent().appendingPathComponent("song-edits.json") }
+    /// Volume leveling, in dB, by song.
+    @ObservationIgnored private var gains: [String: Double] = [:]
+
+    func setGains(_ g: [String: Double]) {
+        gains = g
+        if !entries.isEmpty { install(entries, save: false) }
+    }
+
+    func edit(_ id: String, _ e: TrackEdit) {
+        var o = overrides[id] ?? TrackEdit()
+        if let v = e.title { o.title = v }
+        if let v = e.artist { o.artist = v }
+        if let v = e.album { o.album = v }
+        if let v = e.genre { o.genre = v }
+        overrides[id] = o
+        if let cover = e.cover {
+            try? cover.write(to: artDir.appendingPathComponent("\(id).jpg"), options: .atomic)
+            ArtCache.shared.purge()
+            NotificationCenter.default.post(name: ArtCache.changedNotification, object: id)
+        }
+        if let data = try? JSONEncoder().encode(overrides) { try? data.write(to: overridesURL, options: .atomic) }
+        install(entries, save: false)
+        onArtChanged?(id)
+    }
+    @ObservationIgnored var onArtChanged: ((String) -> Void)?
     private(set) var guessMoment = ""
 
     /// Every playlist edit, newest first (1.1, 1.2, …).
@@ -110,6 +144,9 @@ final class LibraryStore {
             userPlaylists = saved
         }
         try? FileManager.default.createDirectory(at: artDir, withIntermediateDirectories: true)
+        if let data = try? Data(contentsOf: overridesURL), let saved = try? JSONDecoder().decode([String: TrackEdit].self, from: data) {
+            overrides = saved
+        }
         if let data = try? Data(contentsOf: indexURL), let index = try? JSONDecoder().decode(Index.self, from: data) {
             rawPlaylists = index.playlists
             install(index.entries, save: false)
@@ -434,6 +471,13 @@ final class LibraryStore {
         let all = Dictionary(new.map { e -> (String, Track) in
             var t = e.track
             if t.genre == nil, let g = looked[GenreLookup.primary(t.artist)], !g.isEmpty { t.genre = g }
+            if let o = overrides[t.id] {
+                if let v = o.title { t.title = v }
+                if let v = o.artist { t.artist = v }
+                if let v = o.album { t.album = v }
+                if let v = o.genre { t.genre = v }
+            }
+            t.gain = gains[t.id]
             return (t.id, t)
         }, uniquingKeysWith: { a, _ in a })
         byID = all
@@ -749,8 +793,11 @@ final class LibraryStore {
     var catalog: Catalog {
         Catalog(tracks: tracks,
                 albums: albums.map { Playlist(id: $0.id, name: $0.title, subtitle: $0.artist, trackIDs: $0.tracks.map(\.id)) },
-                playlists: forYou.map { Playlist(id: $0.id, name: $0.name, subtitle: $0.id == "auto-guess" ? "auto · \(guessMoment)" : "auto",
-                                                trackIDs: $0.tracks.map(\.id)) }
+                playlists: forYou.map { list in
+                    let line = list.id == "auto-guess" ? guessMoment : mixes.first { $0.id == list.id }?.subtitle
+                    return Playlist(id: list.id, name: list.name, subtitle: line.map { "auto · \($0)" } ?? "auto",
+                                    trackIDs: list.tracks.map(\.id))
+                }
                     + playlists.map { Playlist(id: $0.id, name: $0.name, subtitle: $0.editable ? "mine" : nil, trackIDs: $0.tracks.map(\.id)) },
                 history: Array(history.prefix(100)))
     }

@@ -52,9 +52,8 @@ struct PhoneSidebar: View {
                     ForEach([PhoneTab.sound, .focus, .history]) { row($0) }
                     actionRow("globe", "Browser", action: showBrowser)
                     // December 1 – January 1 only.
-                    if Wrapped.isOpen() {
-                        actionRow("gift.fill", "Wrapped \(String(Wrapped.year()))", action: showWrapped)
-                    }
+                    actionRow(Wrapped.isOpen() ? "gift.fill" : "chart.bar.fill",
+                              Wrapped.isOpen() ? "Wrapped \(String(Wrapped.year()))" : "Your Stats", action: showWrapped)
                 }
                 .padding(.horizontal, 12)
             }

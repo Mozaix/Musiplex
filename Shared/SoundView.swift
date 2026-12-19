@@ -12,6 +12,7 @@ struct SoundView: View {
         let s = tuning.settings
         VStack(alignment: .leading, spacing: 18) {
             header(s)
+            listening(s)
             equalizer(s)
             boost(s)
             balance(s)
@@ -46,6 +47,45 @@ struct SoundView: View {
             .tint(Theme.accent)
             .padding(16)
             .background(Theme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+    }
+
+    // MARK: Listening (leveling, headphones, crossfeed)
+
+    private func listening(_ s: SoundSettings) -> some View {
+        SoundCard(title: "Listening", symbol: "headphones") {
+            Toggle(isOn: Binding(get: { s.level }, set: { on in tuning.settings.level = on })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Volume leveling").font(.callout.weight(.semibold))
+                    Text("Every song about as loud as the last. Loud songs come down; nothing is pushed up.")
+                        .font(.caption).foregroundStyle(Theme.dim)
+                }
+            }
+            .toggleStyle(.switch).tint(Theme.accent)
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Headphones").font(.callout.weight(.semibold))
+                    Text("A gentle starting curve for popular models, on top of the equalizer.")
+                        .font(.caption).foregroundStyle(Theme.dim)
+                }
+                Spacer()
+                Menu {
+                    ForEach(SoundPresets.headphones, id: \.name) { h in
+                        Button(h.name) { tuning.change { $0.headphone = h.name } }
+                    }
+                } label: {
+                    Text(s.headphone).font(.callout.weight(.semibold))
+                }
+                .fixedSize()
+            }
+            Toggle(isOn: Binding(get: { s.crossfeed }, set: { on in tuning.change { $0.crossfeed = on } })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Crossfeed").font(.callout.weight(.semibold))
+                    Text("Blends a little of each side into the other, so old stereo mixes sound less split on headphones.")
+                        .font(.caption).foregroundStyle(Theme.dim)
+                }
+            }
+            .toggleStyle(.switch).tint(Theme.accent)
         }
     }
 

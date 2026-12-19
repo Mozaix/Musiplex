@@ -11,6 +11,17 @@ struct Track: Codable, Identifiable, Hashable {
     var addedAt: Double
     /// From the file's tags or the Music app (nil when there's none).
     var genre: String? = nil
+    /// Volume leveling: dB to add so this song is about as loud as the rest (nil = not measured yet).
+    var gain: Double? = nil
+
+    /// "FLAC · Lossless", "MP3 · 320 kbps", …
+    var quality: String {
+        let kind = ext.uppercased() == "M4A" ? (kbps > 500 ? "ALAC" : "AAC") : ext.uppercased()
+        if ["FLAC", "ALAC", "WAV", "AIF", "AIFF"].contains(kind) { return "\(kind) · Lossless" }
+        return kbps > 0 ? "\(kind) · \(kbps) kbps" : kind
+    }
+    /// Average bitrate from the file size and length.
+    var kbps: Int { duration > 0 ? Int((Double(size) * 8 / duration / 1000).rounded()) : 0 }
 }
 
 /// A named, ordered list of tracks: a playlist, or an album in the catalog.
@@ -108,8 +119,18 @@ struct SessionState: Codable, Equatable {
     var crossfade: Double = 0
     /// How long the most recent song change fades (crossfade on auto-advance, 0 for skips).
     var fade: Double = 0
-    /// "surprise" while Surprise is picking songs as it goes.
+    /// "surprise" while Surprise is picking songs as it goes, "radio" for song or artist radio.
     var radio: String? = nil
+    /// Sleep timer: when the music stops (seconds since 1970); -1 = at the end of this song.
+    var sleepAt: Double? = nil
+    /// Playback speed (nil = normal).
+    var rate: Double? = nil
+    /// Smart Shuffle: shuffle, with songs that fit added along the way.
+    var smart: Bool? = nil
+    /// When the queue runs out, keep going with similar songs (nil = on).
+    var autoplay: Bool? = nil
+    /// Listen together: the code friends use to add songs (nil = off).
+    var jam: String? = nil
 
     var currentID: String? { queue.indices.contains(index) ? queue[index] : nil }
 }

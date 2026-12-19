@@ -120,7 +120,18 @@ final class PhoneModel {
             self?.transmit(Message(type: "focus", text: focus.json))
         }
         session.resolveURL = { [unowned self] id in
-            localCopy(id) ?? upcoming.url(for: id) ?? (link == .wifi ? remoteURL("file/\(id).\(track(id)?.ext ?? "m4a")") : nil)
+            localCopy(id) ?? upcoming.url(for: id) ?? (link == .wifi ? streamURL(id) : nil)
+        }
+        session.gainOf = { [unowned self] id in SoundTuning.shared.settings.level ? (track(id)?.gain ?? 0) : 0 }
+        SoundTuning.shared.onLevel = { [unowned self] in session.refreshGain() }
+        // Offline song and artist radio, from what's downloaded (the Mac answers when connected).
+        session.custom = { [unowned self] c in
+            guard c.action == "radio", let text = c.text else { return false }
+            let local = downloads.tracks
+            let ids = text.hasPrefix("artist:") ? recommender.artistRadio(String(text.dropFirst(7)), tracks: local)
+                : recommender.radio(seed: text.hasPrefix("song:") ? String(text.dropFirst(5)) : text, tracks: local)
+            if !ids.isEmpty { session.perform(Command(action: "play", ids: ids, index: 0, text: "radio")) }
+            return true
         }
         session.onApplied = { [unowned self] in
             rememberLast()
@@ -204,6 +215,91 @@ final class PhoneModel {
 
     var pickableDevices: [DeviceInfo] {
         isLinked ? devices : [DeviceInfo(id: deviceID, name: UIDevice.current.name, kind: kind)]
+    }
+
+    // MARK: New in the player: data saver, edits, Listen Together, radio, Blend, smart downloads
+
+    @ObservationIgnored private var autoplayFor: String?
+    @ObservationIgnored private var smartSeen: String?
+    @ObservationIgnored private var smartCount = 0
+    var editing: Track?
+    var sharing: Track?
+    var showTogether = false
+    var showStats = false
+
+    /// "original", "cellular" (save data on mobile data) or "always".
+    var streamQuality = UserDefaults.standard.string(forKey: "streamQuality") ?? "original" {
+        didSet { UserDefaults.standard.set(streamQuality, forKey: "streamQuality") }
+    }
+    /// Keep your most played songs downloaded automatically (on Wi‑Fi).
+    var smartDownloads = UserDefaults.standard.bool(forKey: "smartDownloads") {
+        didSet { UserDefaults.standard.set(smartDownloads, forKey: "smartDownloads"); runSmartDownloads() }
+    }
+    /// Most space downloads may use, in GB (0 = no limit).
+    var storageLimit = UserDefaults.standard.integer(forKey: "storageLimitGB") {
+        didSet { UserDefaults.standard.set(storageLimit, forKey: "storageLimitGB"); enforceStorageLimit() }
+    }
+
+    private func streamURL(_ id: String) -> URL? {
+        guard var url = remoteURL("file/\(id).\(track(id)?.ext ?? "m4a")") else { return nil }
+        let save = streamQuality == "always" || (streamQuality == "cellular" && !LyricsStore.shared.onWiFi)
+        if save, var c = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            c.queryItems = (c.queryItems ?? []) + [URLQueryItem(name: "q", value: "low")]
+            url = c.url ?? url
+        }
+        return url
+    }
+
+    func startRadio(song id: String) { activateAudio(); send(Command(action: "radio", text: "song:\(id)")) }
+    func startRadio(artist: String) { activateAudio(); send(Command(action: "radio", text: "artist:\(artist)")) }
+
+    func editTrack(_ id: String, _ edit: TrackEdit) {
+        guard let data = try? JSONEncoder().encode(edit) else { return }
+        transmit(Message(type: "editTrack", ids: [id], text: String(decoding: data, as: UTF8.self)))
+    }
+
+    /// The link friends open (through the Mac, on the home network).
+    func jamLink(_ code: String) -> String? {
+        guard isLinked, link == .wifi, let host else { return nil }
+        return "http://\(host):\(Net.httpPort)/jam?c=\(code)"
+    }
+
+    func blendExport() -> URL? {
+        let data = Blend.export(recommender, tracks: songs, name: "")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Musiplex taste.json")
+        return (try? data.write(to: url)) != nil ? url : nil
+    }
+
+    func blendImport(_ data: Data) -> String? {
+        guard isLinked, let r = Blend.make(recommender, tracks: songs, friend: data) else { return nil }
+        createPlaylist(named: r.name, with: r.ids)
+        return r.name
+    }
+
+    /// Downloads your 50 most played songs that aren't here yet (Wi‑Fi only, within the storage limit).
+    func runSmartDownloads() {
+        guard smartDownloads, isLinked, link == .wifi, LyricsStore.shared.onWiFi else { return }
+        let top = songs.filter { (recommender.stat($0.id)?.p ?? 0) > 0 }
+            .sorted { (recommender.stat($0.id)?.p ?? 0) > (recommender.stat($1.id)?.p ?? 0) }.prefix(50)
+        var budget = storageLimit > 0 ? Int64(storageLimit) * 1_000_000_000 - downloads.totalBytes : .max
+        for t in top where !isDownloaded(t.id) && !downloads.isBusy(t.id) {
+            guard budget - t.size > 0 else { break }
+            budget -= t.size
+            download(t)
+        }
+    }
+
+    /// Over the limit: remove the downloads you play least (never the one playing).
+    func enforceStorageLimit() {
+        guard storageLimit > 0 else { return }
+        let limit = Int64(storageLimit) * 1_000_000_000
+        var total = downloads.totalBytes
+        guard total > limit else { return }
+        let order = downloads.tracks.filter { $0.id != session.state.currentID }
+            .sorted { (recommender.stat($0.id)?.l ?? 0) < (recommender.stat($1.id)?.l ?? 0) }
+        var gone: [String] = []
+        for t in order where total > limit { gone.append(t.id); total -= t.size }
+        downloads.remove(gone)
     }
 
     private func remoteURL(_ path: String) -> URL? {
@@ -672,6 +768,7 @@ final class PhoneModel {
         if save, catalog.tracks.count != rawCatalog.tracks.count { ArtCache.shared.resetMisses() }
         rawCatalog = catalog
         history = catalog.history ?? history
+        if save { DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.runSmartDownloads(); self?.enforceStorageLimit() } }
         appleMusic.schedule()
         byID = Dictionary(catalog.tracks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         duplicates = findDuplicates(in: catalog.tracks)
@@ -769,6 +866,28 @@ final class PhoneModel {
         guard !session.isFollower else { return }
         let state = session.state
         recorder.observe(id: state.currentID, playing: state.isPlaying) { [unowned self] in track($0)?.duration ?? 0 }
+        let local = downloads.tracks
+        // Autoplay: keep going with a downloaded song that fits when the queue runs out.
+        if state.radio != "surprise", state.autoplay ?? true, state.repeatMode == .off, state.isPlaying,
+           !state.queue.isEmpty, state.index == state.queue.count - 1, let id = state.currentID, autoplayFor != id {
+            autoplayFor = id
+            if let next = recommender.surpriseNext(after: id, recent: recorder.recent + state.queue.suffix(60), tracks: local) {
+                session.perform(Command(action: "enqueue", ids: [next]))
+            }
+        }
+        // Smart Shuffle: every three songs, one that fits but isn't in the list.
+        if state.currentID != smartSeen {
+            smartSeen = state.currentID
+            if state.shuffle, state.smart == true, let id = state.currentID {
+                smartCount += 1
+                let inList = Set(state.queue)
+                if smartCount >= 3, let pick = recommender.surpriseNext(after: id, recent: recorder.recent,
+                                                                       tracks: local.filter { !inList.contains($0.id) }) {
+                    smartCount = 0
+                    session.perform(Command(action: "playNext", ids: [pick]))
+                }
+            } else { smartCount = 0 }
+        }
         guard state.radio == "surprise", state.queue.count - state.index <= 2,
               let next = recommender.surpriseNext(after: state.queue.last, recent: recorder.recent + state.queue,
                                                   tracks: downloads.tracks) else { return }
