@@ -15,7 +15,7 @@ struct WalkthroughPage: Identifiable {
 /// don't go unnoticed) and any time from Help (Mac), the sidebar (iPhone) or the ? button (iPad).
 enum Walkthrough {
     /// Bump when the tour changes enough to show it again.
-    static let version = "2.9"
+    static let version = "3.0"
     private static let key = "walkthroughSeen"
 
     static var isDue: Bool { UserDefaults.standard.string(forKey: key) != version }

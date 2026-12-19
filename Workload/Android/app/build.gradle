@@ -10,8 +10,8 @@ android {
         applicationId "com.musiplex.workload"
         minSdk 26
         targetSdk 34
-        versionCode 9
-        versionName "2.9.5"
+        versionCode 10
+        versionName "3.0"
     }
 
     // Release signing: the same key as Musiplex when the build has it (so updates install
