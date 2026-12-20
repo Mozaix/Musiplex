@@ -7,7 +7,7 @@ playlists, history and mixes. This program sits in front of them all on one port
 - /account/...   sign in (name or email and password, or Google), create an account with an
                  invite, sign out, invites, password
 - /ws            the live link (the same messages as at home), passed to that person's server
-- /catalog, /art/<id>, /file/<name>, /floaters/add, /library/files, /library/add
+- /catalog, /art/<id>, /file/<name>, /floaters/add, /library/files, /library/add, /library/playlists
                  passed to that person's server, with their key swapped in
 - /  and /app    the Musiplex player page, for any browser
 
@@ -66,7 +66,7 @@ APPS = ("web", "apple", "android")   # where a Google sign-in goes back to
 GOOGLE_AUTH = os.environ.get("MUSIPLEX_GOOGLE_AUTH_URL", "https://accounts.google.com/o/oauth2/v2/auth")
 GOOGLE_TOKEN = os.environ.get("MUSIPLEX_GOOGLE_TOKEN_URL", "https://oauth2.googleapis.com/token")
 GOOGLE_ISSUERS = ("accounts.google.com", "https://accounts.google.com")
-PASSED = ("/catalog", "/art/", "/file/", "/floaters/add", "/library/files", "/library/add")
+PASSED = ("/catalog", "/art/", "/file/", "/floaters/add", "/library/files", "/library/add", "/library/playlists")
 CORS = {"Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Headers": "Content-Type, Authorization, Range, X-Musiplex",
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",

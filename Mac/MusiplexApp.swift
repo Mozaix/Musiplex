@@ -192,6 +192,7 @@ final class AppModel {
             USBLink.shared.start()
             if self.linked.isLinked { self.linked.start() }
             self.online.songs = { [weak self] in self?.library.onlineSongs() ?? [] }
+            self.online.playlists = { [weak self] in self?.library.onlinePlaylists() ?? [] }
             self.online.start()
             // Workload: this Mac keeps tasks (and checks Toddle) when it's the hub; Workload on
             // this Mac asks /local/workload where to sync. Refreshed as the link changes.

@@ -574,8 +574,8 @@ struct OnlineCard: View {
                     if !online.status.isEmpty {
                         Text(online.status).font(.caption).foregroundStyle(Theme.dim).lineLimit(2)
                     }
-                    Toggle("Keep sending new songs", isOn: $online.keepSending)
-                    Text("Your songs go to the server so your phones and browsers have them without this Mac, from anywhere. Songs already there are skipped\(online.lastRun.map { " · last checked \($0.formatted(date: .abbreviated, time: .shortened))" } ?? ""). Playlists and history there are your online account's own.")
+                    Toggle("Keep sending new songs and playlists", isOn: $online.keepSending)
+                    Text("Your songs and playlists go to the server so your phones and browsers have them without this Mac, from anywhere. Songs already there are skipped\(online.lastRun.map { " · last checked \($0.formatted(date: .abbreviated, time: .shortened))" } ?? ""). Change a playlist here and the change goes there too; changes made on your phone stay.")
                         .font(.caption).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text("Have your own Musiplex server online (Linux/cloud in the download)? Sign in to send it your library, so your music is there from anywhere, even when this Mac is off.")

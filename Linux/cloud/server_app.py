@@ -174,6 +174,7 @@ class App:
     def __init__(self, source: Path | None):
         self.source = source if source and (source / "Linux" / "cloud" / "setup-linux.sh").exists() else None
         self.job = Job()
+        self.fresh: Path | None = None         # a newer download for the setup to use
         self.seen = time.time() + 90          # the window has a while to open before the first hello
         self.token = secrets.token_urlsafe(18)
 
@@ -277,12 +278,13 @@ class App:
         version = str(rel.get("tag_name", "")).lstrip("v")
         url = next((a.get("browser_download_url") for a in rel.get("assets", [])
                     if re.fullmatch(r"Musiplex-[0-9.]+-Linux-Server\.run", str(a.get("name", "")))), None)
-        mine = read_json(INFO).get("version") or version_of(DEST)
+        mine = read_json(INFO).get("version") or version_of(self.source or DEST) or version_of(DEST)
         return {"version": version, "mine": mine, "newer": bool(url) and newer(version, mine),
                 "url": url, "page": rel.get("html_url")}
 
-    def download_newest(self):
-        """Downloads the newest Linux server from GitHub and installs it (the same as the Update button)."""
+    def download_newest(self, install: bool = True):
+        """Downloads the newest Linux server from GitHub and installs it (the same as the Update button).
+        install=False (during the setup): the setup then uses the new download."""
         if self.job.running:
             raise ValueError("The setup is already running.")
         info = self.latest()
@@ -316,7 +318,12 @@ class App:
         except (ValueError, tarfile.TarError) as e:
             shutil.rmtree(folder, ignore_errors=True)
             raise ValueError(str(e))
+        if self.fresh:                                      # an earlier download, not used
+            shutil.rmtree(self.fresh, ignore_errors=True)
         previous, self.source = self.source, source
+        if not install:
+            self.fresh = folder
+            return info["version"]
         try:
             self.update(cleanup_extra=folder)
         except Exception:
@@ -449,7 +456,7 @@ def handler_for(app: App, port_holder: list[int]):
                 if path == "api/latest":
                     return self.json(app.latest())
                 if path == "api/download":
-                    return self.json({"version": app.download_newest()})
+                    return self.json({"version": app.download_newest(install=body.get("install", True) is not False)})
                 if path == "api/action":
                     return self.json({"text": app.action(str(body.get("do", "")))})
                 if path == "api/quit":
@@ -505,6 +512,8 @@ def main():
     while args.no_window or app.job.running or time.time() - app.seen < 45:
         time.sleep(2)
     server.shutdown()
+    if app.fresh:
+        shutil.rmtree(app.fresh, ignore_errors=True)
 
 
 if __name__ == "__main__":

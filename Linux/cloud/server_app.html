@@ -118,6 +118,12 @@ a{color:var(--accent)}
     <label class="check"><input id="awake" type="checkbox" checked><span>Keep this laptop awake while Musiplex Online runs, even with the lid closed. Keep it plugged in. (The screen still turns off.)</span></label>
   </div>
 
+  <div class="card hidden" id="wLatest">
+    <h2>A newer Musiplex is out</h2>
+    <p class="sub" id="wLatestText"></p>
+    <div class="row"><button class="main" id="wDownload">Download It First</button></div>
+  </div>
+
   <div class="card">
     <button class="main" id="go">Set It Up</button>
     <p class="sub">Your computer asks for your password once, in its own box, to install the server. Musiplex never sees it.</p>
@@ -241,6 +247,7 @@ async function refresh() {
     if (mode !== "wizard") { show("wizard"); setRole(role); }
     $("#halfNote").classList.toggle("hidden", !state.half);
     if (!state.canSetup) $("#wizErr").textContent = "Open the Musiplex download (Set Up Musiplex Server) to set this up.";
+    wizardLatest();
     return;
   }
   if (mode !== "status") show("status");
@@ -320,7 +327,28 @@ $("#bUpdate").onclick = async () => {
   catch (e) { out("Update", `<div class="err">${esc(e.message)}</div>`); }
 };
 
-let latest = null, checkedAt = 0;
+let latest = null, checkedAt = 0, wizChecked = false;
+async function wizardLatest() {
+  if (wizChecked) return;
+  wizChecked = true;
+  try {
+    const l = await api("latest", {});
+    if (!l.newer) return;
+    $("#wLatest").classList.remove("hidden");
+    $("#wLatestText").innerHTML = `Musiplex <b>${esc(l.version)}</b> is on GitHub; this download is ${esc(l.mine)}. Get the newer one first, then press Set It Up.`;
+    $("#wDownload").textContent = `Download ${l.version} First`;
+  } catch (e) {}
+}
+$("#wDownload").onclick = async (e) => {
+  e.target.disabled = true;
+  $("#wLatestText").textContent = "Downloading from GitHub…";
+  try {
+    const r = await api("download", {install: false});
+    $("#wLatestText").innerHTML = `Got Musiplex <b>${esc(r.version)}</b>. Press Set It Up below: it uses this one.`;
+    $("#wDownload").classList.add("hidden");
+    $("#ver").textContent = `Musiplex ${r.version}`;
+  } catch (err) { $("#wLatestText").textContent = err.message; e.target.disabled = false; }
+};
 async function checkLatest(force) {
   if (!force && Date.now() - checkedAt < 30 * 60 * 1000) return;
   checkedAt = Date.now();

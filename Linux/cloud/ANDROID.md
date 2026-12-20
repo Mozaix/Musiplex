@@ -143,7 +143,8 @@ Still not working? See "Something's wrong" below.
 - **iPhone / iPad:** tap the connection pill › Settings › **Musiplex Online**. Type the address,
   then your name (or email) and password. Or tap **Continue with Google**.
 - **Mac:** Musiplex › Settings › **Musiplex Online**. Sign in, then **Send My Library**. It sends
-  only what's missing, and with *Keep sending new songs* on, it sends new songs every 30 minutes.
+  your songs (only what's missing) and your playlists, and with *Keep sending new songs and
+  playlists* on, it sends what's new every 30 minutes. Playlist changes you make on a phone stay.
 - **Android:** in the connection sheet, type the address and sign in.
 - **Windows, or any computer:** open the address in a browser and sign in.
 

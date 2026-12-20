@@ -54,7 +54,7 @@ except ImportError:  # Bonjour is optional (Tailscale / typed address still work
 
 AUDIO = {".mp3", ".m4a", ".mp4", ".aac", ".wav", ".aif", ".aiff", ".flac", ".ogg", ".opus", ".caf"}
 WINDOWS = os.name == "nt"
-VERSION = "3.3.1"
+VERSION = "3.3.2"
 RELEASES = "https://api.github.com/repos/Mozaix/Musiplex/releases/latest"
 CONFIG = (Path(os.environ.get("APPDATA", Path.home())) / "Musiplex" if WINDOWS
           else Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "musiplex")
@@ -545,6 +545,50 @@ class Library:
                             "playlistID": p["id"], "ids": gone})
         self._save(self.playlists_file, self.playlists)
         self._record(changes, source)
+
+    def from_computer(self, key: str, name: str, ids: list[str], source: str) -> bool:
+        """A playlist sent from a computer's library (the Mac's Send My Library). It keeps what the
+        computer sent last time, so the computer's changes since then are made here, and changes made
+        on a phone in the meantime stay. True if anything changed."""
+        pid = "my-mac-" + hashlib.sha256(key.encode()).hexdigest()[:16]
+        name = (name or "Playlist").strip()[:200] or "Playlist"
+        ids = list(dict.fromkeys(ids))
+        p = self._find(pid)
+        changes = []
+        if p is None:
+            p = {"id": pid, "name": name, "trackIDs": ids, "fromMac": ids, "macName": name}
+            self.playlists.append(p)
+            changes.append({"playlist": name, "kind": "created", "songs": [], "playlistID": pid})
+            if ids:
+                changes.append({"playlist": name, "kind": "added", "songs": [self._label(i) for i in ids[:200]],
+                                "playlistID": pid, "ids": ids})
+        else:
+            before = p.get("fromMac") or []
+            if name != p.get("macName"):
+                if name != p["name"]:
+                    changes.append({"playlist": name, "kind": "renamed", "songs": [], "detail": p["name"], "playlistID": pid})
+                    p["name"] = name
+                p["macName"] = name
+            if p["trackIDs"] == before:          # not changed here since: the computer's order too
+                added = [i for i in ids if i not in before]
+                gone = [i for i in before if i not in ids]
+                p["trackIDs"] = ids
+            else:
+                added = [i for i in ids if i not in before and i not in p["trackIDs"]]
+                gone = [i for i in before if i not in ids and i in p["trackIDs"]]
+                p["trackIDs"] = [i for i in p["trackIDs"] if i not in gone] + added
+            if added:
+                changes.append({"playlist": p["name"], "kind": "added", "songs": [self._label(i) for i in added[:200]],
+                                "playlistID": pid, "ids": added})
+            if gone:
+                changes.append({"playlist": p["name"], "kind": "removed", "songs": [self._label(i) for i in gone[:200]],
+                                "playlistID": pid, "ids": gone})
+            p["fromMac"] = ids
+        if not changes and p.get("fromMac") == ids:
+            return False
+        self._save(self.playlists_file, self.playlists)
+        self._record(changes, source)
+        return True
 
     def delete_playlist(self, pid, source):
         p = self._find(pid)
@@ -1520,6 +1564,36 @@ class Server:
             self.rescan_now.set()
         return web.json_response({"id": track_id(str(target)), "path": rel.as_posix()})
 
+    async def library_playlists(self, request):
+        """Playlists from a computer's library, after its songs: {"source": "…", "playlists":
+        [{"key": "…", "name": "…", "paths": ["Artist/Album/Song.m4a", …]}]}. Each keeps its place here
+        when it's sent again (by its key), and the songs are the ones sent with /library/add."""
+        if not self.authorized(request) or not self.library.roots:
+            return web.Response(status=401)
+        try:
+            body = await request.json()
+            lists = body.get("playlists")
+            if not isinstance(lists, list) or len(lists) > 2000:
+                raise ValueError
+        except (ValueError, AttributeError):
+            return web.json_response({"error": "That wasn't a list of playlists."}, status=400)
+        root = self.library.roots[0]
+        source = str(body.get("source") or "Mac")[:60]
+        changed = 0
+        for item in lists:
+            if not isinstance(item, dict) or not isinstance(item.get("paths"), list) or not str(item.get("key") or ""):
+                continue
+            ids = []
+            for raw in item["paths"][:20000]:
+                rel = self.library_path(str(raw))
+                if rel is not None:
+                    ids.append(track_id(str(root / rel)))
+            if self.library.from_computer(str(item["key"])[:200], str(item.get("name") or ""), ids, source):
+                changed += 1
+        if changed:
+            self.broadcast({"type": "library"})
+        return web.json_response({"playlists": len(lists), "changed": changed})
+
     async def local_floating(self, request):
         """Floaters you've already put in a playlist leave the Floating list."""
         if not self.local(request, write=True):
@@ -2168,6 +2242,7 @@ class Server:
         http.router.add_route("*", "/local/update", self.local_update)
         http.router.add_get("/library/files", self.library_files)
         http.router.add_post("/library/add", self.library_add)
+        http.router.add_post("/library/playlists", self.library_playlists)
         try:                         # Workload's school tasks (shown in the notch calendar)
             if not self.cloud:
                 import workload_tasks

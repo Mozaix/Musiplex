@@ -108,6 +108,16 @@ jobs:
           sudo musiplex-cloud pair | grep -E '[A-Z2-7]{4}-[A-Z2-7]{4}-'
           sudo musiplex-cloud users | grep owner1
           read -r h s < /etc/musiplex-online/ports; test "$s" = 443
+          # The Mac's playlists (Send My Library) get through to the owner's own server.
+          t=$(curl -fsS -X POST -H 'Content-Type: application/json' -d '{"user":"owner1","password":"test-pass-111","device":"ci2"}' \
+            http://127.0.0.1:8780/account/login | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+          for i in $(seq 1 20); do
+            curl -fsS -X POST -H 'Content-Type: application/json' \
+              -d '{"source":"CI Mac","playlists":[{"key":"k1","name":"Road Trip","paths":["A/B/One.m4a"]}]}' \
+              "http://127.0.0.1:8780/library/playlists?t=$t" > /tmp/pl.json 2>/dev/null && break
+            sleep 2
+          done
+          grep -q '"changed": 1' /tmp/pl.json
           # Running it again updates it and keeps the account.
           printf '' | MUSIPLEX_SETUP_TEST=1 bash dist/Musiplex-ci-Linux-Server.run
           sudo musiplex-cloud users | grep owner1
@@ -183,7 +193,8 @@ jobs:
           docker exec os sh -c 'command -v python3 >/dev/null || pacman -Sy --noconfirm python >/dev/null || dnf install -y -q python3'
           docker exec os sh -c 'command -v curl >/dev/null || pacman -S --noconfirm curl >/dev/null || dnf install -y -q curl'
           docker exec os sh -c 'mkdir -p /tmp/x && tail -n +$(awk "/^__PAYLOAD__\$/ { print NR + 1; exit }" /dist/Musiplex-ci-Linux-Server.run) /dist/Musiplex-ci-Linux-Server.run | tar -xz -C /tmp/x'
-          docker exec -d -e MUSIPLEX_SETUP_TEST=1 os python3 /tmp/x/Musiplex/Linux/cloud/server_app.py \
+          # With the short PATH the password box (pkexec) gives it: no /usr/local/bin.
+          docker exec -d -e MUSIPLEX_SETUP_TEST=1 -e PATH=/usr/sbin:/usr/bin:/sbin:/bin os python3 /tmp/x/Musiplex/Linux/cloud/server_app.py \
             --source /tmp/x/Musiplex --no-window --port 7799 --token ci
           app=http://127.0.0.1:7799/ci/api
           for i in $(seq 1 20); do docker exec os curl -fsS $app/state >/dev/null 2>&1 && break; sleep 1; done

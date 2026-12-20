@@ -107,7 +107,7 @@ You should see the Musiplex sign-in with a padlock. If not, wait a minute and tr
 ## Step 6: Sign in on your devices
 
 - **iPhone and iPad:** menu › **Musiplex Online**, type your address and sign in.
-- **Mac:** **Settings › Musiplex Online**, sign in, then **Send My Library**.
+- **Mac:** **Settings › Musiplex Online**, sign in, then **Send My Library** (your songs and playlists).
 - **Android, Windows and Linux apps:** menu › **Musiplex Online**.
 - **Any browser:** open your address.
 

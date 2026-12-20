@@ -18,6 +18,9 @@ say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 die() { printf '\n\033[31m%s\033[0m\n' "$*" >&2; exit 1; }
 
 [[ $EUID -eq 0 ]] || die "Run it with sudo:  sudo bash $0"
+# The Musiplex Server app runs this through the computer's password box (pkexec), which gives it a
+# short PATH without /usr/local/bin, where the musiplex-cloud command goes.
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
 declare -A answer=()
 if [[ "${1:-}" = --answers ]]; then
   [[ -f "${2:-}" ]] || die "No answers file."

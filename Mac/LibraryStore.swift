@@ -655,20 +655,34 @@ final class LibraryStore {
     /// its path (Floaters/Song.m4a, Artist/Album/Song.m4a); from other folders it goes under the
     /// folder's name (Music/Artist/Song.m4a).
     func onlineSongs() -> [(url: URL, path: String)] {
-        let songs = Self.songsFolder.path
-        let roots = ([songs] + sources).map { $0.hasSuffix("/") ? String($0.dropLast()) : $0 }
-            .sorted { $0.count > $1.count }
         var seen = Set<String>()
         var out: [(url: URL, path: String)] = []
         for t in tracks {
-            guard let path = paths[t.id], let root = roots.first(where: { path.hasPrefix($0 + "/") }) else { continue }
-            var rel = String(path.dropFirst(root.count + 1))
-            if root != songs { rel = (root as NSString).lastPathComponent + "/" + rel }
-            rel = rel.precomposedStringWithCanonicalMapping
+            guard let path = paths[t.id], let rel = onlinePath(path) else { continue }
             guard seen.insert(rel).inserted else { continue }
             out.append((URL(fileURLWithPath: path), rel))
         }
         return out
+    }
+
+    /// Where a song goes on the online server: its place inside Songs, or inside an imported
+    /// folder (under that folder's name).
+    private func onlinePath(_ path: String) -> String? {
+        let songs = Self.songsFolder.path
+        let roots = ([songs] + sources).map { $0.hasSuffix("/") ? String($0.dropLast()) : $0 }
+            .sorted { $0.count > $1.count }
+        guard let root = roots.first(where: { path.hasPrefix($0 + "/") }) else { return nil }
+        var rel = String(path.dropFirst(root.count + 1))
+        if root != songs { rel = (root as NSString).lastPathComponent + "/" + rel }
+        return rel.precomposedStringWithCanonicalMapping
+    }
+
+    /// Your playlists (Apple Music, .m3u and your own), for Musiplex Online: each song by where it
+    /// goes on the server. The made-for-you mixes aren't sent: the server makes its own.
+    func onlinePlaylists() -> [(key: String, name: String, paths: [String])] {
+        playlists.map { list in
+            (key: list.id, name: list.name, paths: list.tracks.compactMap { t in paths[t.id].flatMap(onlinePath) })
+        }
     }
 
     // MARK: Floaters

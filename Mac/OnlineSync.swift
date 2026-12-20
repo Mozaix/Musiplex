@@ -21,6 +21,8 @@ final class OnlineSync {
 
     /// The songs to send: where each is, and where it goes on the server.
     @ObservationIgnored var songs: () -> [(url: URL, path: String)] = { [] }
+    /// Your playlists, sent after the songs (3.3.2): each song by where it goes on the server.
+    @ObservationIgnored var playlists: () -> [(key: String, name: String, paths: [String])] = { [] }
     @ObservationIgnored private var token = OnlineKey.read()
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var stopAsked = false
@@ -106,7 +108,8 @@ final class OnlineSync {
         }
         toSend = missing.count
         if missing.isEmpty {
-            status = "Everything's there."
+            let lists = await sendPlaylists(account, token)
+            status = "Everything's there" + (lists.map { $0 > 0 ? ", with your \($0) playlist\($0 == 1 ? "" : "s")" : "" } ?? "") + "."
             finish()
             return
         }
@@ -121,7 +124,9 @@ final class OnlineSync {
             case .failed: failed += 1
             }
         }
-        status = failed == 0 ? "Sent \(sent) song\(sent == 1 ? "" : "s")." : "Sent \(sent). \(failed) didn't go — they'll be tried again next time."
+        let lists = await sendPlaylists(account, token)
+        let also = lists.map { $0 > 0 ? " and your \($0) playlist\($0 == 1 ? "" : "s")" : "" } ?? ""
+        status = failed == 0 ? "Sent \(sent) song\(sent == 1 ? "" : "s")\(also)." : "Sent \(sent)\(also). \(failed) didn't go — they'll be tried again next time."
         finish()
     }
 
@@ -154,6 +159,28 @@ final class OnlineSync {
             return out
         } catch {
             status = "Couldn't reach \(account.name). Check your internet."
+            return nil
+        }
+    }
+
+    /// Sends your playlists, so they're on Musiplex Online too. The server keeps what was sent last
+    /// time, so changes made on a phone stay. Returns how many, or nil if it didn't work (the songs
+    /// are sent all the same; the playlists go next time).
+    private func sendPlaylists(_ account: OnlineAccount, _ token: String) async -> Int? {
+        let lists = playlists()
+        guard !lists.isEmpty, let url = url(account, "/library/playlists", token) else { return 0 }
+        let body: [String: Any] = [
+            "source": Host.current().localizedName ?? "Mac",
+            "playlists": lists.map { ["key": $0.key, "name": $0.name, "paths": $0.paths] },
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        do {
+            let (_, response) = try await session.upload(for: request, from: data)
+            return (response as? HTTPURLResponse)?.statusCode == 200 ? lists.count : nil
+        } catch {
             return nil
         }
     }
