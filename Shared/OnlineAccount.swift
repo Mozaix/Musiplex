@@ -1,0 +1,164 @@
+import AuthenticationServices
+import CryptoKit
+import Foundation
+import Security
+
+/// Musiplex Online: an always-on server (Linux/cloud) you sign in to with a name (or email) and password, or Google,
+/// so your music is there from anywhere, on every device you sign in on. While signed in, this
+/// device uses only that server (no home Wi‑Fi, USB or Bluetooth search).
+struct OnlineAccount: Codable, Equatable {
+    /// e.g. https://music.example.com (no path)
+    var origin: String
+    var user: String
+    var owner: Bool
+
+    var name: String { origin.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "") }
+
+    static func load() -> OnlineAccount? {
+        guard let data = UserDefaults.standard.data(forKey: "online") else { return nil }
+        return try? JSONDecoder().decode(OnlineAccount.self, from: data)
+    }
+
+    static func save(_ account: OnlineAccount?) {
+        if let account, let data = try? JSONEncoder().encode(account) {
+            UserDefaults.standard.set(data, forKey: "online")
+        } else {
+            UserDefaults.standard.removeObject(forKey: "online")
+        }
+    }
+
+    /// What someone typed (music.example.com, https://music.example.com/whatever) as an https origin.
+    static func origin(from typed: String) -> String? {
+        var text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        if !text.lowercased().hasPrefix("http://"), !text.lowercased().hasPrefix("https://") { text = "https://" + text }
+        guard let url = URL(string: text), let host = url.host, host.contains("."),
+              let scheme = url.scheme?.lowercased() else { return nil }
+        // Plain http only for a test server on this device's own network.
+        let local = host == "localhost" || host.hasSuffix(".local") || host.first?.isNumber == true
+        if scheme == "http", !local { return nil }
+        return "\(scheme)://\(host)\(url.port.map { ":\($0)" } ?? "")"
+    }
+
+    /// Sign in (or, with an invite code, make an account). Answers the key, or an error to show.
+    static func signIn(origin: String, user: String, password: String, invite: String?, device: String) async -> Result<(String, OnlineAccount), OnlineError> {
+        guard let url = URL(string: origin + (invite == nil ? "/account/login" : "/account/signup")) else { return .failure(OnlineError("That address doesn't look right.")) }
+        var request = URLRequest(url: url, timeoutInterval: 20)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body: [String: String] = ["user": user, "password": password, "device": device]
+        if let invite { body["invite"] = invite }
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            guard (response as? HTTPURLResponse)?.statusCode == 200, let token = json["token"] as? String else {
+                return .failure(OnlineError(json["error"] as? String ?? "That didn't work (the server answered \((response as? HTTPURLResponse)?.statusCode ?? 0))."))
+            }
+            return .success((token, OnlineAccount(origin: origin, user: json["user"] as? String ?? user, owner: json["owner"] as? Bool ?? false)))
+        } catch {
+            return .failure(OnlineError("Couldn't reach \(origin.replacingOccurrences(of: "https://", with: "")). Check the address and your internet."))
+        }
+    }
+
+    /// Does this server offer Continue with Google?
+    static func googleOn(origin: String) async -> Bool {
+        guard let url = URL(string: origin + "/account/options"),
+              let (data, _) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 8)),
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
+        return json["google"] as? Bool ?? false
+    }
+
+    /// Continue with Google. `open` shows the sign-in in a browser sheet (SwiftUI's
+    /// webAuthenticationSession) and answers the musiplex://signin address it ends on. The one-time
+    /// code in it only works with the secret made here (PKCE), so nobody else can use it.
+    /// A cancelled sign-in answers an empty error.
+    @MainActor
+    static func signInWithGoogle(origin: String, invite: String?, device: String,
+                                 open: (URL) async throws -> URL) async -> Result<(String, OnlineAccount), OnlineError> {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return .failure(OnlineError("Try again.")) }
+        let verifier = base64url(Data(bytes))
+        var body: [String: Any] = ["app": "apple", "cc": base64url(Data(SHA256.hash(data: Data(verifier.utf8)))), "device": device]
+        if let invite, !invite.isEmpty { body["invite"] = invite }
+        let begun = await post(origin, "/account/google/begin", body)
+        guard case .success(let json) = begun, let start = (json["url"] as? String).flatMap(URL.init(string:)) else {
+            if case .failure(let e) = begun { return .failure(e) }
+            return .failure(OnlineError("This server's Google sign-in isn't set up right."))
+        }
+        let back: URL
+        do {
+            back = try await open(start)
+        } catch {
+            let cancelled = (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin
+            return .failure(OnlineError(cancelled ? "" : "Google sign-in didn't finish. Try again."))
+        }
+        let items = URLComponents(url: back, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        if let error = items.first(where: { $0.name == "error" })?.value { return .failure(OnlineError(error)) }
+        guard let code = items.first(where: { $0.name == "code" })?.value else { return .failure(OnlineError("Google sign-in didn't finish. Try again.")) }
+        switch await post(origin, "/account/exchange", ["code": code, "verifier": verifier]) {
+        case .failure(let e):
+            return .failure(e)
+        case .success(let json):
+            guard let token = json["token"] as? String, let user = json["user"] as? String else { return .failure(OnlineError("Try again.")) }
+            return .success((token, OnlineAccount(origin: origin, user: user, owner: json["owner"] as? Bool ?? false)))
+        }
+    }
+
+    private static func base64url(_ data: Data) -> String {
+        data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    private static func post(_ origin: String, _ path: String, _ body: [String: Any]) async -> Result<[String: Any], OnlineError> {
+        guard let url = URL(string: origin + path) else { return .failure(OnlineError("That address doesn't look right.")) }
+        var request = URLRequest(url: url, timeoutInterval: 20)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard status == 200 else { return .failure(OnlineError(json["error"] as? String ?? "That didn't work (the server answered \(status)).")) }
+            return .success(json)
+        } catch {
+            return .failure(OnlineError("Couldn't reach \(origin.replacingOccurrences(of: "https://", with: "")). Check the address and your internet."))
+        }
+    }
+
+    static func signOut(origin: String, token: String) async {
+        guard let url = URL(string: origin + "/account/logout?t=" + (token.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")) else { return }
+        var request = URLRequest(url: url, timeoutInterval: 8)
+        request.httpMethod = "POST"
+        _ = try? await URLSession.shared.data(for: request)
+    }
+}
+
+struct OnlineError: Error {
+    let message: String
+    init(_ message: String) { self.message = message }
+}
+
+/// The sign-in key, kept in the Keychain (this device only, not in backups).
+enum OnlineKey {
+    private static let service = "com.musiplex.online"
+
+    static func read() -> String? {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                    kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        var out: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func write(_ token: String?) {
+        let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
+        SecItemDelete(base as CFDictionary)
+        guard let token else { return }
+        var add = base
+        add[kSecValueData as String] = Data(token.utf8)
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(add as CFDictionary, nil)
+    }
+}

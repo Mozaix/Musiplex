@@ -937,6 +937,9 @@ class Server:
         cfg.setdefault("name", args.name or f"{socket.gethostname()} ({'Windows' if WINDOWS else 'Linux'})")
         Library._save(cfg_file, cfg)
         self.token, self.pin, self.name = cfg["token"], cfg["pin"], cfg["name"]
+        # Online (Musiplex Online): one of these per person, behind musiplex_cloud.py, which
+        # handles sign-in. Listens on this machine only and leaves out the home-computer parts.
+        self.cloud = bool(getattr(args, "cloud", False))
         self.http_port = 7860 + args.port_offset
         self.ws_port = 7861 + args.port_offset
         self.default_folders = args.music or ["~/Music", "~/Documents/Songs"]
@@ -1451,6 +1454,66 @@ class Server:
             self.rescan_now.set()          # show up in seconds, not at the next 20 s check
         return web.json_response({"id": track_id(str(target)), "name": target.name})
 
+    @staticmethod
+    def library_path(raw: str) -> Path | None:
+        """A song's place inside the music folder, from the path a computer sends (Artist/Album/Song.m4a):
+        no hidden parts, no climbing out, at most 6 folders deep."""
+        parts = [unicodedata.normalize("NFC", x.strip())[:120] for x in raw.replace("\\", "/").split("/")]
+        parts = [x for x in parts if x and x not in (".", "..")]
+        if not parts or len(parts) > 7 or any(x.startswith(".") for x in parts) or Path(parts[-1]).suffix.lower() not in AUDIO:
+            return None
+        return Path(*parts)
+
+    async def library_files(self, request):
+        """The songs in the first music folder (path and size), so a computer can send only what's missing."""
+        if not self.authorized(request):
+            return web.Response(status=401)
+        root = self.library.roots[0] if self.library.roots else None
+
+        def walk():
+            out = []
+            if root and root.exists():
+                for dirpath, dirnames, filenames in os.walk(root):
+                    dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+                    for name in filenames:
+                        if name.startswith(".") or Path(name).suffix.lower() not in AUDIO:
+                            continue
+                        full = Path(dirpath) / name
+                        try:
+                            out.append({"path": full.relative_to(root).as_posix(), "size": full.stat().st_size})
+                        except OSError:
+                            pass
+            return out
+        return web.json_response({"files": await asyncio.get_running_loop().run_in_executor(None, walk)})
+
+    async def library_add(self, request):
+        """A song sent from a computer's library, kept at the same place inside the music folder
+        (?path=Artist/Album/Song.m4a). Already here with the same size: kept as it is."""
+        if not self.authorized(request) or not self.library.roots:
+            return web.Response(status=401)
+        rel = self.library_path(request.query.get("path", ""))
+        if rel is None:
+            return web.Response(status=400)
+        root = self.library.roots[0]
+        target = root / rel
+        if target.exists() and request.content_length is not None and target.stat().st_size == request.content_length:
+            return web.json_response({"id": track_id(str(target)), "path": rel.as_posix(), "kept": True})
+        target.parent.mkdir(parents=True, exist_ok=True)
+        part = target.parent / f".incoming-{secrets.token_hex(8)}"
+        try:
+            with open(part, "wb") as f:
+                while chunk := await request.content.read(1 << 20):
+                    f.write(chunk)
+            if request.content_length is not None and part.stat().st_size != request.content_length:
+                raise ConnectionError("cut short")
+            part.replace(target)
+        except Exception:
+            part.unlink(missing_ok=True)
+            return web.Response(status=500)
+        if getattr(self, "rescan_now", None):
+            self.rescan_now.set()
+        return web.json_response({"id": track_id(str(target)), "path": rel.as_posix()})
+
     async def local_floating(self, request):
         """Floaters you've already put in a playlist leave the Floating list."""
         if not self.local(request, write=True):
@@ -1962,7 +2025,7 @@ class Server:
             s = self.session.state
             if client["kind"] not in PANEL_KINDS and s["activeDevice"] not in {c["deviceID"] for c in self.phones()}:
                 s["activeDevice"] = device          # no speakers here: a device plays the sound
-            hosts = [h for h in [self.tailscale_ip()] if h]
+            hosts = [] if self.cloud else [h for h in [self.tailscale_ip()] if h]
             await self.send(ws, {"type": "welcome", "token": self.token, "name": self.name, "noSpeaker": True,
                                  "state": self.session.snapshot(), "devices": self.devices(), "hosts": hosts})
             await self.send(ws, {"type": "focus", "text": self.focus.json()})
@@ -2039,7 +2102,7 @@ class Server:
             self.rescan_now.clear()
 
     async def advertise(self):
-        if AsyncZeroconf is None:
+        if AsyncZeroconf is None or self.cloud:
             return None
         ip = self.lan_ip()
         if not ip:
@@ -2097,9 +2160,12 @@ class Server:
         http.router.add_post("/local/open", self.local_open)
         http.router.add_get("/local/battery", self.local_battery)
         http.router.add_route("*", "/local/update", self.local_update)
+        http.router.add_get("/library/files", self.library_files)
+        http.router.add_post("/library/add", self.library_add)
         try:                         # Workload's school tasks (shown in the notch calendar)
-            import workload_tasks
-            workload_tasks.install(http.router, self, CONFIG)
+            if not self.cloud:
+                import workload_tasks
+                workload_tasks.install(http.router, self, CONFIG)
         except ImportError:
             pass
         http.router.add_post("/linked/nowplaying", self.linked_nowplaying)
@@ -2109,7 +2175,7 @@ class Server:
         for app, port in ((http, self.http_port), (ws, self.ws_port)):
             runner = web.AppRunner(app, access_log=None)
             await runner.setup()
-            await web.TCPSite(runner, "0.0.0.0", port).start()
+            await web.TCPSite(runner, "127.0.0.1" if self.cloud else "0.0.0.0", port).start()
             runners.append(runner)
         await asyncio.get_running_loop().run_in_executor(None, self.library.scan)
         zc = await self.advertise()
@@ -2117,10 +2183,10 @@ class Server:
         print(f"  songs: {len(self.library.tracks)}  ·  PIN: {self.pin}", flush=True)
         print(f"  home network: {self.lan_ip()}  ·  Tailscale: {self.tailscale_ip() or 'off'}", flush=True)
         print(f"  ports: {self.http_port} (HTTP), {self.ws_port} (WebSocket)", flush=True)
-        if self.stay_awake:
+        if self.stay_awake and not self.cloud:
             self.apply_awake()
         try:
-            jobs = [self.ticker(), self.rescanner(), self.mac_link(), self.focus.loop()]
+            jobs = [self.ticker(), self.rescanner()] + ([] if self.cloud else [self.mac_link(), self.focus.loop()])
             if getattr(self, "toddle", None) is not None:
                 jobs.append(self.toddle.loop(self.client))   # Toddle deadlines every 15 minutes
             await asyncio.gather(*jobs)
@@ -2216,6 +2282,7 @@ def build_parser():
     parser.add_argument("--name", help="name shown on your devices")
     parser.add_argument("--port-offset", type=int, default=int(os.environ.get("MUSIPLEX_PORT_OFFSET", "0")))
     parser.add_argument("--show-pin", action="store_true", help="print the pairing PIN and exit")
+    parser.add_argument("--cloud", action="store_true", help="run behind Musiplex Online (musiplex_cloud.py)")
     return parser
 
 

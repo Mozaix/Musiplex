@@ -649,6 +649,28 @@ final class LibraryStore {
         UserDefaults.standard.set(order, forKey: "playlistOrder")
     }
 
+    // MARK: Musiplex Online
+
+    /// Every song with the place it goes on your online server: inside Documents › Songs it keeps
+    /// its path (Floaters/Song.m4a, Artist/Album/Song.m4a); from other folders it goes under the
+    /// folder's name (Music/Artist/Song.m4a).
+    func onlineSongs() -> [(url: URL, path: String)] {
+        let songs = Self.songsFolder.path
+        let roots = ([songs] + sources).map { $0.hasSuffix("/") ? String($0.dropLast()) : $0 }
+            .sorted { $0.count > $1.count }
+        var seen = Set<String>()
+        var out: [(url: URL, path: String)] = []
+        for t in tracks {
+            guard let path = paths[t.id], let root = roots.first(where: { path.hasPrefix($0 + "/") }) else { continue }
+            var rel = String(path.dropFirst(root.count + 1))
+            if root != songs { rel = (root as NSString).lastPathComponent + "/" + rel }
+            rel = rel.precomposedStringWithCanonicalMapping
+            guard seen.insert(rel).inserted else { continue }
+            out.append((URL(fileURLWithPath: path), rel))
+        }
+        return out
+    }
+
     // MARK: Floaters
     // ~/Documents/Songs/Floaters is watched: anything dropped in shows up in
     // Musiplex and sits in the "Floating" playlist (shown in Settings, not the

@@ -1,0 +1,167 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# Musiplex Online on an Android phone, tablet or TV box that stays at home, plugged in, on Wi‑Fi.
+# Runs inside the Termux app (no root). See ANDROID.md next to this file for the whole walk-through.
+#
+#   bash setup-android.sh                     a free name from duckdns.org (it asks for it)
+#   bash setup-android.sh music.example.com   your own name (point it at your home's address first)
+#
+# Run it again at any time to update Musiplex; your accounts, songs and settings stay.
+set -euo pipefail
+
+say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
+die() { printf '\n\033[31m%s\033[0m\n' "$*" >&2; exit 1; }
+
+case "${PREFIX:-}" in *com.termux*) ;; *) die "Run this inside the Termux app on the Android device." ;; esac
+
+here="$(cd "$(dirname "$0")" && pwd)"
+src="$(cd "$here/../.." && pwd)"
+app="$HOME/musiplex-app"            # the programs (replaced on each update)
+data="$HOME/musiplex-cloud"         # accounts and everyone's songs (kept)
+conf="$HOME/.config/musiplex-online"
+sv="$PREFIX/var/service"
+py="$app/venv/bin/python"
+[ "$src" != "$app" ] || die "Run it from the downloaded copy (e.g. ~/Musiplex), not from $app."
+
+say "Installing what it needs (Python, Caddy for HTTPS, a service keeper)"
+pkg install -y python caddy termux-services curl
+
+say "Copying Musiplex to $app"
+mkdir -p "$app"
+rm -rf "$app/Linux" "$app/Client"
+cp -R "$src/Linux" "$src/Client" "$app/"
+if [ ! -x "$py" ]; then python -m venv "$app/venv"; fi
+"$py" -m pip install -q --upgrade pip >/dev/null
+if ! "$py" -m pip install -q --upgrade aiohttp mutagen; then
+  echo "Building the fast parts didn't work here; using the plain-Python versions instead."
+  AIOHTTP_NO_EXTENSIONS=1 MULTIDICT_NO_EXTENSIONS=1 YARL_NO_EXTENSIONS=1 FROZENLIST_NO_EXTENSIONS=1 \
+    PROPCACHE_NO_EXTENSIONS=1 "$py" -m pip install -q --upgrade aiohttp mutagen
+fi
+
+umask 077
+mkdir -p "$conf" "$data"
+domain="${1:-}"
+if [ -n "$domain" ]; then
+  domain="$(printf %s "$domain" | tr 'A-Z' 'a-z')"
+  rm -f "$conf/duckdns"
+elif [ -f "$conf/domain" ]; then
+  domain="$(cat "$conf/domain")"
+else
+  say "Your free address (duckdns.org)"
+  echo "On any device, open https://www.duckdns.org, sign in, type a name and press \"add domain\"."
+  read -rp "The name you picked (the part before .duckdns.org): " sub
+  sub="$(printf %s "$sub" | tr 'A-Z' 'a-z' | sed 's/\.duckdns\.org$//')"
+  [[ "$sub" =~ ^[a-z0-9-]+$ ]] || die "That name has characters DuckDNS doesn't use."
+  read -rsp "Your DuckDNS token (top of the duckdns.org page; it won't show as you paste): " token; echo
+  [[ "$token" =~ ^[0-9a-f-]{36}$ ]] || die "That doesn't look like a DuckDNS token (36 letters, numbers and dashes)."
+  printf 'url = "https://www.duckdns.org/update?domains=%s&token=%s&ip="\n' "$sub" "$token" > "$conf/duckdns"
+  unset token
+  domain="$sub.duckdns.org"
+fi
+[[ "$domain" =~ ^[a-z0-9.-]+\.[a-z]{2,}$ ]] || die "\"$domain\" doesn't look like an address."
+printf %s "$domain" > "$conf/domain"
+if [ -f "$conf/duckdns" ]; then
+  [ "$(curl -fsS --max-time 15 -K "$conf/duckdns" || true)" = "OK" ] ||
+    die "DuckDNS didn't accept that name and token. Check both on duckdns.org, then: rm $conf/duckdns $conf/domain and run this again."
+  echo "DuckDNS now points $domain at your home."
+fi
+
+say "HTTPS for $domain (Caddy)"
+# Android apps can't use ports 80 and 443, so Caddy listens on 8080 and 8443 and the router
+# forwards 80 → 8080 and 443 → 8443. Its admin port is off, so no other app can change it.
+cat > "$conf/Caddyfile" <<EOF
+{
+	http_port 8080
+	https_port 8443
+	admin off
+}
+
+http://$domain {
+	redir https://$domain{uri} permanent
+}
+
+$domain {
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy 127.0.0.1:8780 {
+		flush_interval -1
+	}
+}
+EOF
+"$PREFIX/bin/caddy" validate --config "$conf/Caddyfile" --adapter caddyfile >/dev/null 2>&1 ||
+  die "Caddy didn't like its settings: caddy validate --config $conf/Caddyfile --adapter caddyfile"
+
+say "The musiplex-cloud command"
+cat > "$PREFIX/bin/musiplex-cloud" <<EOF
+#!$PREFIX/bin/sh
+# Accounts and invites: musiplex-cloud adduser NAME | invite | passwd NAME | deluser NAME | users
+#                       | email NAME EMAIL | google (Continue with Google) | address
+exec $py $app/Linux/cloud/musiplex_cloud.py --data $data "\$@"
+EOF
+chmod 755 "$PREFIX/bin/musiplex-cloud"
+musiplex-cloud address "https://$domain" >/dev/null
+
+say "Keeping it running (termux-services), and starting it when the device turns on (Termux:Boot)"
+service() {   # name, command
+  mkdir -p "$sv/$1/log"
+  printf '#!%s/bin/sh\nexec 2>&1\n%s\n' "$PREFIX" "$2" > "$sv/$1/run"
+  chmod 755 "$sv/$1/run"
+  ln -sf "$PREFIX/share/termux-services/svlogger" "$sv/$1/log/run"
+}
+service musiplex-online "exec $py $app/Linux/cloud/musiplex_cloud.py --data $data serve"
+service musiplex-caddy "exec $PREFIX/bin/caddy run --config $conf/Caddyfile --adapter caddyfile"
+if [ -f "$conf/duckdns" ]; then
+  service musiplex-duckdns "while true; do $PREFIX/bin/curl -fsS --max-time 30 -K $conf/duckdns; echo; sleep 300; done"
+else
+  rm -rf "$sv/musiplex-duckdns"
+fi
+mkdir -p "$HOME/.termux/boot"
+cat > "$HOME/.termux/boot/musiplex-online" <<EOF
+#!$PREFIX/bin/sh
+# Termux:Boot runs this when the device starts: keep the CPU awake and start the services.
+termux-wake-lock
+. $PREFIX/etc/profile.d/start-services.sh
+EOF
+chmod 755 "$HOME/.termux/boot/musiplex-online"
+termux-wake-lock || true
+set +u
+. "$PREFIX/etc/profile.d/start-services.sh"
+set -u
+export SVDIR="$sv"
+sleep 6        # runsvdir looks for new services every 5 seconds
+for s in musiplex-online musiplex-caddy musiplex-duckdns; do
+  [ -d "$sv/$s" ] || continue
+  sv-enable "$s" >/dev/null 2>&1 || true
+  sv restart "$s" >/dev/null 2>&1 || true
+done
+
+if ! musiplex-cloud users | grep -qw owner; then
+  say "Make your own account (you'll be the owner, who can invite others)"
+  read -rp "Your name (lowercase letters or numbers, e.g. sam): " owner
+  musiplex-cloud adduser "$owner"
+fi
+
+ok=""
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if [ "$(curl -fsS --max-time 3 http://127.0.0.1:8780/ping 2>/dev/null || true)" = "musiplex" ]; then ok=1; break; fi
+  sleep 2
+done
+lan="$("$py" -c 'import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("192.0.2.1", 9)); print(s.getsockname()[0])' 2>/dev/null || echo "this device's Wi-Fi address")"
+
+echo
+if [ -n "$ok" ]; then echo "Musiplex Online is running on this device."; else
+  echo "Musiplex Online didn't answer yet. Its log: tail $PREFIX/var/log/sv/musiplex-online/current"; fi
+cat <<EOF
+
+Your address:  https://$domain
+
+If you haven't yet, set up your router (ANDROID.md, step 4):
+  - Give this device a fixed address on your network:  $lan
+  - Forward TCP port 80  → $lan port 8080
+  - Forward TCP port 443 → $lan port 8443
+Then, to fetch the HTTPS certificate straight away:  sv restart musiplex-caddy
+Check it from mobile data (Wi‑Fi off): https://$domain
+
+  - Sign in on your devices: ANDROID.md, step 7.
+  - Invite someone: musiplex-cloud invite   (or Settings › Account › Invite Someone)
+  - Continue with Google: GOOGLE.md
+  - Logs: tail $PREFIX/var/log/sv/musiplex-online/current   (and musiplex-caddy)
+EOF

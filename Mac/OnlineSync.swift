@@ -1,0 +1,171 @@
+import Foundation
+import Observation
+
+/// Settings › Musiplex Online: sign this Mac in to your online server and send it your library,
+/// so your phones (and anyone's browser you sign in on) have all your music without this Mac.
+/// Songs keep their place (Artist/Album/Song.m4a); ones already there are skipped, so sending
+/// again only sends what's new. With "Keep sending new songs" on, it checks every 30 minutes.
+@MainActor @Observable
+final class OnlineSync {
+    private(set) var account = OnlineAccount.load()
+    private(set) var running = false
+    private(set) var status = ""
+    private(set) var sent = 0
+    private(set) var toSend = 0
+    private(set) var lastRun = UserDefaults.standard.object(forKey: "onlineLastRun") as? Date
+    var keepSending = UserDefaults.standard.object(forKey: "onlineKeepSending") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(keepSending, forKey: "onlineKeepSending") }
+    }
+
+    /// The songs to send: where each is, and where it goes on the server.
+    @ObservationIgnored var songs: () -> [(url: URL, path: String)] = { [] }
+    @ObservationIgnored private var token = OnlineKey.read()
+    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var stopAsked = false
+    @ObservationIgnored private let session: URLSession = {
+        let c = URLSessionConfiguration.default
+        c.timeoutIntervalForRequest = 60
+        c.timeoutIntervalForResource = 6 * 3600
+        return URLSession(configuration: c)
+    }()
+
+    func start() {
+        guard timer == nil else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 1800, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.keepSending, self.account != nil, !self.running else { return }
+                await self.send()
+            }
+        }
+        timer?.tolerance = 120
+    }
+
+    func signIn(address: String, user: String, password: String) async -> String? {
+        guard let origin = OnlineAccount.origin(from: address) else { return "Type the server's address, like music.example.com." }
+        let device = Host.current().localizedName ?? "Mac"
+        return completeSignIn(await OnlineAccount.signIn(origin: origin, user: user.trimmingCharacters(in: .whitespaces), password: password, invite: nil, device: device))
+    }
+
+    /// Continue with Google (`open` is the sign-in sheet; see OnlineAccount.signInWithGoogle).
+    func signInWithGoogle(address: String, open: (URL) async throws -> URL) async -> String? {
+        guard let origin = OnlineAccount.origin(from: address) else { return "Type the server's address, like music.example.com." }
+        return completeSignIn(await OnlineAccount.signInWithGoogle(origin: origin, invite: nil, device: Host.current().localizedName ?? "Mac", open: open))
+    }
+
+    private func completeSignIn(_ result: Swift.Result<(String, OnlineAccount), OnlineError>) -> String? {
+        switch result {
+        case .failure(let e):
+            return e.message
+        case .success(let (key, account)):
+            token = key
+            OnlineKey.write(key)
+            self.account = account
+            OnlineAccount.save(account)
+            status = ""
+            if keepSending { Task { await send() } }
+            return nil
+        }
+    }
+
+    func signOut() {
+        stopAsked = true
+        if let account, let token { Task { await OnlineAccount.signOut(origin: account.origin, token: token) } }
+        token = nil
+        OnlineKey.write(nil)
+        account = nil
+        OnlineAccount.save(nil)
+        status = ""
+    }
+
+    func stop() { stopAsked = true }
+
+    /// Sends every song the server doesn't have yet, one at a time.
+    func send() async {
+        guard let account, let token, !running else { return }
+        running = true
+        stopAsked = false
+        sent = 0
+        toSend = 0
+        status = "Checking what \(account.name) already has…"
+        defer { running = false }
+        guard let have = await serverFiles(account, token) else { return }
+        let missing = songs().filter { song in
+            let size = (try? song.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -1
+            return have[song.path.precomposedStringWithCanonicalMapping] != size
+        }
+        toSend = missing.count
+        if missing.isEmpty {
+            status = "Everything's there."
+            finish()
+            return
+        }
+        var failed = 0
+        for song in missing {
+            if stopAsked || self.account != account { status = "Stopped. \(sent) sent."; return }
+            status = "Sending \(sent + 1) of \(toSend): \(song.url.deletingPathExtension().lastPathComponent)"
+            switch await upload(song, account, token) {
+            case .ok: sent += 1
+            case .full(let message): status = message; return
+            case .signedOut: status = "Signed out. Sign in again to keep sending."; return
+            case .failed: failed += 1
+            }
+        }
+        status = failed == 0 ? "Sent \(sent) song\(sent == 1 ? "" : "s")." : "Sent \(sent). \(failed) didn't go — they'll be tried again next time."
+        finish()
+    }
+
+    private func finish() {
+        lastRun = Date()
+        UserDefaults.standard.set(lastRun, forKey: "onlineLastRun")
+    }
+
+    private func url(_ account: OnlineAccount, _ path: String, _ token: String, _ extra: [URLQueryItem] = []) -> URL? {
+        var c = URLComponents(string: account.origin + path)
+        c?.queryItems = extra + [URLQueryItem(name: "t", value: token)]
+        return c?.url
+    }
+
+    private func serverFiles(_ account: OnlineAccount, _ token: String) async -> [String: Int]? {
+        guard let url = url(account, "/library/files", token) else { return nil }
+        do {
+            let (data, response) = try await session.data(from: url)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if code == 401 { status = "Signed out. Sign in again."; return nil }
+            guard code == 200, let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let files = json["files"] as? [[String: Any]] else {
+                status = "\(account.name) didn't answer properly (\(code)). Try again later."
+                return nil
+            }
+            var out: [String: Int] = [:]
+            for f in files {
+                if let p = f["path"] as? String, let s = f["size"] as? Int { out[p.precomposedStringWithCanonicalMapping] = s }
+            }
+            return out
+        } catch {
+            status = "Couldn't reach \(account.name). Check your internet."
+            return nil
+        }
+    }
+
+    private enum Result { case ok, full(String), signedOut, failed }
+
+    private func upload(_ song: (url: URL, path: String), _ account: OnlineAccount, _ token: String) async -> Result {
+        guard let url = url(account, "/library/add", token, [URLQueryItem(name: "path", value: song.path)]) else { return .failed }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        do {
+            let (data, response) = try await session.upload(for: request, fromFile: song.url)
+            switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
+            case 200: return .ok
+            case 401: return .signedOut
+            case 507:
+                let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                return .full((json?["error"] as? String ?? "The server is full.") + " \(sent) sent.")
+            default: return .failed
+            }
+        } catch {
+            return .failed
+        }
+    }
+}

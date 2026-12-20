@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 
 @main
@@ -250,7 +251,7 @@ struct PhoneRoot: View {
             PhoneBrowserView()
         }
         .onChange(of: model.link) { _, link in
-            if link == .needsPIN { showLink = true }
+            if link == .needsPIN || link == .signIn { showLink = true }
             if !model.isLinked, model.macTracks.isEmpty, !model.downloads.tracks.isEmpty { tab = .downloaded }
         }
     }
@@ -423,6 +424,7 @@ struct PhoneRoot: View {
         case .connecting: "Connecting…"
         case .searching: "Searching…"
         case .needsPIN: "Enter PIN"
+        case .signIn: "Sign in"
         case .offline: "Offline"
         }
     }
@@ -1435,6 +1437,15 @@ struct LinkSheet: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var pin = ""
+    @State private var address = OnlineAccount.load()?.origin ?? ""
+    @State private var user = OnlineAccount.load()?.user ?? ""
+    @State private var password = ""
+    @State private var invite = ""
+    @State private var hasInvite = false
+    @State private var signingIn = false
+    @State private var signInError: String?
+    @State private var googleOn = false
+    @Environment(\.webAuthenticationSession) private var webAuth
 
     var body: some View {
         @Bindable var model = model
@@ -1450,6 +1461,7 @@ struct LinkSheet: View {
                         }
                     }
                 }
+                onlineSection
                 if model.link == .needsPIN {
                     Section {
                         TextField("6‑digit PIN", text: $pin)
@@ -1488,6 +1500,7 @@ struct LinkSheet: View {
                 } footer: {
                     Text("Playlists you make or change in Apple Music on this \(model.deviceWord) show up in Musiplex, and songs you add to a Musiplex playlist are added in Apple Music too. Apple doesn't let apps remove songs from Apple Music playlists, so removals only go one way (Apple Music → Musiplex).")
                 }
+                if !model.isOnline {
                 Section {
                     Toggle("Bluetooth backup link", isOn: $model.bluetoothBackup)
                     if model.bluetoothBackup, model.link == .wifi {
@@ -1515,6 +1528,7 @@ struct LinkSheet: View {
                     Text(model.tailscaleHosts.isEmpty
                          ? "Turn on Tailscale on your Mac and this \(model.deviceWord), then connect once at home — Musiplex learns the Mac's Tailscale address by itself. Or type it here."
                          : "Away from home, just turn on Tailscale on this \(model.deviceWord) and open Musiplex. Leave the box empty unless you want to use a different address.")
+                }
                 }
                 Section {
                     Picker("Crossfade", selection: Binding(get: { model.session.state.crossfade },
@@ -1572,13 +1586,91 @@ struct LinkSheet: View {
         }
     }
 
+    @ViewBuilder private var onlineSection: some View {
+        if let online = model.online, model.link != .signIn {
+            Section {
+                LabeledContent("Server", value: online.name)
+                LabeledContent("Signed in as", value: online.user)
+                Button("Sign Out", role: .destructive) { model.signOut() }
+            } header: {
+                Text("Musiplex Online")
+            } footer: {
+                Text("Your music, playlists and history are on this server, so they're the same on every device you sign in on, from anywhere. Signing out goes back to your Mac at home. Downloads stay on this \(model.deviceWord).")
+            }
+        } else {
+            Section {
+                TextField("Server, e.g. music.example.com", text: $address)
+                    .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                if googleOn {
+                    Button {
+                        signingIn = true
+                        signInError = nil
+                        Task {
+                            signInError = await model.signInWithGoogle(address: address, invite: hasInvite ? invite : nil) { url in
+                                try await webAuth.authenticate(using: url, callbackURLScheme: "musiplex")
+                            }
+                            signingIn = false
+                            if signInError == nil { invite = ""; hasInvite = false }
+                        }
+                    } label: {
+                        Label("Continue with Google", systemImage: "g.circle.fill")
+                    }
+                    .disabled(signingIn || (hasInvite && invite.isEmpty))
+                }
+                TextField(hasInvite ? "Pick a name" : "Name or email", text: $user)
+                    .textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
+                SecureField(hasInvite ? "Password (8 or more characters)" : "Password", text: $password)
+                    .textContentType(hasInvite ? .newPassword : .password)
+                Toggle("I have an invite code", isOn: $hasInvite)
+                if hasInvite {
+                    TextField("Invite code", text: $invite)
+                        .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                }
+                Button {
+                    signingIn = true
+                    signInError = nil
+                    Task {
+                        signInError = await model.signIn(address: address, user: user, password: password,
+                                                         invite: hasInvite ? invite : nil)
+                        signingIn = false
+                        if signInError == nil { password = ""; invite = ""; hasInvite = false }
+                    }
+                } label: {
+                    HStack {
+                        Text(hasInvite ? "Create Account" : "Sign In")
+                        if signingIn { Spacer(); ProgressView() }
+                    }
+                }
+                .disabled(signingIn || address.isEmpty || user.isEmpty || password.isEmpty || (hasInvite && invite.isEmpty))
+                if let signInError, !signInError.isEmpty {
+                    Text(signInError).font(.footnote).foregroundStyle(.red)
+                }
+                if model.online != nil {
+                    Button("Use My Mac Instead") { model.signOut() }
+                }
+            } header: {
+                Text("Musiplex Online")
+            } footer: {
+                Text("Have your own Musiplex server online (see Linux/cloud in the Musiplex download)? Sign in to reach your music from anywhere, without your Mac. Someone invited you? Turn on \"I have an invite code\".")
+            }
+            .task(id: address) {
+                googleOn = false
+                try? await Task.sleep(for: .milliseconds(600))
+                if let origin = OnlineAccount.origin(from: address) { googleOn = await OnlineAccount.googleOn(origin: origin) }
+            }
+        }
+    }
+
     private var status: String {
         switch model.link {
+        case .signIn: "Signed out of \(model.online?.name ?? "Musiplex Online")"
+        case .wifi where model.isOnline: "Connected to \(model.online?.name ?? model.macName)"
         case .wifi: model.viaUSB ? "Connected to \(model.macName) over USB" : "Connected to \(model.macName)"
         case .nearby: "Connected to \(model.macName) over Bluetooth"
         case .connecting: "Connecting…"
         case .searching: "Looking for your Mac…"
         case .needsPIN: "Waiting for PIN"
+        case .signIn: "Signed out"
         case .offline: "Offline"
         }
     }

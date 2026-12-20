@@ -347,7 +347,11 @@ let local = null;            // set when this window is on the server's own comp
 let deviceName = ANDROID ? bridge.deviceName() : "This computer";
 const myWord = ANDROID ? "phone" : "computer";
 
-let host = store.get("host", "");
+// Musiplex Online (musiplex_cloud.py): an always-on server with sign-in, kept as its https address.
+const ONLINE_PAGE = !!window.MUSIPLEX_ONLINE;
+const isOnline = hh => /^https?:\/\//.test(hh || "");
+let host = ONLINE_PAGE ? location.origin : store.get("host", "");
+let account = store.get("account", {});      // online address -> { user, owner }
 let tokens = store.get("tokens", {});
 let alts = store.get("alts", {});
 let ws = null, wsHost = "", authed = false, retry = null, wantPin = false, serverName = store.get("serverName", "");
@@ -388,7 +392,7 @@ function stop() {
 function open(list, i, pin) {
   const hh = list[i % list.length];
   let sock;
-  try { sock = new WebSocket(`ws://${hh}:${WS}/`); } catch { return later(list, i + 1, pin); }
+  try { sock = new WebSocket(isOnline(hh) ? hh.replace(/^http/, "ws") + "/ws" : `ws://${hh}:${WS}/`); } catch { return later(list, i + 1, pin); }
   ws = sock; wsHost = hh;
   const giveUp = setTimeout(() => { if (!authed) try { sock.close(); } catch {} }, 5000);
   sock.onopen = () => {
@@ -406,7 +410,7 @@ function open(list, i, pin) {
     if (was && state && state.isPlaying && here()) { state.isPlaying = false; players.forEach(a => a.pause()); }
     authed = false; drawStatus(); if (was) drawPlayer();
     if (wantPin) return;
-    if (!was) setMsg("Can't reach it. Check the address and that the server is running.");
+    if (!was) setMsg(isOnline(list[0]) ? "Can't reach it right now. Check the address and your internet." : "Can't reach it. Check the address and that the server is running.");
     later(list, i + 1, pin);
   };
 }
@@ -436,7 +440,9 @@ function handle(m) {
       while (pendingRemote.length) window.remote(...pendingRemote.shift());
       break;
     case "denied": {
+      if (m.busy) break;                                    // online server still starting: try again shortly
       delete tokens[host]; store.set("tokens", tokens);
+      if (m.signIn || isOnline(host)) { stop(); openSignIn(host); break; }
       const tried = !!($("pin") && $("pin").value);
       wantPin = true; stop();
       openLink(tried ? "That PIN didn't work. It's in Settings on the Mac, or in the Musiplex window's Settings on Windows and Linux." : "Enter the 6‑digit PIN shown on the server. You only need it once.");
@@ -459,7 +465,7 @@ function get(url, done, dataURL) {
   if (bridge) { const id = String(Math.random()); pending[id] = done; dataURL ? bridge.getDataURL(id, url) : bridge.get(id, url); return; }
   fetch(url).then(r => (dataURL ? r.blob().then(b => new Promise(ok => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(b); })) : r.text()).then(t => done(r.status, t))).catch(() => done(0, ""));
 }
-const base = () => `http://${wsHost}:${HTTP}`;
+const base = () => isOnline(wsHost) ? wsHost : `http://${wsHost}:${HTTP}`;
 const tok = () => encodeURIComponent(tokens[host] || "");
 const artURL = id => linked() && id ? `${base()}/art/${id}?t=${tok()}` : "";
 function setArt(el, id) {
@@ -1518,7 +1524,7 @@ function moreMenu(x, y) {
 function togetherSheet() {
   const code = state && state.jam, link = code ? `${base()}/jam?c=${code}` : "";
   const box = sheet("jam", `<h3>Listen Together <button class="x" data-close>Close</button></h3>
-    <div class="note" style="padding:0 16px 10px">${code ? "Friends on the same Wi‑Fi open this link. They can search your songs and add them to the queue; only you control playback." : "Let friends on your Wi‑Fi add songs to what's playing, from their own phone's browser. No app or account needed."}</div>
+    <div class="note" style="padding:0 16px 10px">${code ? (isOnline(wsHost) ? "Friends open this link from anywhere." : "Friends on the same Wi‑Fi open this link.") + " They can search your songs and add them to the queue; only you control playback." : "Let friends on your Wi‑Fi add songs to what's playing, from their own phone's browser. No app or account needed."}</div>
     ${code ? `<div style="padding:0 16px 10px"><code style="user-select:all;word-break:break-all">${esc(link)}</code></div>` : ""}
     <div class="btns">${code ? `<button class="btn" id="jcopy">${icon("copy")} Copy Link</button><button class="btn red" id="jend">End</button>` : `<button class="btn" id="jstart">${icon("play")} Start</button>`}</div>`);
   const q = id => box.querySelector(id);
@@ -1788,6 +1794,40 @@ function viewSettings(c) {
       <div class="kv"><span>Songs</span><span>${(catalog.tracks || []).length}</span></div>
       <div class="note">Phones find this computer on the same Wi‑Fi and ask for the PIN once. Away from home, use the Tailscale address. The PIN and key were made on this computer and never leave it except to devices you pair.</div></div>`));
     s.querySelector("#pinb").onclick = e => { const v = s.querySelector("#pinv"); const show = v.textContent.startsWith("•"); v.textContent = show ? local.pin : "••••••"; e.target.textContent = show ? "Hide" : "Show"; };
+  } else if (isOnline(host)) {
+    const me = account[host] || {};
+    s.querySelector("h3").lastChild.textContent = "Account";
+    const box = h(`<div><div class="kv"><span>Server</span><span><span class="ring2" style="background:${linked() ? "var(--green)" : "#8e8e93"}"></span> ${esc(host.replace(/^https?:\/\//, ""))}</span></div>
+      <div class="kv"><span>Signed in as</span><b>${esc(me.user || "—")}</b></div><div class="kv"><span>Email</span><span id="acc-email" class="dim">…</span></div><div class="kv"><span>Space</span><span id="acc-space" class="dim">…</span></div>
+      <div class="kv"><span>Signed-in devices</span><span id="acc-devs" class="dim">…</span></div>
+      <div class="btns" style="padding:8px 0 0"><button class="btn small primary" id="acc-up">${icon("plus")} Upload Songs…</button>${me.owner ? `<button class="btn small" id="acc-inv">${icon("head")} Invite Someone</button>` : ""}<button class="btn small hidden" id="acc-google"><b style="color:#4285f4">G</b> Link Google</button><button class="btn small hidden" id="acc-pass">Set a Password</button><button class="btn small" id="acc-others">Sign Out Other Devices</button><button class="btn small red" id="acc-out">Sign Out</button></div>
+      <input type="file" id="acc-file" multiple accept="audio/*,.flac,.m4a,.opus" class="hidden"><div class="note" id="acc-note">Your songs, playlists and history live on this server, so they're the same on every device you sign in on. Upload songs from here, or send them from the Mac app (Settings › Online).</div></div>`);
+    s.appendChild(box);
+    const q = id => box.querySelector(id), gb = n => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`;
+    onlineFetch(host, `/account/me?t=${tok()}`).then(r => {
+      account[host] = { user: r.user, owner: r.owner }; store.set("account", account);
+      q("#acc-space").textContent = r.quota ? `${gb(r.used)} of ${gb(r.quota)}` : `${gb(r.used)} used · ${gb(r.free)} free`;
+      q("#acc-devs").textContent = r.devices.length;
+      q("#acc-email").textContent = r.email || (r.google ? "Not linked" : "—");
+      q("#acc-google").classList.toggle("hidden", !(r.google && !r.email && googleHere()));
+      q("#acc-pass").classList.toggle("hidden", r.password);
+    }).catch(() => {});
+    q("#acc-google").onclick = () => googleStart(host, "", true).catch(e => toast(e.message));
+    q("#acc-pass").onclick = () => {
+      const b = sheet("setpass", `<h3>Set a Password <button class="x" data-close>Close</button></h3><div class="pad"><div class="dim" style="font-size:14px">Then you can also sign in with your name or email and this password, without Google.</div><input id="sp-new" type="password" placeholder="New password (8 or more characters)" autocomplete="new-password"><button class="btn primary" id="sp-go">Save</button><div id="sp-msg" class="dim" style="font-size:14px;min-height:18px"></div></div>`);
+      b.querySelector("#sp-go").onclick = () => onlineFetch(host, `/account/password?t=${tok()}`, { new: b.querySelector("#sp-new").value })
+        .then(() => { closeSheet(); toast("Password saved"); }).catch(e => b.querySelector("#sp-msg").textContent = e.message);
+    };
+    q("#acc-up").onclick = () => q("#acc-file").click();
+    q("#acc-file").onchange = e => uploadSongs(e.target.files, msg => { q("#acc-note").textContent = msg || "Done. New songs show up in a few seconds."; });
+    if (q("#acc-inv")) q("#acc-inv").onclick = () => onlineFetch(host, `/account/invite?t=${tok()}`, {}).then(r => {
+      const text = `Join my Musiplex: open ${host} (or type ${host.replace(/^https?:\/\//, "")} in the Musiplex app), tap "I have an invite code" and use ${r.code}. It works once, for 14 days.`;
+      sheet("invite", `<h3>Invite Someone <button class="x" data-close>Close</button></h3><div class="pad"><div class="dim" style="font-size:14px">Send them this. They get their own account, with their own music.</div><code style="user-select:all;font-size:20px;letter-spacing:.08em">${esc(r.code)}</code><button class="btn primary" id="inv-copy">${icon("copy")} Copy Message</button></div>`);
+      $("inv-copy").onclick = () => { (api && api.copy ? api.copy(text) : navigator.clipboard.writeText(text)); toast("Copied"); };
+    }).catch(e => toast(e.message));
+    q("#acc-others").onclick = () => onlineFetch(host, `/account/signout-others?t=${tok()}`, {}).then(() => { toast("Other devices signed out"); q("#acc-devs").textContent = "1"; }).catch(e => toast(e.message));
+    q("#acc-out").onclick = signOut;
+    if (!ONLINE_PAGE) { const b = h(`<div class="btns" style="padding:8px 0 0"><button class="btn small">Change Server</button></div>`); b.firstChild.onclick = () => openLink(); s.appendChild(b); }
   } else {
     s.appendChild(h(`<div><div class="kv"><span>Server</span><span><span class="ring2" style="background:${linked() ? "var(--green)" : "#8e8e93"}"></span> ${esc(linked() ? serverName : offline.active ? "Offline" : "Not connected")}</span></div><div class="kv"><span>Address</span><code>${esc(host || "—")}</code></div></div>`));
     const b = h(`<div class="btns" style="padding:8px 0 0"><button class="btn small">Change Server</button></div>`); b.firstChild.onclick = () => openLink(); s.appendChild(b);
@@ -1987,19 +2027,132 @@ function drawFound() {
   });
 }
 function openLink(text) {
+  if (isOnline(host) && !tokens[host]) return openSignIn(host);
   sheet("link", `<h3>Connection <button class="x" data-close>Close</button></h3><div class="pad"><div class="dim" style="font-size:14px">${esc(text || (authed ? `Connected to ${serverName}.` : "Pick your Musiplex server (Mac, Windows or Linux) on this Wi‑Fi, or type its address. Away from home, use its Tailscale address."))}</div>
-    <div class="found" id="found"></div><input id="host" placeholder="Address, e.g. 192.168.1.20 or 100.x.y.z" autocapitalize="off" inputmode="url">
+    <div class="found" id="found"></div><input id="host" placeholder="Address, e.g. 192.168.1.20, 100.x.y.z or music.example.com" autocapitalize="off" inputmode="url">
     <input id="pin" class="${wantPin ? "" : "hidden"}" placeholder="6‑digit PIN" inputmode="numeric" maxlength="6">
     <button class="btn primary" id="go">Connect</button><div id="msg" class="dim" style="font-size:14px;min-height:18px"></div>
     ${tokens[host] && !local ? `<button class="btn red" id="forget">Forget this server</button>` : ""}</div>`);
   $("host").value = host;
   drawFound();
-  $("go").onclick = () => { const hh = $("host").value.trim().replace(/^\w+:\/\//, "").replace(/[:/].*$/, ""); if (!hh) return setMsg("Type the server's address, or pick one above."); start(hh, $("pin").value.trim()); };
-  if ($("forget")) $("forget").onclick = () => { delete tokens[host]; store.set("tokens", tokens); stop(); host = ""; store.set("host", ""); closeSheet(); drawStatus(); };
+  $("go").onclick = () => {
+    const typed = $("host").value.trim();
+    const web = onlineAddress(typed);
+    if (web) { if (tokens[web]) start(web); else openSignIn(web); return; }
+    const hh = typed.replace(/^\w+:\/\//, "").replace(/[:/].*$/, ""); if (!hh) return setMsg("Type the server's address, or pick one above."); start(hh, $("pin").value.trim());
+  };
+  if ($("forget")) $("forget").onclick = () => { if (isOnline(host)) return signOut(); delete tokens[host]; store.set("tokens", tokens); stop(); host = ""; store.set("host", ""); closeSheet(); drawStatus(); };
   if (wantPin) setTimeout(() => $("pin").focus(), 350);
 }
+// A typed name like music.example.com (or https://…) is a Musiplex Online server; plain IPs are home servers.
+function onlineAddress(typed) {
+  const t = (typed || "").trim();
+  if (!t) return "";
+  if (/^https?:\/\//i.test(t)) { try { return new URL(t).origin; } catch { return ""; } }
+  const name = t.replace(/[/?#].*$/, "");
+  if (/^[\d.]+(:\d+)?$/.test(name) || /^\[?[0-9a-f:]+\]?$/i.test(name) || /\.local$/i.test(name) || !/[a-z]/i.test(name) || !name.includes(".")) return "";
+  try { return new URL("https://" + name).origin; } catch { return ""; }
+}
+function onlineFetch(origin, path, body, method) {
+  return fetch(origin + path, body === undefined && method !== "POST" ? { cache: "no-store" } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) })
+    .then(async r => { let j = {}; try { j = await r.json(); } catch {} if (!r.ok) throw new Error(j.error || (r.status === 401 ? "Signed out" : `The server answered ${r.status}`)); return j; });
+}
+// Continue with Google: this page (or the Android app, through the phone's browser) goes to the
+// server, which checks the Google account; the one-time code that comes back only works with the
+// secret kept here (PKCE), so nobody else can use it.
+const googleHere = () => ONLINE_PAGE || !!(bridge && bridge.openUrl);
+const myDevice = () => ANDROID ? deviceName : (navigator.userAgent.match(/\((?:Windows|Macintosh|X11|Linux|iPhone|iPad)[^;)]*/) || ["A browser"])[0].replace("(", "");
+const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+async function googleStart(origin, invite, link) {
+  if (!(window.crypto && crypto.subtle)) throw new Error("This browser can't do Google sign-in. Use your password.");
+  const verifier = b64u(crypto.getRandomValues(new Uint8Array(32)));
+  const cc = b64u(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
+  const r = await onlineFetch(origin, `/account/google/begin${link ? `?t=${encodeURIComponent(tokens[origin] || "")}` : ""}`,
+    { app: ONLINE_PAGE ? "web" : "android", cc, device: myDevice(), invite: invite || undefined, link: !!link });
+  store.set("googleTrip", { origin, verifier, invite: !!invite });
+  if (ONLINE_PAGE) location.href = r.url; else bridge.openUrl(r.url);
+}
+async function googleBack(code, error, linked) {
+  const trip = store.get("googleTrip", null), origin = trip && trip.origin;
+  if (!trip) return;              // only answers a sign-in started here, never a link from elsewhere
+  store.set("googleTrip", null);
+  if (linked) { toast("Google is linked. You can use Continue with Google on any device."); return; }
+  if (error) return tokens[origin] ? toast(error) : openSignIn(origin, trip && trip.invite, error);
+  if (!code) return;
+  try { signedIn(origin, await onlineFetch(origin, "/account/exchange", { code, verifier: trip.verifier }), false); }
+  catch (e) { openSignIn(origin, false, e.message); }
+}
+window.googleBack = googleBack;      // the Android app calls this when the browser comes back
+function signedIn(origin, r, isNew) {
+  tokens[origin] = r.token; store.set("tokens", tokens);
+  account[origin] = { user: r.user, owner: r.owner }; store.set("account", account);
+  closeSheet(); start(origin); toast(isNew ? `Welcome, ${r.user}` : `Signed in as ${r.user}`); setTimeout(maybeTour, 900);
+}
+function openSignIn(origin, invite, message) {
+  origin = origin || host;
+  const name = origin.replace(/^https?:\/\//, "");
+  const box = sheet("signin", `<h3>${invite ? "Create Account" : "Sign In"} ${ONLINE_PAGE && !tokens[origin] ? "" : `<button class="x" data-close>Close</button>`}</h3><div class="pad">
+    <div class="dim" style="font-size:14px">${invite ? `Make your account on <b>${esc(name)}</b> with the invite code you were sent. Your music, playlists and history are yours alone.` : `Sign in to <b>${esc(name)}</b> to find your music on this ${myWord}. Use the same name and password on all your devices.`}</div>
+    ${invite ? `<input id="si-inv" placeholder="Invite code, e.g. 1A2B-3C4D-5E6F" autocapitalize="characters" autocomplete="off">` : ""}
+    <button class="btn hidden" id="si-google" style="background:#fff;color:#1f1f1f;font-weight:600"><b style="color:#4285f4">G</b>&nbsp; Continue with Google</button>
+    <input id="si-user" placeholder="${invite ? "Pick a name" : "Name or email"}" autocapitalize="off" autocomplete="username" spellcheck="false">
+    <input id="si-pass" type="password" placeholder="Password${invite ? " (8 or more characters)" : ""}" autocomplete="${invite ? "new-password" : "current-password"}">
+    <button class="btn primary" id="si-go">${invite ? "Create Account" : "Sign In"}</button><div id="si-msg" class="dim" style="font-size:14px;min-height:18px">${esc(message || "")}</div>
+    <button class="btn" id="si-other">${invite ? "I already have an account" : "I have an invite code"}</button>
+    ${ONLINE_PAGE ? "" : `<button class="btn" id="si-home">Use a home server instead</button>`}</div>`);
+  const q = id => box.querySelector(id);
+  q("#si-other").onclick = () => openSignIn(origin, !invite);
+  if (googleHere()) onlineFetch(origin, "/account/options").then(o => {
+    if (!o.google) return;
+    const g = q("#si-google"); g.classList.remove("hidden");
+    g.onclick = async () => {
+      const code = invite ? q("#si-inv").value.trim() : "";
+      if (invite && !code) return q("#si-msg").textContent = "Type your invite code first.";
+      g.disabled = true; q("#si-msg").textContent = "Opening Google…";
+      try { await googleStart(origin, code); if (!ONLINE_PAGE) { g.disabled = false; q("#si-msg").textContent = "Finish in the browser, then come back here."; } }
+      catch (e) { q("#si-msg").textContent = e.message; g.disabled = false; }
+    };
+  }).catch(() => {});
+  if (q("#si-home")) q("#si-home").onclick = () => { closeSheet(); openLink(); };
+  const go = async () => {
+    const user = q("#si-user").value.trim(), password = q("#si-pass").value;
+    if (!user || !password) return q("#si-msg").textContent = invite ? "Pick a name and a password." : "Type your name or email, and your password.";
+    const b = q("#si-go"); b.disabled = true; q("#si-msg").textContent = invite ? "Making your account…" : "Signing in…";
+    try {
+      signedIn(origin, await onlineFetch(origin, invite ? "/account/signup" : "/account/login", { user, password, invite: invite ? q("#si-inv").value : undefined, device: myDevice() }), invite);
+    } catch (e) { q("#si-msg").textContent = e.message || "Couldn't reach it. Check your internet."; b.disabled = false; }
+  };
+  q("#si-go").onclick = go;
+  q("#si-pass").onkeydown = e => { if (e.key === "Enter") go(); };
+  setTimeout(() => q(invite ? "#si-inv" : "#si-user").focus(), 350);
+}
+async function signOut() {
+  const origin = host;
+  try { await onlineFetch(origin, `/account/logout?t=${encodeURIComponent(tokens[origin] || "")}`, {}); } catch {}
+  delete tokens[origin]; store.set("tokens", tokens); delete account[origin]; store.set("account", account);
+  stop(); catalog = { tracks: [], albums: [], playlists: [], history: [] }; store.set("catalog", catalog); indexCatalog();
+  if (!ONLINE_PAGE) { host = ""; store.set("host", ""); }
+  render(); drawPlayer(); openSignIn(origin);
+}
+// Songs from this device into your online library (Settings › Account › Upload Songs).
+function uploadSongs(files, done) {
+  const list = [...files].filter(f => /\.(mp3|m4a|mp4|aac|wav|aif|aiff|flac|ogg|opus|caf)$/i.test(f.name));
+  if (!list.length) return toast("Pick music files (MP3, M4A, FLAC, WAV…)");
+  let i = 0, ok = 0;
+  const next = () => {
+    if (i >= list.length) { toast(`Uploaded ${ok} of ${list.length} song${list.length === 1 ? "" : "s"}`); return done && done(); }
+    const f = list[i++], x = new XMLHttpRequest();
+    const path = (f.webkitRelativePath || f.name).split("/").slice(-4).join("/");
+    x.open("POST", `${base()}/library/add?t=${tok()}&path=${encodeURIComponent(path)}`);
+    x.upload.onprogress = e => done && done(`Uploading ${i} of ${list.length} · ${Math.round(100 * e.loaded / (e.total || 1))}%`);
+    x.onload = () => { if (x.status === 200) ok++; else if (x.status === 507) { let m = "Out of space"; try { m = JSON.parse(x.responseText).error || m; } catch {} toast(m); i = list.length; } next(); };
+    x.onerror = () => next();
+    x.send(f);
+  };
+  next();
+}
 function drawStatus() {
-  const label = authed ? serverName : wantPin ? "Enter PIN" : offline.active ? "Offline" : host ? "Connecting…" : "Searching…";
+  const label = authed ? (isOnline(host) && account[host] ? `${serverName} · ${account[host].user}` : serverName) : (isOnline(host) && !tokens[host]) ? "Sign in" : wantPin ? "Enter PIN" : offline.active ? "Offline" : host ? "Connecting…" : "Searching…";
   document.querySelectorAll(".statuslabel").forEach(e => e.textContent = label);
   document.querySelectorAll(".statusdot").forEach(e => e.classList.toggle("on", authed));
 }
@@ -2781,6 +2934,8 @@ function tourPages() {
   if (ANDROID) P.push({ ic: "menu", t: "The menu", isNew: true, d: "The tabs moved into a menu: tap ☰ at the top left.", p: ["Library: Songs, Albums, Playlists, Offline and History.", "Tools: Sound, Focus and Calendar.", "Settings → Updates gets new versions of Musiplex."] });
   if (ANDROID) P.push({ ic: "down", t: "Take it offline", d: "Tap the arrow next to a song, album or playlist to keep it on this phone.",
     p: ["Offline, in the menu, shows what's here and plays without your server.", "Sync downloads every song you don't have yet.", "Controls are on the lock screen, in the notification and in the Musiplex widgets."] });
+  if (ANDROID || ONLINE_PAGE) P.push({ ic: "globe", t: "Musiplex Online", isNew: true, d: ONLINE_PAGE ? "This is your own Musiplex server online: your music, playlists and history, from anywhere." : "Have your own server online? Type its address in the connection sheet and sign in.",
+    p: ["Sign in with the same name and password on all your devices.", "Settings › Account › Upload Songs adds music from this device.", "Got an invite code? Tap \"I have an invite code\" to make your own account."] });
   if (ANDROID) P.push({ ic: "float", t: "Floaters", d: "Put songs in Music › Floaters, share them to Musiplex, or download them in the Browser.",
     p: ["On Wi-Fi they're sent to your server and join your library on every device.", "They stay on this phone for offline.", "Floaters, in the menu, shows what's on its way and the Floating songs."] });
   if (win) P.push({ ic: "expand", t: "The notch", d: "Rest your pointer at the top of the screen to open a slim bar with small tools:",
@@ -2808,7 +2963,7 @@ function openTour() {
       <div class="btns">${i ? `<button class="btn" id="tback">Back</button>` : ""}<button class="btn primary" id="tnext">${last ? "Done" : "Next"}</button></div>`);
     box.scrollTop = 0;
     if (i) box.querySelector("#tback").onclick = () => { i--; draw(); };
-    box.querySelector("#tnext").onclick = () => { if (last) { closeSheet(); if (!host && !local) openLink(); } else { i++; draw(); } };
+    box.querySelector("#tnext").onclick = () => { if (last) { closeSheet(); if (ONLINE_PAGE && !tokens[host]) openSignIn(host); else if (!host && !local) openLink(); } else { i++; draw(); } };
   };
   draw();
 }
@@ -2827,6 +2982,16 @@ addEventListener("resize", () => { if (wide() !== wasWide) { wasWide = wide(); i
 window.addEventListener("pywebviewready", () => { api = window.pywebview.api; if (MODE === "full") build(); });
 async function boot() {
   build();
+  if (ONLINE_PAGE) {
+    const back = new URLSearchParams(location.hash.slice(1));
+    if (back.has("google") || back.has("google-error") || back.has("google-linked")) {
+      history.replaceState(null, "", location.pathname);       // the one-time code leaves the address bar
+      if (tokens[host]) start(host);
+      return googleBack(back.get("google"), back.get("google-error"), back.has("google-linked"));
+    }
+    if (tokens[host]) { start(host); maybeTour(); } else openSignIn(host);   // the tour comes after signing in
+    return;
+  }
   if (SERVED) {
     host = location.hostname;
     try {
@@ -2844,7 +3009,7 @@ async function boot() {
   if (host) start(host); else setTimeout(() => { if (!host && sheetName !== "tour") openLink(); }, 1500);
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && focusPaint) focusPaint(); });
-document.addEventListener("visibilitychange", () => { if (!document.hidden && !authed && host && !wantPin) start(host); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && !authed && host && !wantPin && sheetName !== "signin" && (!isOnline(host) || tokens[host])) start(host); });
 boot();
 </script>
 </body></html>

@@ -58,6 +58,8 @@ final class AppModel {
     let browser = Browser()
     /// A Linux (or other) Musiplex server whose Floaters are copied here.
     let linked = LinkedServer()
+    /// Musiplex Online: your always-on server; this Mac sends it your library.
+    let online = OnlineSync()
     /// Workload's school tasks (from the linked Linux server), for the notch calendar.
     @ObservationIgnored lazy var workload = WorkloadTasks(linked: linked)
     let spotify = SpotifyLink()
@@ -185,6 +187,8 @@ final class AppModel {
             self.remote.start()
             USBLink.shared.start()
             if self.linked.isLinked { self.linked.start() }
+            self.online.songs = { [weak self] in self?.library.onlineSongs() ?? [] }
+            self.online.start()
             // Workload: this Mac keeps tasks (and checks Toddle) when it's the hub; Workload on
             // this Mac asks /local/workload where to sync. Refreshed as the link changes.
             TaskHub.shared.startToddle()

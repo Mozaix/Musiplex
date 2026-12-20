@@ -174,6 +174,7 @@ struct PhoneSidebar: View {
         case .connecting: "Connecting…"
         case .searching: "Searching…"
         case .needsPIN: "Tap to enter the PIN"
+        case .signIn: "Tap to sign in"
         case .offline: "Tap to connect"
         }
     }

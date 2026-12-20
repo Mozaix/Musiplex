@@ -12,7 +12,7 @@ final class PhoneModel {
 
     /// wifi = home network or Tailscale (streams audio); nearby = Bluetooth /
     /// peer-to-peer (control + downloads, downloaded songs only for audio).
-    enum Link: Equatable { case searching, connecting, needsPIN, wifi, nearby, offline }
+    enum Link: Equatable { case searching, connecting, needsPIN, signIn, wifi, nearby, offline }
 
     private(set) var link: Link = .searching {
         didSet { if link != oldValue { updateRadios() } }
@@ -34,6 +34,13 @@ final class PhoneModel {
     var remoteHost = UserDefaults.standard.string(forKey: "remoteHost") ?? "" {
         didSet { UserDefaults.standard.set(remoteHost, forKey: "remoteHost") }
     }
+
+    /// Musiplex Online: signed in to an always-on server, used instead of the Mac (see PhoneOnline.swift).
+    private(set) var online = OnlineAccount.load()
+    var isOnline: Bool { online != nil }
+    @ObservationIgnored private var onlineToken = OnlineKey.read()
+    /// The key for the server in use: the online sign-in, or the Mac's pairing key.
+    private var activeToken: String? { isOnline ? onlineToken : token }
 
     let deviceID: String
     let kind = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
@@ -290,6 +297,7 @@ final class PhoneModel {
     /// The link friends open (through the Mac, on the home network).
     func jamLink(_ code: String) -> String? {
         guard isLinked, link == .wifi, let host else { return nil }
+        if isOnline { return "\(host)/jam?c=\(code)" }
         return "http://\(host):\(Net.httpPort)/jam?c=\(code)"
     }
 
@@ -332,7 +340,11 @@ final class PhoneModel {
     }
 
     private func remoteURL(_ path: String) -> URL? {
-        guard let host, let token else { return nil }
+        guard let host, let token = activeToken else { return nil }
+        if host.hasPrefix("http"), var comps = URLComponents(string: host + "/" + path) {     // online
+            comps.queryItems = (comps.queryItems ?? []) + [URLQueryItem(name: "t", value: token)]
+            return comps.url
+        }
         var comps = URLComponents()
         comps.scheme = "http"
         comps.host = host
@@ -380,6 +392,18 @@ final class PhoneModel {
     func reconnect() {
         guard link != .wifi, link != .needsPIN, !probing else { return }
         guard socket == nil else { return }
+        if let online {
+            guard onlineToken != nil else { link = .signIn; return }
+            probing = true
+            if link != .signIn { link = .connecting }
+            Task {
+                let up = await Self.ping(online.origin)
+                probing = false
+                guard self.online == online else { return }
+                if up { open(online.origin) } else { link = .offline; retryLater() }
+            }
+            return
+        }
         // Test switch (launch with `-nearbyOnly YES`): skip Wi‑Fi to exercise Bluetooth.
         if UserDefaults.standard.bool(forKey: "nearbyOnly") {
             if link != .nearby { link = .connecting }
@@ -450,7 +474,7 @@ final class PhoneModel {
 
     nonisolated private static func ping(_ host: String) async -> Bool {
         let bracketed = host.contains(":") ? "[\(host)]" : host
-        guard let url = URL(string: "http://\(bracketed):\(Net.httpPort)/ping") else { return false }
+        guard let url = URL(string: host.hasPrefix("http") ? host + "/ping" : "http://\(bracketed):\(Net.httpPort)/ping") else { return false }
         var request = URLRequest(url: url, timeoutInterval: 6)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         guard let (data, _) = try? await URLSession.shared.data(for: request) else { return false }
@@ -459,7 +483,9 @@ final class PhoneModel {
 
     private func open(_ host: String) {
         socket?.cancel()
-        guard let url = URL(string: "ws://\(host):\(Net.wsPort)") else { return }
+        let address = host.hasPrefix("http") ? host.replacingOccurrences(of: "http", with: "ws", options: .anchored) + "/ws"
+                                             : "ws://\(host):\(Net.wsPort)"
+        guard let url = URL(string: address) else { return }
         if viaNearby {
             // Upgrading from Bluetooth to Wi‑Fi.
             abandonNearbyDownloads()
@@ -609,15 +635,15 @@ final class PhoneModel {
 
     private func hello(pin: String?) {
         // seq = 1 tells the Mac this device wants a Bluetooth standby link.
-        transmit(Message(type: "hello", token: token, pin: pin, name: UIDevice.current.name, deviceID: deviceID, kind: kind,
-                         seq: bluetoothBackup ? 1 : 0))
+        transmit(Message(type: "hello", token: activeToken, pin: isOnline ? nil : pin, name: UIDevice.current.name, deviceID: deviceID, kind: kind,
+                         seq: bluetoothBackup && !isOnline ? 1 : 0))
     }
 
     /// Bluetooth / peer-to-peer scanning only while it can help: not connected
     /// yet, or keeping a standby link. On Wi‑Fi without standby it's off, so it
     /// can't interfere with streaming.
     private func updateRadios() {
-        nearby.setBrowsing(link != .wifi || bluetoothBackup)
+        nearby.setBrowsing(!isOnline && (link != .wifi || bluetoothBackup))
     }
 
     func submit(pin: String) {
@@ -665,10 +691,12 @@ final class PhoneModel {
     private func handle(_ m: Message) {
         switch m.type {
         case "welcome":
-            token = m.token
-            UserDefaults.standard.set(m.token, forKey: "token")
-            if !viaNearby, host != USBLink.host { UserDefaults.standard.set(host, forKey: "lastHost") }
-            if let hosts = m.hosts, !hosts.isEmpty {
+            if !isOnline {
+                token = m.token
+                UserDefaults.standard.set(m.token, forKey: "token")
+                if !viaNearby, host != USBLink.host { UserDefaults.standard.set(host, forKey: "lastHost") }
+            }
+            if !isOnline, let hosts = m.hosts, !hosts.isEmpty {
                 UserDefaults.standard.set(hosts, forKey: "autoHosts")
                 tailscaleHosts = hosts
             }
@@ -685,6 +713,8 @@ final class PhoneModel {
             if !viaNearby { floaters.retry(); floaters.scan() }
             if viaNearby {
                 retryLater()
+            } else if isOnline {
+                nearby.disconnect()
             } else if bluetoothBackup {
                 if nearby.isConnected {
                     sendNearby(Message(type: "hello", token: token, name: UIDevice.current.name,
@@ -700,7 +730,15 @@ final class PhoneModel {
         case "taste":
             if let text = m.text { recommender.merge(Data(text.utf8)) }
         case "denied":
-            link = .needsPIN
+            if isOnline {
+                socket?.cancel()
+                socket = nil
+                onlineToken = nil
+                OnlineKey.write(nil)
+                link = .signIn
+            } else {
+                link = .needsPIN
+            }
         case "state":
             if isLinked, let state = m.state { session.follow(state) }
         case "tick":
@@ -746,9 +784,65 @@ final class PhoneModel {
         link = .offline
         publish()
         if active {
-            nearby.connect()
+            if !isOnline { nearby.connect() }
             retryLater()
         }
+    }
+
+    // MARK: Musiplex Online
+
+    /// Signs in (or makes an account with an invite) and switches to the online server.
+    func signIn(address: String, user: String, password: String, invite: String?) async -> String? {
+        guard let origin = OnlineAccount.origin(from: address) else { return "Type the server's address, like music.example.com." }
+        return finishSignIn(await OnlineAccount.signIn(origin: origin, user: user.trimmingCharacters(in: .whitespaces), password: password,
+                                                       invite: invite?.trimmingCharacters(in: .whitespaces), device: UIDevice.current.name))
+    }
+
+    /// Continue with Google (`open` is the sign-in sheet; see OnlineAccount.signInWithGoogle).
+    func signInWithGoogle(address: String, invite: String?, open: (URL) async throws -> URL) async -> String? {
+        guard let origin = OnlineAccount.origin(from: address) else { return "Type the server's address, like music.example.com." }
+        return finishSignIn(await OnlineAccount.signInWithGoogle(origin: origin, invite: invite?.trimmingCharacters(in: .whitespaces),
+                                                                 device: UIDevice.current.name, open: open))
+    }
+
+    private func finishSignIn(_ result: Result<(String, OnlineAccount), OnlineError>) -> String? {
+        switch result {
+        case .failure(let e):
+            return e.message
+        case .success(let (key, account)):
+            switchServer {
+                onlineToken = key
+                OnlineKey.write(key)
+                online = account
+                OnlineAccount.save(account)
+            }
+            return nil
+        }
+    }
+
+    /// Signs this device out of Musiplex Online and goes back to looking for your Mac.
+    func signOut() {
+        if let online, let onlineToken {
+            Task { await OnlineAccount.signOut(origin: online.origin, token: onlineToken) }
+        }
+        switchServer {
+            onlineToken = nil
+            OnlineKey.write(nil)
+            online = nil
+            OnlineAccount.save(nil)
+        }
+    }
+
+    private func switchServer(_ change: () -> Void) {
+        socket?.cancel()
+        socket = nil
+        if viaNearby { nearby.disconnect(); viaNearby = false }
+        session.detach()
+        change()
+        host = nil
+        link = .searching
+        publish()
+        reconnect()
     }
 
     private func fetchCatalog() {

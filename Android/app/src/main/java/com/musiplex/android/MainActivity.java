@@ -195,9 +195,20 @@ public class MainActivity extends Activity {
         return true;
     }
 
+    private static String quoted(String s) { return s == null ? "null" : JSONObject.quote(s); }
+
     /** Widgets and long-press shortcuts open the app with an action (surprise, continue, …). */
     private void handle(Intent intent) {
         if (shared(intent)) return;
+        Uri back = intent == null ? null : intent.getData();
+        if (back != null && "musiplex".equals(back.getScheme()) && "signin".equals(back.getHost())) {
+            // Musiplex Online: the browser is done with Google. The code only works with the
+            // secret the page kept, so a link from anywhere else does nothing.
+            js("window.googleBack && window.googleBack(" + quoted(back.getQueryParameter("code")) + "," + quoted(back.getQueryParameter("error"))
+                    + "," + (back.getQueryParameter("linked") != null) + ")");
+            intent.setData(null);
+            return;
+        }
         String action = intent == null ? null : intent.getStringExtra("action");
         if (action != null && !action.equals("open")) {
             String value = intent.getStringExtra("value");

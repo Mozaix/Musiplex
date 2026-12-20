@@ -1,4 +1,5 @@
 import AppKit
+import AuthenticationServices
 import SwiftUI
 
 /// Settings: playlist version history, remote access (Tailscale) and power.
@@ -22,6 +23,7 @@ struct SettingsView: View {
             LastFMCard()
             TasteCard()
             FloatingCard()
+            OnlineCard()
             LinkedServerCard()
             WorkloadCard()
             UpdatesCard()
@@ -533,6 +535,85 @@ struct LinkedServerCard: View {
                     Text(linked.status + (linked.lastCheck.map { " · \($0.formatted(date: .omitted, time: .shortened))" } ?? ""))
                         .font(.caption).foregroundStyle(Theme.dim)
                 }
+            }
+        }
+    }
+}
+
+/// Musiplex Online: sign in to your always-on server and send it your library.
+struct OnlineCard: View {
+    @Environment(AppModel.self) private var model
+    @State private var address = OnlineAccount.load()?.origin ?? ""
+    @State private var user = OnlineAccount.load()?.user ?? ""
+    @State private var password = ""
+    @State private var error: String?
+    @State private var busy = false
+    @State private var googleOn = false
+    @Environment(\.webAuthenticationSession) private var webAuth
+
+    var body: some View {
+        @Bindable var online = model.online
+        SettingsCard(title: "Musiplex Online", symbol: "globe") {
+            VStack(alignment: .leading, spacing: 10) {
+                if let account = online.account {
+                    HStack {
+                        Circle().fill(Color.green).frame(width: 8, height: 8)
+                        Text("Signed in to \(account.name) as \(account.user)").font(.callout.weight(.semibold))
+                        Spacer()
+                        if online.running {
+                            Button("Stop") { online.stop() }
+                        } else {
+                            Button("Send My Library") { Task { await online.send() } }
+                        }
+                        Button("Sign Out") { online.signOut() }
+                    }
+                    if online.running, online.toSend > 0 {
+                        ProgressView(value: Double(online.sent), total: Double(online.toSend))
+                    }
+                    if !online.status.isEmpty {
+                        Text(online.status).font(.caption).foregroundStyle(Theme.dim).lineLimit(2)
+                    }
+                    Toggle("Keep sending new songs", isOn: $online.keepSending)
+                    Text("Your songs go to the server so your phones and browsers have them without this Mac, from anywhere. Songs already there are skipped\(online.lastRun.map { " · last checked \($0.formatted(date: .abbreviated, time: .shortened))" } ?? ""). Playlists and history there are your online account's own.")
+                        .font(.caption).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("Have your own Musiplex server online (Linux/cloud in the download)? Sign in to send it your library, so your music is there from anywhere, even when this Mac is off.")
+                        .font(.callout).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        TextField("Server, e.g. music.example.com", text: $address).textFieldStyle(.roundedBorder)
+                        TextField("Name or email", text: $user).textFieldStyle(.roundedBorder).frame(width: 140)
+                        SecureField("Password", text: $password).textFieldStyle(.roundedBorder).frame(width: 140)
+                        Button("Sign In") {
+                            busy = true
+                            Task {
+                                error = await online.signIn(address: address, user: user, password: password)
+                                busy = false
+                                if error == nil { password = "" }
+                            }
+                        }
+                        .disabled(busy || address.isEmpty || user.isEmpty || password.isEmpty)
+                    }
+                    if googleOn {
+                        Button {
+                            busy = true
+                            Task {
+                                error = await online.signInWithGoogle(address: address) { url in
+                                    try await webAuth.authenticate(using: url, callbackURLScheme: "musiplex")
+                                }
+                                busy = false
+                            }
+                        } label: {
+                            Label("Continue with Google", systemImage: "g.circle.fill")
+                        }
+                        .disabled(busy)
+                    }
+                    if let error, !error.isEmpty { Text(error).font(.caption).foregroundStyle(.red) }
+                }
+            }
+            .task(id: address) {
+                googleOn = false
+                try? await Task.sleep(for: .milliseconds(600))
+                if let origin = OnlineAccount.origin(from: address) { googleOn = await OnlineAccount.googleOn(origin: origin) }
             }
         }
     }
