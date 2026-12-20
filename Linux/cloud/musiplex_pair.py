@@ -55,6 +55,22 @@ def lan_ip() -> str | None:
         return None
 
 
+def lan_url(ip: str | None, port) -> str | None:
+    return f"https://{ip}:{int(port)}" if ip and port else None
+
+
+def good_lan_url(url) -> bool:
+    """An address the other server may tell us it has moved to: https on a home-network address."""
+    import re
+    m = re.fullmatch(r"(https|http)://(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})", str(url or ""))
+    if not m or (m.group(1) == "http" and not TEST) or not 0 < int(m.group(3)) < 65536:
+        return False
+    try:
+        return ipaddress.IPv4Address(m.group(2)).is_private
+    except ValueError:
+        return False
+
+
 def make_code(ip: str, port: int, secret: bytes) -> str:
     raw = ipaddress.IPv4Address(ip).packed + port.to_bytes(2, "big") + secret
     text = base64.b32encode(raw).decode().rstrip("=")
@@ -138,6 +154,22 @@ class Node:
         p = self.db.get("peer")
         return p if p and p.get("url") and p.get("secret") else None
 
+    def own_url(self) -> str | None:
+        """How the other server reaches this one at home right now (it changes with the Wi‑Fi)."""
+        port = self.db.get("https_port") if self.backup else self.db.get("lan_port")
+        return lan_url(lan_ip(), port)
+
+    def moved(self, url) -> bool:
+        """The other server says it's at a new home-network address (a new Wi‑Fi, or a new
+        address from the router): use that from now on."""
+        peer = self.peer
+        if not peer or not good_lan_url(url) or url == peer["url"]:
+            return False
+        peer["url"] = url
+        self.save()
+        print(f"The other server is now at {url}.", flush=True)
+        return True
+
     @property
     def tls(self) -> tuple[Path, Path]:
         return self.dir / "tls" / "cert.pem", self.dir / "tls" / "key.pem"
@@ -186,6 +218,7 @@ class Pair:
         self.cert_seen = ""
         self.last_ok = 0.0
         self.last_error = ""
+        self.via_public = False         # the home address didn't answer last time: try the public one
 
     # ---- what's here
 
@@ -247,6 +280,7 @@ class Pair:
         self.node.load()
         peer = self.node.peer
         if peer and self.allowed(request, peer["secret"]):
+            self.node.moved(request.headers.get("X-Musiplex-Pair-Url"))
             return None
         if (wait := await self.cloud.slow_down(request)):
             return web.json_response({"error": wait}, status=429)
@@ -294,7 +328,7 @@ class Pair:
         files, gone = await asyncio.get_running_loop().run_in_executor(None, self.local)
         ready = now_ns() - SETTLE_NS
         return web.json_response({"files": {r: v for r, v in files.items() if v[0] < ready}, "gone": gone,
-                                  "free": shutil.disk_usage(self.data).free})
+                                  "free": shutil.disk_usage(self.data).free, "url": self.node.own_url()})
 
     async def file(self, request):
         if (no := await self.guard(request)):
@@ -344,9 +378,15 @@ class Pair:
     async def ask(self, path: str, **kw):
         peer = self.node.peer
         assert peer and self.http
-        url = peer["url"] + path
+        # At home first; when that doesn't answer (it moved to another Wi‑Fi or address), its
+        # address on the internet, through the router. Whichever works tells us its new home address.
+        base = peer.get("public") if self.via_public and peer.get("public") else peer["url"]
+        url = base.rstrip("/") + path
         extra = {} if url.startswith("http://") else {"ssl": client_ssl(), "server_hostname": peer["domain"]}
-        return self.http.get(url, headers={"X-Musiplex-Pair": peer["secret"]}, **extra, **kw)
+        headers = {"X-Musiplex-Pair": peer["secret"]}
+        if (mine := self.node.own_url()):
+            headers["X-Musiplex-Pair-Url"] = mine
+        return self.http.get(url, headers=headers, **extra, **kw)
 
     async def fetch(self, rel: str, mtime: int, size: int) -> bool | None:
         """True: copied. None: it was the same as ours (only the time differed). False: didn't work."""
@@ -383,6 +423,7 @@ class Pair:
             if r.status != 200:
                 raise RuntimeError(f"the other server said {r.status}")
             theirs = await r.json()
+        self.node.moved(theirs.get("url"))
         files, gone = await asyncio.get_running_loop().run_in_executor(None, self.local)
         touched: set[str] = set()
         changed = False
@@ -444,6 +485,24 @@ class Pair:
         self.cert_seen = cert
         return True
 
+    def write_status(self):
+        """For the Musiplex Server app on Linux (it can't read the data folder): main or backup, and
+        whether the other server answers. Nothing secret."""
+        folder = os.environ.get("MUSIPLEX_STATUS_DIR")
+        if not folder:
+            return
+        peer = self.node.peer
+        status = {"role": "backup" if self.node.backup else "main", "paired": bool(peer),
+                  "other": peer.get("public") if peer else None, "otherHome": peer.get("url") if peer else None,
+                  "lastSync": self.last_ok or None, "problem": self.last_error or None, "at": time.time()}
+        try:
+            tmp = Path(folder) / "pair.json.tmp"
+            tmp.write_text(json.dumps(status))
+            os.chmod(tmp, 0o644)
+            tmp.replace(Path(folder) / "pair.json")
+        except OSError:
+            pass
+
     async def loop(self):
         last_cert = 0.0
         while True:
@@ -459,8 +518,11 @@ class Pair:
                             self.cloud.backends.pop(name, None)
                             await b.stop()
                     self.last_ok, self.last_error = time.time(), ""
+                    self.via_public = False
                 except Exception as e:                          # the other one is off or away: try again soon
                     self.last_error = f"Can't reach the other server ({type(e).__name__})."
+                    self.via_public = not self.via_public       # next time, the other way
+            self.write_status()
             await asyncio.sleep(EVERY)
 
     # ---- the backup's own HTTPS
@@ -514,6 +576,7 @@ def pair_command(data: Path, port: int | None, ip: str | None):
             port = 443
     secret = secrets.token_bytes(10)
     node.db["pairing"] = {"secret": secret.hex(), "until": time.time() + 3600}
+    node.db["lan_port"] = port
     node.save()
     print("Pairing code for your backup server (works for an hour):\n")
     print("   " + make_code(ip, port, secret) + "\n")
@@ -521,11 +584,13 @@ def pair_command(data: Path, port: int | None, ip: str | None):
     print("\"a backup for my first server\", then type this code.")
 
 
-async def certificate_name(ip: str, port: int) -> str:
-    """The name on the main server's certificate (a real one, from a public authority)."""
+async def certificate_name(ip: str, port: int, domain: str | None = None) -> str:
+    """The name on the main server's certificate (a real one, from a public authority). Caddy only
+    answers a connection that names the address, so give it when it's known (the setup knows it)."""
     loose = client_ssl()
-    loose.check_hostname = False                 # the name isn't known yet: that's what this finds out
-    reader, writer = await asyncio.wait_for(asyncio.open_connection(ip, port, ssl=loose), 15)
+    loose.check_hostname = False                 # checked below, against what the setup was told
+    reader, writer = await asyncio.wait_for(
+        asyncio.open_connection(ip, port, ssl=loose, server_hostname=domain or None), 15)
     try:
         cert = writer.get_extra_info("peercert") or {}
     finally:
@@ -536,7 +601,8 @@ async def certificate_name(ip: str, port: int) -> str:
     return names[0]
 
 
-async def join_async(data: Path, code: str, url: str, port: int, https_port: int, confirm) -> str:
+async def join_async(data: Path, code: str, url: str, port: int, https_port: int, confirm,
+                     domain: str | None = None) -> str:
     ip, main_port, once = read_code(code)
     secret = secrets.token_urlsafe(48)
     node = Node(data)
@@ -545,7 +611,12 @@ async def join_async(data: Path, code: str, url: str, port: int, https_port: int
         main_url = os.environ["MUSIPLEX_PAIR_MAIN"]
     extra: dict = {}
     if main_url.startswith("https://"):
-        domain = await certificate_name(ip, main_port)
+        try:
+            domain = await certificate_name(ip, main_port, domain)
+        except ssl.SSLError as e:
+            raise SystemExit(f"The main server at {ip} answered, but not with the certificate for "
+                             f"{domain or 'your address'} ({e.reason or e}). Is this the same address it uses "
+                             "(the DuckDNS name), and has it got its certificate (its router forwards 80 and 443)?")
         if not confirm(domain):
             raise SystemExit("Stopped. Nothing was changed.")
         extra = {"ssl": client_ssl(), "server_hostname": domain}    # from here on, only that name
@@ -564,9 +635,17 @@ async def join_async(data: Path, code: str, url: str, port: int, https_port: int
     return public
 
 
-def join_command(data: Path, code: str, url: str | None, port: int, https_port: int, yes: bool = False):
+def join_command(data: Path, code: str, url: str | None, port: int, https_port: int, yes: bool = False,
+                 expect: str | None = None):
+    expect = (expect or "").strip().lower() or None
+
     def confirm(domain: str) -> bool:
         print(f"The main server is {domain}.")
+        if expect:                    # the setup knows the address: it must be that one
+            if domain.lower() != expect:
+                raise SystemExit(f"That code is from a server for {domain}, but this one is set up for {expect}. "
+                                 "Use the same DuckDNS name on both.")
+            return True
         return yes or input("Is that your address? [Y/n] ").strip().lower() in ("", "y", "yes")
 
     accounts = data / "accounts.json"
@@ -582,9 +661,10 @@ def join_command(data: Path, code: str, url: str | None, port: int, https_port: 
     if not url:
         raise SystemExit("Couldn't find this device's home-network address. Give it: --url https://192.168.1.30:8443")
     try:
-        public = asyncio.run(join_async(data, code, url, port, https_port, confirm))
+        public = asyncio.run(join_async(data, code, url, port, https_port, confirm, expect))
     except ValueError as e:
         raise SystemExit(str(e))
     except (OSError, asyncio.TimeoutError) as e:
-        raise SystemExit(f"Couldn't reach the main server ({e}). Is it on, on this Wi‑Fi, and is the code right?")
+        raise SystemExit(f"Couldn't reach the main server ({e}). Is it on, on the same home network (a "
+                         "Wi‑Fi repeater with its own network can keep them apart), and is the code right?")
     print(f"Joined. This backup will be at {public} once your router forwards that port here.")

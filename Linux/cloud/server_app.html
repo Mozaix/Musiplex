@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Musiplex Server</title>
+<link rel="icon" href="icon.svg">
+<style>
+:root{--bg:#0e0d14;--card:#1a1824;--line:rgba(255,255,255,.09);--text:#fff;--dim:rgba(255,255,255,.6);
+--accent:#a38aff;--accent2:#ff6ea3;--grad:linear-gradient(135deg,var(--accent),var(--accent2));--red:#ff453a;--green:#30d158;--amber:#ffb340}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif}
+main{max-width:680px;margin:0 auto;padding:22px 20px 60px}
+header{display:flex;align-items:center;gap:14px;margin-bottom:18px}
+header img{width:52px;height:52px}
+h1{font-size:22px;margin:0}
+.sub{color:var(--dim);font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;margin:14px 0}
+h2{font-size:16px;margin:0 0 10px}
+p{margin:6px 0}
+label{display:block;font-size:13px;color:var(--dim);margin:12px 0 5px}
+input[type=text],input[type=password],input[type=email],input[type=number]{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:#0f0e16;color:var(--text);font:inherit}
+input:focus{outline:2px solid var(--accent);outline-offset:0}
+button{font:inherit;border:0;border-radius:11px;padding:11px 16px;cursor:pointer;color:#fff;background:#2a2737}
+button.main{background:var(--grad);font-weight:600}
+button:disabled{opacity:.5;cursor:default}
+.choices{display:grid;gap:10px}
+.choice{display:block;text-align:left;padding:14px;border:1px solid var(--line);border-radius:12px;background:#15131e}
+.choice.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.choice b{display:block;margin-bottom:3px}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+.pill{display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border-radius:99px;background:#24212f;font-size:13px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--dim)}
+.ok .dot{background:var(--green)} .bad .dot{background:var(--red)} .warn .dot{background:var(--amber)}
+.big{font-size:20px;font-weight:650}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:14px;margin-top:8px}
+.kv span:nth-child(odd){color:var(--dim)}
+code,.mono{font-family:ui-monospace,"JetBrains Mono","DejaVu Sans Mono",monospace;font-size:13px}
+pre{white-space:pre-wrap;word-break:break-word;background:#0b0a10;border:1px solid var(--line);border-radius:10px;padding:12px;max-height:320px;overflow:auto;font-size:12.5px;margin:10px 0 0}
+.note{border-left:3px solid var(--amber);padding:8px 12px;background:rgba(255,179,64,.08);border-radius:6px;margin-top:10px}
+.err{color:#ff8a80;margin-top:10px;white-space:pre-wrap}
+.steps{margin:6px 0 0;padding-left:20px} .steps li{margin:4px 0}
+.code{font-size:20px;letter-spacing:1px;user-select:all;background:#0b0a10;padding:12px;border-radius:10px;text-align:center;margin-top:10px}
+a{color:var(--accent)}
+.hidden{display:none!important}
+.check{display:flex;gap:10px;align-items:flex-start;margin-top:8px} .check input{margin-top:4px;width:18px;height:18px}
+.progress{height:6px;border-radius:9px;background:#24212f;overflow:hidden;margin-top:12px}
+.progress i{display:block;height:100%;width:30%;background:var(--grad);animation:slide 1.4s infinite ease-in-out}
+@keyframes slide{0%{margin-left:-30%}100%{margin-left:100%}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <img src="icon.svg" alt="">
+  <div><h1>Musiplex Server</h1><div class="sub" id="ver">Your own Musiplex Online, on this computer</div></div>
+</header>
+
+<!-- ============ set up ============ -->
+<section id="wizard" class="hidden">
+  <div class="card hidden" id="halfNote">
+    <h2>The setup stopped partway</h2>
+    <p>What you typed last time is kept. Fill in what's below again (you can leave the DuckDNS name and token empty if they were accepted), then press Set It Up.</p>
+  </div>
+
+  <div class="card">
+    <h2>1. Is this your first Musiplex server?</h2>
+    <div class="choices">
+      <button class="choice on" data-role="main"><b>Yes, my first (or only) server</b><span class="sub">Your music and accounts live here.</span></button>
+      <button class="choice" data-role="backup"><b>No, a backup for my first server</b><span class="sub">Your first server can be an Android device or another computer. This one keeps a copy of everything and takes over by itself when that one is off.</span></button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>2. Your free address (duckdns.org)</h2>
+    <ol class="steps">
+      <li>On any device, open <a href="https://www.duckdns.org" target="_blank" rel="noopener">duckdns.org</a> and sign in (Google, GitHub… any of them).</li>
+      <li>Type a name, e.g. <i>sam-music</i>, and press <b>add domain</b>.</li>
+      <li>Copy the name and the <b>token</b> at the top of the page here.</li>
+    </ol>
+    <p class="sub backupOnly hidden">For a backup, use the <b>same</b> name and token as your first server.</p>
+    <label for="sub">The name you picked (the part before .duckdns.org)</label>
+    <input id="sub" type="text" autocomplete="off" spellcheck="false" placeholder="sam-music">
+    <label for="token">Your DuckDNS token (it's like a password: don't share it)</label>
+    <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
+  </div>
+
+  <div class="card mainOnly">
+    <h2>3. Your account</h2>
+    <p class="sub">You'll be the owner, who can invite others. You sign in with this in every Musiplex app.</p>
+    <label for="owner">Your name (lowercase letters or numbers, e.g. sam)</label>
+    <input id="owner" type="text" autocomplete="username" spellcheck="false">
+    <label for="pw">Password (at least 8 characters)</label>
+    <input id="pw" type="password" autocomplete="new-password">
+    <label for="pw2">The password again</label>
+    <input id="pw2" type="password" autocomplete="new-password">
+    <label for="email">Your email, to sign in with it or with Google (you can leave it empty)</label>
+    <input id="email" type="email" autocomplete="email" spellcheck="false">
+  </div>
+
+  <div class="card backupOnly hidden">
+    <h2>3. Join your first server</h2>
+    <p>On your first server, make a pairing code (it works for an hour):</p>
+    <ul class="steps">
+      <li><b>Android:</b> in Termux, type <code>musiplex-cloud pair</code></li>
+      <li><b>A Linux computer:</b> open <b>Musiplex Server</b> there and press <b>Add a Backup</b> (or type <code>sudo musiplex-cloud pair</code> in a terminal)</li>
+    </ul>
+    <label for="code">The pairing code</label>
+    <input id="code" type="text" autocomplete="off" spellcheck="false" class="mono" placeholder="ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ">
+    <label for="outside">The router's outside port for this backup</label>
+    <input id="outside" type="number" value="8444" min="1" max="65535">
+    <p class="sub">Keep 8444 unless your first server already uses it for something else. Your router sends this port to this computer (that's set up at the end).</p>
+    <p class="sub">Both servers have to be on the same home network. A Wi‑Fi repeater that makes its own network keeps them apart.</p>
+  </div>
+
+  <div class="card laptopOnly hidden">
+    <h2>4. This is a laptop</h2>
+    <label class="check"><input id="awake" type="checkbox" checked><span>Keep this laptop awake while Musiplex Online runs, even with the lid closed. Keep it plugged in. (The screen still turns off.)</span></label>
+  </div>
+
+  <div class="card">
+    <button class="main" id="go">Set It Up</button>
+    <p class="sub">Your computer asks for your password once, in its own box, to install the server. Musiplex never sees it.</p>
+    <div class="err" id="wizErr"></div>
+  </div>
+</section>
+
+<!-- ============ setting up ============ -->
+<section id="working" class="hidden">
+  <div class="card">
+    <h2 id="workTitle">Setting up…</h2>
+    <p id="workStep" class="sub">Waiting for your password…</p>
+    <div class="progress" id="bar"><i></i></div>
+    <pre id="log"></pre>
+    <div class="row hidden" id="workDone">
+      <button class="main" id="toStatus">Done</button>
+      <button id="again">Back to the Setup</button>
+    </div>
+  </div>
+</section>
+
+<!-- ============ running ============ -->
+<section id="status" class="hidden">
+  <div class="card">
+    <div class="row" style="margin:0;align-items:center;justify-content:space-between">
+      <div><div class="big" id="stBig">…</div><div class="sub" id="stRole"></div></div>
+      <span class="pill" id="stPill"><span class="dot"></span><span id="stPillText">…</span></span>
+    </div>
+    <div class="kv" id="stKv"></div>
+    <div id="stNotes"></div>
+    <div class="row">
+      <button id="bRestart">Restart</button>
+      <button id="bStop">Stop</button>
+      <button class="main hidden" id="bStart">Start</button>
+      <button class="hidden" id="bOpen">Open Musiplex Online</button>
+    </div>
+  </div>
+
+  <div class="card hidden" id="cUpdate">
+    <h2>Update to <span id="newVer"></span></h2>
+    <p class="sub">Your accounts, songs and settings stay.</p>
+    <div class="row"><button class="main" id="bUpdate">Update</button></div>
+  </div>
+
+  <div class="card mainOnly">
+    <h2>People</h2>
+    <div class="row">
+      <button id="bInvite">Invite Someone</button>
+      <button id="bUsers">Who Has an Account</button>
+    </div>
+  </div>
+
+  <div class="card" id="cPair">
+    <h2>The other server</h2>
+    <div id="pairText" class="sub"></div>
+    <div class="row mainOnly"><button id="bPair">Add a Backup</button></div>
+  </div>
+
+  <div class="card laptopOnly hidden">
+    <h2>Laptop</h2>
+    <label class="check"><input id="stAwake" type="checkbox"><span>Keep this laptop awake (even with the lid closed) while the server runs</span></label>
+  </div>
+
+  <div class="card">
+    <h2>Log</h2>
+    <div class="row"><button id="bLog">Show the Server's Log</button></div>
+  </div>
+
+  <div class="card hidden" id="outCard">
+    <h2 id="outTitle"></h2>
+    <div id="outBody"></div>
+  </div>
+  <p class="sub">The server runs in the background whether this window is open or not, and starts when this computer turns on.</p>
+</section>
+</main>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+let role = "main", state = null, logFrom = 0, mode = "";
+
+async function api(path, body) {
+  const r = await fetch("api/" + path, body === undefined ? {} :
+    {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const j = await r.json().catch(() => ({error: "No answer."}));
+  if (!r.ok || j.error) throw new Error(j.error || ("Error " + r.status));
+  return j;
+}
+function esc(t) { return String(t ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function show(id) { for (const s of ["wizard", "working", "status"]) $("#" + s).classList.toggle("hidden", s !== id); mode = id; }
+function setRole(r) {
+  role = r;
+  $$(".choice").forEach(b => b.classList.toggle("on", b.dataset.role === r));
+  $$("#wizard .mainOnly").forEach(e => e.classList.toggle("hidden", r !== "main"));
+  $$("#wizard .backupOnly").forEach(e => e.classList.toggle("hidden", r !== "backup"));
+}
+$$(".choice").forEach(b => b.onclick = () => setRole(b.dataset.role));
+
+function ago(t, now) {
+  if (!t) return "not yet";
+  const s = Math.max(0, Math.round(now - t));
+  return s < 60 ? `${s} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`;
+}
+
+async function refresh() {
+  try { state = await api("state"); } catch (e) { return; }
+  $$(".laptopOnly").forEach(e => e.classList.toggle("hidden", !state.laptop));
+  $("#ver").textContent = state.version ? `Musiplex ${state.version}` : (state.sourceVersion ? `Musiplex ${state.sourceVersion}` : "Your own Musiplex Online, on this computer");
+  if (state.job.running && mode !== "working") { show("working"); poll(); return; }
+  if (mode === "working") return;
+  if (!state.installed) {
+    if (mode !== "wizard") { show("wizard"); setRole(role); }
+    $("#halfNote").classList.toggle("hidden", !state.half);
+    if (!state.canSetup) $("#wizErr").textContent = "Open the Musiplex download (Set Up Musiplex Server) to set this up.";
+    return;
+  }
+  if (mode !== "status") show("status");
+  renderStatus();
+}
+
+function renderStatus() {
+  const s = state, main = s.role === "main";
+  $$("#status .mainOnly").forEach(e => e.classList.toggle("hidden", !main));
+  const ok = s.running;
+  $("#stBig").textContent = ok ? "Running" : (s.service ? "Starting…" : "Stopped");
+  $("#stRole").textContent = main ? "Your first (main) Musiplex server" : "Backup server: takes over when your first server is off";
+  $("#stPill").className = "pill " + (ok ? "ok" : s.service ? "warn" : "bad");
+  $("#stPillText").textContent = ok ? "On" : s.service ? "Starting" : "Off";
+  $("#bStop").classList.toggle("hidden", !s.service);
+  $("#bStart").classList.toggle("hidden", s.service);
+  $("#bRestart").classList.toggle("hidden", !s.service);
+  const addr = s.domain ? `https://${s.domain}${main ? "" : ":" + s.outside}` : "";
+  $("#bOpen").classList.toggle("hidden", !s.domain);
+  const rows = [["Address", addr || "—"], ["This computer at home", (s.lan || "not on a network") + (s.wifi ? ` (Wi‑Fi: ${s.wifi})` : "")]];
+  if (main) rows.push(["Router sends", `80 → ${s.lanAtSetup}:${s.httpPort}, 443 → ${s.lanAtSetup}:${s.httpsPort}`]);
+  else rows.push(["Router sends", `${s.outside} → ${s.lanAtSetup}:${s.httpsPort}`]);
+  if (main && s.service) rows.push(["HTTPS (Caddy)", s.caddy ? "on" : "off"]);
+  $("#stKv").innerHTML = rows.map(([k, v]) => `<span>${esc(k)}</span><span>${esc(v)}</span>`).join("");
+  let notes = "";
+  if (s.lan && s.lanAtSetup && s.lan !== s.lanAtSetup) {
+    notes += `<div class="note">This computer's home address is now <b>${esc(s.lan)}</b>, but your router sends Musiplex to <b>${esc(s.lanAtSetup)}</b> (its address at setup). ` +
+      `Either give this computer ${esc(s.lanAtSetup)} again in the router's fixed-address (DHCP reservation) list, or change the router's port forwarding to ${esc(s.lan)}. ` +
+      `If you're on a Wi‑Fi repeater with its own network, connect to your main Wi‑Fi instead. At home, the two servers find each other's new address by themselves.</div>`;
+  }
+  if (s.awake === false && s.laptop) notes += `<div class="note">This laptop can go to sleep, and a sleeping server can't play your music.</div>`;
+  $("#stNotes").innerHTML = notes;
+  $("#stAwake").checked = !!s.awake;
+  if (s.canUpdate) { $("#cUpdate").classList.remove("hidden"); $("#newVer").textContent = s.sourceVersion; }
+  else $("#cUpdate").classList.add("hidden");
+  let p;
+  if (!s.statusAt) p = s.service ? "Checking…" : "The server is off.";
+  else if (!s.paired) p = main ? "No backup yet. A backup (an Android device or another computer at home) keeps a copy of everything and takes over when this one is off." : "Not joined yet.";
+  else {
+    const other = main ? "Your backup" : "Your first server";
+    p = s.problem ? `${other} (${esc(s.other)}) isn't answering. Last copied: ${ago(s.lastSync, s.now)}. ${main ? "" : "If your first server is off, this one is serving everyone."}`
+                  : `${other} (${esc(s.other)}) answers. Last copied: ${ago(s.lastSync, s.now)}.`;
+  }
+  $("#pairText").innerHTML = p;
+}
+
+function out(title, html) { $("#outCard").classList.remove("hidden"); $("#outTitle").textContent = title; $("#outBody").innerHTML = html; $("#outCard").scrollIntoView({behavior: "smooth"}); }
+async function act(what, title, fmt, btn) {
+  if (btn) btn.disabled = true;
+  out(title, `<p class="sub">Your computer may ask for your password…</p>`);
+  try {
+    const r = await api("action", {do: what});
+    out(title, fmt ? fmt(r.text) : `<pre>${esc(r.text)}</pre>`);
+  } catch (e) { out(title, `<div class="err">${esc(e.message)}</div>`); }
+  if (btn) btn.disabled = false;
+  refresh();
+}
+$("#bRestart").onclick = (e) => act("restart", "Restart", null, e.target);
+$("#bStop").onclick = (e) => act("stop", "Stop", () => "<p>Stopped. It starts again when you press Start or turn this computer on.</p>", e.target);
+$("#bStart").onclick = (e) => act("start", "Start", () => "<p>Started.</p>", e.target);
+$("#bOpen").onclick = () => window.open(`https://${state.domain}${state.role === "main" ? "" : ":" + state.outside}`, "_blank", "noopener");
+$("#bInvite").onclick = (e) => act("invite", "Invite someone", t => {
+  const code = (t.match(/:\s*(\S+)\s*$/) || [])[1] || t;
+  return `<p>Send them this code. It works once, for 14 days. In Musiplex they open <b>Musiplex Online</b>, type <b>${esc(state.domain)}</b> and choose <b>I have an invite code</b>.</p><div class="code mono">${esc(code)}</div>`;
+}, e.target);
+$("#bUsers").onclick = (e) => act("users", "Accounts", null, e.target);
+$("#bPair").onclick = (e) => act("pair", "Add a backup", t => {
+  const code = (t.match(/[A-Z2-7]{4}(?:-[A-Z2-7]{1,4}){3,}/) || [])[0];
+  return code ? `<p>On the backup (an Android device or another computer, on this same home network), run its setup, choose <b>a backup for my first server</b>, and type this code. It works for an hour.</p><div class="code mono">${esc(code)}</div>`
+              : `<pre>${esc(t)}</pre>`;
+}, e.target);
+$("#bLog").onclick = (e) => act("log", "The server's log", null, e.target);
+$("#stAwake").onchange = (e) => act(e.target.checked ? "awake-on" : "awake-off", "Laptop", t => `<p>${esc(t === "Done." ? (e.target.checked ? "It stays awake now." : "It can sleep again.") : t)}</p>`);
+$("#bUpdate").onclick = async () => {
+  try { await api("update", {}); logFrom = 0; $("#log").textContent = ""; show("working"); $("#workTitle").textContent = "Updating…"; poll(); }
+  catch (e) { out("Update", `<div class="err">${esc(e.message)}</div>`); }
+};
+
+$("#go").onclick = async () => {
+  $("#wizErr").textContent = "";
+  const v = (id) => $(id).value.trim();
+  if (role === "main" && $("#pw").value !== $("#pw2").value) { $("#wizErr").textContent = "The two passwords aren't the same."; return; }
+  const body = {role, sub: v("#sub"), token: v("#token"), owner: v("#owner"), password: $("#pw").value,
+                email: v("#email"), code: v("#code"), outside: v("#outside"), awake: $("#awake").checked,
+                resume: !!(state && state.half && !v("#sub") && !v("#token"))};
+  if (body.resume && role === "main" && !body.owner) delete body.owner;
+  $("#go").disabled = true;
+  try {
+    await api("setup", body);
+    logFrom = 0; $("#log").textContent = ""; $("#workTitle").textContent = "Setting up…";
+    show("working"); poll();
+  } catch (e) { $("#wizErr").textContent = e.message; }
+  $("#go").disabled = false;
+};
+
+let polling = false;
+async function poll() {
+  if (polling) return; polling = true;
+  $("#workDone").classList.add("hidden"); $("#bar").classList.remove("hidden");
+  while (true) {
+    let j;
+    try { j = await api("log?from=" + logFrom); } catch (e) { await new Promise(r => setTimeout(r, 1500)); continue; }
+    if (j.lines.length) {
+      logFrom = j.next;
+      $("#log").textContent += j.lines.join("\n") + "\n";
+      $("#log").scrollTop = 1e9;
+      const step = [...j.lines].reverse().find(l => l.startsWith("==> "));
+      if (step) $("#workStep").textContent = step.slice(4);
+    }
+    if (!j.running && j.code !== null) {
+      $("#bar").classList.add("hidden");
+      const ok = j.code === 0;
+      $("#workTitle").textContent = ok ? "All set" : "It didn't finish";
+      const lines = $("#log").textContent.trim().split("\n");
+      $("#workStep").innerHTML = ok ? "Musiplex Online is set up. The steps for your router are at the end below."
+        : esc(lines.slice(-2).join(" ")) || "Something went wrong.";
+      $("#workDone").classList.remove("hidden");
+      $("#toStatus").classList.toggle("hidden", !ok);
+      $("#again").classList.toggle("hidden", ok);
+      $("#code").value = "";
+      break;
+    }
+    await new Promise(r => setTimeout(r, 700));
+  }
+  polling = false;
+}
+$("#toStatus").onclick = () => { mode = ""; refresh(); };
+$("#again").onclick = () => { mode = ""; show("wizard"); refresh(); };
+
+setRole("main");
+refresh();
+setInterval(() => { api("hello", {}).catch(() => {}); if (mode !== "working") refresh(); }, 5000);
+api("hello", {}).catch(() => {});
+</script>
+</body>
+</html>

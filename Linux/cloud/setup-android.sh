@@ -138,6 +138,7 @@ cat > "$conf/Caddyfile" <<EOF
 	http_port $http_port
 	https_port $https_port
 	admin off
+	default_sni $domain
 }
 
 http://$domain {
@@ -174,7 +175,7 @@ elif ! grep -q '"role": "backup"' "$data/node.json" 2>/dev/null; then
   outside="${outside:-8444}"
   [[ "$outside" =~ ^[0-9]+$ ]] || die "That isn't a port number."
   echo "$outside" > "$conf/outside"
-  musiplex-cloud join "$code" --port "$outside" --https-port "$https_port"
+  musiplex-cloud join "$code" --port "$outside" --https-port "$https_port" --domain "$domain"
 fi
 
 say "Keeping it running (termux-services), and starting it when the device turns on (Termux:Boot)"

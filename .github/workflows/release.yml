@@ -156,7 +156,8 @@ jobs:
           gh release upload "$TAG" $files --clobber -R "${{ github.repository }}"
 
   linux-server:
-    # Musiplex-…-Linux-Server.run: one file that turns a Linux computer into a Musiplex Online server.
+    # Musiplex-…-Linux-Server.tar.gz (double-click Set Up Musiplex Server) and .run (for a terminal):
+    # they turn a Linux computer into a Musiplex Online server.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -168,4 +169,4 @@ jobs:
         if: github.event_name == 'release' || inputs.upload != 'false'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" "dist/Musiplex-${TAG#v}-Linux-Server.run" --clobber -R "${{ github.repository }}"
+        run: gh release upload "$TAG" "dist/Musiplex-${TAG#v}-Linux-Server.tar.gz" "dist/Musiplex-${TAG#v}-Linux-Server.run" --clobber -R "${{ github.repository }}"

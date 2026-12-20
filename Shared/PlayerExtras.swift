@@ -484,7 +484,7 @@ struct SortFilterMenu: View {
     }
 }
 
-/// "Musiplex 3.2.1 (17)" for the bottom of Settings.
+/// "Musiplex 3.3 (18)" for the bottom of Settings.
 enum AppVersion {
     static var number: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?" }
     static var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "" }

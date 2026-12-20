@@ -984,6 +984,9 @@ def main():
     sub.add_parser("serve")
     for c in ("adduser", "passwd", "deluser"):
         sub.add_parser(c).add_argument("name")
+    # The Musiplex Server app (Linux) makes the owner's account without a terminal.
+    sub.choices["adduser"].add_argument("--password-stdin", action="store_true", help="read the password from the first line given")
+    sub.choices["adduser"].add_argument("--email", help="their email ('' for none), instead of asking")
     sub.add_parser("invite")
     sub.add_parser("users")
     e = sub.add_parser("email")
@@ -1000,6 +1003,7 @@ def main():
     j.add_argument("--https-port", type=int, default=8443, help="the port this backup serves HTTPS on")
     j.add_argument("--url", help="how the main server reaches this one, e.g. https://192.168.1.30:8443")
     j.add_argument("--yes", action="store_true")
+    j.add_argument("--domain", help="the address this backup is set up for (the setup gives it): the main server must have that one")
     args = parser.parse_args()
     accounts = Accounts(Path(args.data).expanduser())
 
@@ -1010,7 +1014,7 @@ def main():
             raise SystemExit("Set this server's address first: musiplex-cloud address https://YOUR-ADDRESS")
         pair_command(accounts.data, args.port, args.ip)
     elif args.cmd == "join":
-        join_command(accounts.data, args.code, args.url, args.port, args.https_port, args.yes)
+        join_command(accounts.data, args.code, args.url, args.port, args.https_port, args.yes, args.domain)
     elif args.cmd == "adduser":
         name = args.name.strip().lower()
         if not NAME_RULE.match(name):
@@ -1018,8 +1022,19 @@ def main():
         if name in accounts.users:
             raise SystemExit(f"{name} already has an account (use passwd to change the password).")
         owner = not any(u.get("owner") for u in accounts.users.values())
-        hashed = hash_password(ask_password())
-        email = ask_email(accounts, name)
+        if args.password_stdin:
+            password = sys.stdin.readline().rstrip("\n")
+            if (problem := password_problem(password)):
+                raise SystemExit(problem)
+            hashed = hash_password(password)
+        else:
+            hashed = hash_password(ask_password())
+        if args.email is not None:
+            email = args.email.strip().lower() or None
+            if email and not EMAIL_RULE.match(email):
+                raise SystemExit("That doesn't look like an email address.")
+        else:
+            email = ask_email(accounts, name)
         accounts.add_user(name, hashed, owner=owner, email=email)
         print(f"Made {name}{' (the owner)' if owner else ''}.")
     elif args.cmd == "passwd":

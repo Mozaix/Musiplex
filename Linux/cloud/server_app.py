@@ -1,0 +1,431 @@
+#!/usr/bin/env python3
+"""Musiplex Server: the app for a Musiplex Online server on a Linux computer (3.3).
+
+Before setup, it asks the setup's questions in a window and runs setup-linux.sh for you (the
+computer asks for your password once, in its own password box). After setup, it's in the app
+menu as "Musiplex Server": is it running, which one it is (first server or backup), whether the
+other server answers, and buttons to restart it, invite someone, add a backup or update it.
+
+The server itself is a background service: it runs whether this window is open or not, and starts
+when the computer turns on.
+
+Only the Python standard library: it runs before anything else is installed. The window is a page
+on 127.0.0.1 with a secret in its address, in a browser's app mode (Chromium, Chrome, Brave, Edge,
+Vivaldi) or in the default browser.
+
+    python3 server_app.py                       (the app menu's shortcut does this)
+    python3 server_app.py --source DIR          a downloaded copy of Musiplex to set up or update from
+    python3 server_app.py --no-window --port N --token T   (tests: no window, a fixed address)
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+DEST = Path("/opt/musiplex")
+INFO = DEST / "server-info.json"
+STATUS = Path("/run/musiplex-cloud/pair.json")
+SERVICE = Path("/etc/systemd/system/musiplex-cloud.service")
+ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+NAME_RULE = re.compile(r"^[a-z0-9][a-z0-9_.-]{1,23}$")       # the same as musiplex_cloud.py
+EMAIL_RULE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def version_of(root: Path) -> str | None:
+    try:
+        m = re.search(r'^VERSION = "([^"]+)"', (root / "Linux" / "musiplex_server.py").read_text(), re.M)
+        return m.group(1) if m else None
+    except OSError:
+        return None
+
+
+def newer(a: str | None, b: str | None) -> bool:
+    def parts(v):
+        return [int(x) for x in re.findall(r"\d+", v or "")] or [0]
+    return parts(a) > parts(b)
+
+
+def lan_ip() -> str | None:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))
+            return s.getsockname()[0]
+    except OSError:
+        return None
+
+
+def wifi_name() -> str | None:
+    if not shutil.which("nmcli"):
+        return None
+    try:
+        out = subprocess.run(["nmcli", "-t", "-f", "active,ssid", "dev", "wifi"], capture_output=True,
+                             text=True, timeout=4).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for line in out.splitlines():
+        if line.startswith("yes:"):
+            return line[4:].replace("\\:", ":") or None
+    return None
+
+
+def active(unit: str) -> bool:
+    try:
+        return subprocess.run(["systemctl", "is-active", "--quiet", unit], timeout=5).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def answers_ping() -> bool:
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8780/ping", timeout=2) as r:
+            return r.read().strip() == b"musiplex"
+    except OSError:
+        return False
+
+
+def read_json(path: Path) -> dict:
+    try:
+        got = json.loads(path.read_text())
+        return got if isinstance(got, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def as_root(cmd: list[str]) -> list[str]:
+    """Root is needed to install the service and run musiplex-cloud: the computer's own password box."""
+    if os.geteuid() == 0:
+        return cmd
+    if shutil.which("pkexec"):
+        return ["pkexec", *cmd]
+    raise RuntimeError("This computer has no password box for apps (pkexec, from polkit). Run the setup in a "
+                       "terminal instead:  sudo bash " + str(HERE / "setup-linux.sh"))
+
+
+class Job:
+    """The setup (or an update), running in the background while the window shows its progress."""
+
+    def __init__(self):
+        self.lines: list[str] = []
+        self.running = False
+        self.code: int | None = None
+        self.lock = threading.Lock()
+
+    def start(self, cmd: list[str], cleanup: Path | None, env: dict | None = None):
+        with self.lock:
+            if self.running:
+                raise RuntimeError("The setup is already running.")
+            self.lines, self.running, self.code = [], True, None
+        threading.Thread(target=self._run, args=(cmd, cleanup, env), daemon=True).start()
+
+    def _run(self, cmd, cleanup, env):
+        try:
+            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                 text=True, errors="replace", env=env, cwd="/")
+            for line in p.stdout:
+                self.lines.append(ANSI.sub("", line.rstrip("\n")))
+            self.code = p.wait()
+        except Exception as e:                                # noqa: BLE001 (shown in the window)
+            self.lines.append(str(e))
+            self.code = 1
+        finally:
+            if cleanup:
+                shutil.rmtree(cleanup, ignore_errors=True)
+            if self.code in (126, 127) and cmd[:1] == ["pkexec"] and len(self.lines) < 3:
+                self.lines.append("The password wasn't given, so nothing was changed.")
+            self.running = False
+
+
+class App:
+    def __init__(self, source: Path | None):
+        self.source = source if source and (source / "Linux" / "cloud" / "setup-linux.sh").exists() else None
+        self.job = Job()
+        self.seen = time.time() + 90          # the window has a while to open before the first hello
+        self.token = secrets.token_urlsafe(18)
+
+    def state(self) -> dict:
+        info = read_json(INFO)
+        installed = SERVICE.exists() and bool(info)
+        status = read_json(STATUS) if installed else {}
+        here = lan_ip()
+        src_version = version_of(self.source) if self.source else None
+        role = status.get("role") or info.get("role")
+        return {
+            "installed": installed,
+            "half": SERVICE.exists() and not info,           # a setup that stopped partway (e.g. a wrong code)
+            "running": installed and active("musiplex-cloud") and answers_ping(),
+            "service": installed and active("musiplex-cloud"),
+            "caddy": installed and role == "main" and active("musiplex-caddy"),
+            "role": role,
+            "domain": info.get("domain"),
+            "outside": info.get("outside"),
+            "httpsPort": info.get("https_port"),
+            "httpPort": info.get("http_port"),
+            "lanAtSetup": info.get("lan"),
+            "lan": here,
+            "wifi": wifi_name(),
+            "version": info.get("version"),
+            "sourceVersion": src_version,
+            "canUpdate": bool(installed and src_version and newer(src_version, info.get("version"))),
+            "canSetup": bool(self.source),
+            "laptop": bool(glob.glob("/sys/class/power_supply/BAT*")),
+            "awake": installed and active("musiplex-awake"),
+            "paired": status.get("paired"),
+            "other": status.get("other"),
+            "otherHome": status.get("otherHome"),
+            "lastSync": status.get("lastSync"),
+            "problem": status.get("problem"),
+            "statusAt": status.get("at"),
+            "now": time.time(),
+            "job": {"running": self.job.running, "code": self.job.code, "lines": len(self.job.lines)},
+        }
+
+    # ---- the setup
+
+    def setup(self, a: dict):
+        if not self.source:
+            raise ValueError("Open the Musiplex download (Set Up Musiplex Server) to set up or update.")
+        role = "backup" if a.get("role") == "backup" else "main"
+        keep: dict[str, str] = {"role": role, "awake": "yes" if a.get("awake", True) else "no"}
+        if not a.get("resume"):
+            sub = re.sub(r"\.duckdns\.org$", "", str(a.get("sub", "")).strip().lower())
+            if not re.fullmatch(r"[a-z0-9-]+", sub):
+                raise ValueError("Type the DuckDNS name you picked (letters, numbers and dashes).")
+            token = str(a.get("token", "")).strip()
+            if not re.fullmatch(r"[0-9a-f-]{36}", token):
+                raise ValueError("That doesn't look like a DuckDNS token (36 letters, numbers and dashes, at the top of duckdns.org).")
+            keep.update(sub=sub, token=token)
+        if role == "main" and not a.get("resume"):
+            owner = str(a.get("owner", "")).strip().lower()
+            if not NAME_RULE.match(owner):
+                raise ValueError("Pick a name of 2–24 lowercase letters or numbers (dots, dashes and _ are fine too).")
+            password = str(a.get("password", ""))
+            if len(password) < 8 or len(password) > 200:
+                raise ValueError("Use at least 8 characters for the password.")
+            if "\n" in password or "\r" in password:
+                raise ValueError("The password can't have a line break in it.")
+            email = str(a.get("email", "")).strip().lower()
+            if email and not EMAIL_RULE.match(email):
+                raise ValueError("That doesn't look like an email address.")
+            keep.update(owner=owner, password=password, email=email)
+        if role == "backup":
+            code = str(a.get("code", "")).strip().upper()
+            if code or not a.get("resume"):
+                if not re.fullmatch(r"[A-Z2-7-]{20,60}", code):
+                    raise ValueError("Type the whole pairing code from your first server (like ABCD-EFGH-IJKL-…).")
+                keep["code"] = code
+            outside = str(a.get("outside", "") or "8444").strip()
+            if not outside.isdigit() or not 0 < int(outside) < 65536:
+                raise ValueError("The outside port is a number, like 8444.")
+            keep["outside"] = outside
+        for k, v in keep.items():
+            if "\n" in v or "\r" in v:
+                raise ValueError(f"The {k} can't have a line break in it.")
+        folder = Path(tempfile.mkdtemp(prefix="musiplex-setup-"))
+        answers = folder / "answers"
+        fd = os.open(answers, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write("".join(f"{k}={v}\n" for k, v in keep.items()))
+        script = self.source / "Linux" / "cloud" / "setup-linux.sh"
+        cmd = as_root([shutil.which("bash") or "/bin/bash", str(script), "--answers", str(answers)])
+        self.job.start(cmd, folder)
+
+    def update(self):
+        """The same setup from a newer download: it keeps every answer from the first time."""
+        if not self.source:
+            raise ValueError("Open the new Musiplex download (Set Up Musiplex Server) to update.")
+        folder = Path(tempfile.mkdtemp(prefix="musiplex-setup-"))
+        (folder / "answers").write_text("")
+        os.chmod(folder / "answers", 0o600)
+        cmd = as_root([shutil.which("bash") or "/bin/bash", str(self.source / "Linux" / "cloud" / "setup-linux.sh"),
+                       "--answers", str(folder / "answers")])
+        self.job.start(cmd, folder)
+
+    # ---- buttons once it's set up
+
+    def action(self, what: str) -> str:
+        cloud = "/usr/local/bin/musiplex-cloud"
+        units = ["musiplex-cloud"] + (["musiplex-caddy"] if read_json(INFO).get("role") == "main" else [])
+        if what in ("restart", "stop", "start"):
+            cmd = as_root(["systemctl", what, *units])
+        elif what == "invite":
+            cmd = as_root([cloud, "invite"])
+        elif what == "pair":
+            cmd = as_root([cloud, "pair"])
+        elif what == "users":
+            cmd = as_root([cloud, "users"])
+        elif what in ("awake-on", "awake-off"):
+            if not Path("/etc/systemd/system/musiplex-awake.service").exists() and what == "awake-on":
+                return "Run the setup again from a Musiplex download to keep this laptop awake."
+            cmd = as_root(["systemctl", "enable" if what == "awake-on" else "disable", "--now", "musiplex-awake"])
+        elif what == "log":
+            cmd = ["journalctl", "-u", "musiplex-cloud", "-n", "80", "--no-pager", "-o", "short"]
+            got = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+            if got.stdout.strip() and "No journal files" not in got.stdout and "-- No entries --" not in got.stdout:
+                return got.stdout
+            cmd = as_root(cmd)
+        else:
+            raise ValueError("Unknown button.")
+        got = subprocess.run(cmd, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+        if got.returncode in (126, 127) and cmd[0] == "pkexec":
+            return "The password wasn't given, so nothing was changed."
+        text = ANSI.sub("", (got.stdout + got.stderr).strip())
+        if got.returncode:
+            raise ValueError(text or "That didn't work.")
+        return text or "Done."
+
+
+def handler_for(app: App, port_holder: list[int]):
+    page = (HERE / "server_app.html").read_text()
+    icon = (HERE / "musiplex-server.svg").read_bytes()
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "MusiplexServer"
+
+        def log_message(self, *a):          # quiet
+            pass
+
+        def guard(self) -> str | None:
+            host = (self.headers.get("Host") or "").lower()
+            if host not in (f"127.0.0.1:{port_holder[0]}", f"localhost:{port_holder[0]}"):
+                self.send(403, b"no")
+                return None
+            prefix = f"/{app.token}/"
+            if not self.path.startswith(prefix):
+                self.send(404, b"not here")
+                return None
+            return self.path[len(prefix):].split("?", 1)[0]
+
+        def send(self, status: int, body: bytes, kind="text/plain; charset=utf-8"):
+            self.send_response(status)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def json(self, data, status=200):
+            self.send(status, json.dumps(data).encode(), "application/json")
+
+        def do_GET(self):
+            path = self.guard()
+            if path is None:
+                return
+            app.seen = time.time()
+            if path == "":
+                self.send(200, page.encode(), "text/html; charset=utf-8")
+            elif path == "icon.svg":
+                self.send(200, icon, "image/svg+xml")
+            elif path == "api/state":
+                self.json(app.state())
+            elif path == "api/log":
+                q = self.path.split("?", 1)[1] if "?" in self.path else ""
+                start = int(m.group(1)) if (m := re.search(r"from=(\d+)", q)) else 0
+                self.json({"lines": app.job.lines[start:], "next": len(app.job.lines),
+                           "running": app.job.running, "code": app.job.code})
+            else:
+                self.send(404, b"not here")
+
+        def do_POST(self):
+            path = self.guard()
+            if path is None:
+                return
+            if (self.headers.get("Content-Type") or "").split(";")[0] != "application/json":
+                return self.send(415, b"json only")
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(min(n, 65536)) or b"{}")
+                if not isinstance(body, dict):
+                    raise ValueError
+            except ValueError:
+                return self.json({"error": "That wasn't understood."}, 400)
+            app.seen = time.time()
+            try:
+                if path == "api/hello":
+                    return self.json({"ok": True})
+                if path == "api/setup":
+                    app.setup(body)
+                    return self.json({"ok": True})
+                if path == "api/update":
+                    app.update()
+                    return self.json({"ok": True})
+                if path == "api/action":
+                    return self.json({"text": app.action(str(body.get("do", "")))})
+                if path == "api/quit":
+                    self.json({"ok": True})
+                    app.seen = 0
+                    return
+            except (ValueError, RuntimeError) as e:
+                return self.json({"error": str(e)}, 400)
+            except subprocess.TimeoutExpired:
+                return self.json({"error": "That took too long. Try again."}, 504)
+            self.send(404, b"not here")
+
+    return Handler
+
+
+def open_window(url: str):
+    for b in ("chromium", "chromium-browser", "google-chrome-stable", "google-chrome", "brave", "brave-browser",
+              "microsoft-edge-stable", "vivaldi-stable", "vivaldi"):
+        if shutil.which(b):
+            subprocess.Popen([b, f"--app={url}", "--class=MusiplexServer", "--window-size=760,820"],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            return
+    if shutil.which("xdg-open"):
+        subprocess.Popen(["xdg-open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    else:
+        webbrowser.open(url)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Musiplex Server")
+    ap.add_argument("--source", help="a downloaded copy of Musiplex (has Linux/cloud/setup-linux.sh)")
+    ap.add_argument("--no-window", action="store_true")
+    ap.add_argument("--port", type=int, default=0)
+    ap.add_argument("--token")
+    args = ap.parse_args()
+    source = Path(args.source).resolve() if args.source else HERE.parent.parent
+    if source == DEST and not args.source:
+        source = DEST                        # the installed copy: it can't update itself, but it can redo a setup
+    app = App(source)
+    if args.token:
+        app.token = args.token
+    port_holder = [0]
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(app, port_holder))
+    port_holder[0] = server.server_address[1]
+    url = f"http://127.0.0.1:{port_holder[0]}/{app.token}/"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    if args.no_window:
+        print(url, flush=True)
+    else:
+        print("Musiplex Server is open in a window. (Closing this doesn't stop your server.)", flush=True)
+        open_window(url)
+    # Stays while the window is open (it says hello every few seconds) or the setup is running.
+    while args.no_window or app.job.running or time.time() - app.seen < 45:
+        time.sleep(2)
+    server.shutdown()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(130)

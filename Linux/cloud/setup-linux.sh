@@ -8,12 +8,32 @@
 # It asks whether this is your first Musiplex server or a backup for it: a backup keeps a copy of
 # everything and takes over by itself when the first one is off (musiplex_pair.py).
 # Run it again at any time to update Musiplex; your accounts, songs and settings stay.
+#
+# The Musiplex Server app (server_app.py) runs it for you with its answers in a file:
+#   setup-linux.sh --answers FILE     (lines of key=value: role, sub, token, owner, password, email,
+#                                      code, outside, awake; nothing is asked in a terminal)
 set -euo pipefail
 
 say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 die() { printf '\n\033[31m%s\033[0m\n' "$*" >&2; exit 1; }
 
 [[ $EUID -eq 0 ]] || die "Run it with sudo:  sudo bash $0"
+declare -A answer=()
+if [[ "${1:-}" = --answers ]]; then
+  [[ -f "${2:-}" ]] || die "No answers file."
+  while IFS='=' read -r k v || [[ -n "$k" ]]; do [[ -n "$k" ]] && answer[$k]="$v"; done < "$2"
+  answers=1
+else
+  answers=""
+fi
+# ask VAR KEY PROMPT [-s]: the app's answer, or a question in the terminal.
+ask() {
+  local -n out="$1"
+  if [[ -v "answer[$2]" ]]; then out="${answer[$2]}"
+  elif [[ -n "$answers" ]]; then die "The setup needs one more answer ($2). Open Musiplex Server and try again."
+  elif [[ "${4:-}" = -s ]]; then read -rsp "$3" out; echo
+  else read -rp "$3" out; fi
+}
 if command -v apt-get >/dev/null; then pm=apt          # Debian, Ubuntu, Mint, Raspberry Pi OS
 elif command -v pacman >/dev/null; then pm=pacman     # Arch, CachyOS, Manjaro, EndeavourOS
 elif command -v dnf >/dev/null; then pm=dnf           # Fedora
@@ -89,8 +109,8 @@ else
   echo "  1) Yes, my first (or only) server"
   echo "  2) No, a backup for my first server (an Android device or another computer): it keeps a"
   echo "     copy of everything and takes over when that one is off"
-  read -rp "Type 1 or 2: " pick
-  case "$pick" in 2) role=backup ;; *) role=main ;; esac
+  ask pick role "Type 1 or 2: "
+  case "$pick" in 2|backup) role=backup ;; *) role=main ;; esac
 fi
 echo "$role" > "$conf/role"
 
@@ -107,10 +127,10 @@ for free (no card):
   3. Keep the page open: you need the name and the token at the top of the page.
 TXT
   [[ "$role" = backup ]] && echo "For a backup, use the same name and token as your first server."
-  read -rp "The name you picked (the part before .duckdns.org): " sub
+  ask sub sub "The name you picked (the part before .duckdns.org): "
   sub="$(printf %s "$sub" | tr 'A-Z' 'a-z' | sed 's/\.duckdns\.org$//')"
   [[ "$sub" =~ ^[a-z0-9-]+$ ]] || die "That name has characters DuckDNS doesn't use."
-  read -rsp "Your DuckDNS token (it won't show as you paste): " token; echo
+  ask token token "Your DuckDNS token (it won't show as you paste): " -s
   [[ "$token" =~ ^[0-9a-f-]{36}$ ]] || die "That doesn't look like a DuckDNS token (36 letters, numbers and dashes)."
   ( umask 077; printf 'url = "https://www.duckdns.org/update?domains=%s&token=%s&ip="\n' "$sub" "$token" > "$conf/duckdns" )
   unset token
@@ -178,8 +198,10 @@ Wants=network-online.target
 
 [Service]
 User=musiplex
-Environment=MUSIPLEX_CLOUD_DATA=$data XDG_DATA_HOME=$tls
+Environment=MUSIPLEX_CLOUD_DATA=$data XDG_DATA_HOME=$tls MUSIPLEX_STATUS_DIR=/run/musiplex-cloud
 ExecStart=$py $dest/Linux/cloud/musiplex_cloud.py --data $data --port 8780 serve
+RuntimeDirectory=musiplex-cloud
+RuntimeDirectoryMode=0755
 Restart=always
 RestartSec=3
 NoNewPrivileges=true
@@ -213,7 +235,8 @@ if [[ "$role" = main ]]; then
 {
 	http_port $http_port
 	https_port $https_port
-	admin off$( [[ "${MUSIPLEX_SETUP_TEST:-}" = 1 ]] && printf '\n\tlocal_certs' )
+	admin off
+	default_sni $domain$( [[ "${MUSIPLEX_SETUP_TEST:-}" = 1 ]] && printf '\n\tlocal_certs' )
 }
 
 http://$domain {
@@ -278,7 +301,7 @@ if compgen -G "/sys/class/power_supply/BAT*" >/dev/null; then
     say "This is a laptop"
     echo "A server has to stay awake. Musiplex can keep this laptop from going to sleep, even with the"
     echo "lid closed, while it's on. Keep it plugged in. (The screen still turns off as usual.)"
-    read -rp "Keep this laptop awake? [Y/n]: " awake
+    ask awake awake "Keep this laptop awake? [Y/n]: "
     case "$awake" in [nN]*) echo no > "$conf/awake" ;; *) echo yes > "$conf/awake" ;; esac
   fi
   if [[ "$(cat "$conf/awake")" = yes ]]; then
@@ -306,12 +329,12 @@ if [[ "$role" = backup ]] && ! grep -q '"role": "backup"' "$data/node.json" 2>/d
   say "Join your first server"
   echo "On your first server, run:   musiplex-cloud pair"
   echo "(Android: in Termux. Linux: in a terminal.) It shows a code like ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ."
-  read -rp "Type the code here: " code
-  read -rp "The router's outside port for this backup [8444]: " outside
+  ask code code "Type the code here: "
+  ask outside outside "The router's outside port for this backup [8444]: "
   outside="${outside:-8444}"
   [[ "$outside" =~ ^[0-9]+$ ]] || die "That isn't a port number."
   echo "$outside" > "$conf/outside"
-  musiplex-cloud join "$code" --port "$outside" --https-port "$https_port"
+  musiplex-cloud join "$code" --port "$outside" --https-port "$https_port" --domain "$domain"
 fi
 
 say "Starting it (and whenever this computer turns on)"
@@ -323,9 +346,33 @@ for u in $units; do systemctl enable "$u" >/dev/null 2>&1; systemctl restart "$u
 
 if [[ "$role" = main ]] && ! musiplex-cloud users | grep -qw owner; then
   say "Make your own account (you'll be the owner, who can invite others)"
-  read -rp "Your name (lowercase letters or numbers, e.g. sam): " owner
-  musiplex-cloud adduser "$owner"
+  ask owner owner "Your name (lowercase letters or numbers, e.g. sam): "
+  if [[ -n "$answers" ]]; then
+    printf '%s\n' "${answer[password]:-}" | musiplex-cloud adduser "$owner" --password-stdin --email "${answer[email]:-}"
+  else
+    musiplex-cloud adduser "$owner"
+  fi
 fi
+
+# ---- the Musiplex Server app (in the app menu: is it running, invites, a backup, updates)
+version="$(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$dest/Linux/musiplex_server.py" | head -1)"
+mkdir -p /usr/share/applications /usr/share/icons/hicolor/scalable/apps
+install -m 644 "$dest/Linux/cloud/musiplex-server.svg" /usr/share/icons/hicolor/scalable/apps/musiplex-server.svg
+cat > /usr/share/applications/musiplex-server.desktop <<EOF
+[Desktop Entry]
+Type=Application
+Name=Musiplex Server
+GenericName=Music server
+Comment=Your Musiplex Online server: is it running, invite someone, add a backup
+Exec=$py $dest/Linux/cloud/server_app.py
+Icon=musiplex-server
+Terminal=false
+Categories=Network;AudioVideo;
+Keywords=musiplex;server;online;music;backup;
+StartupWMClass=MusiplexServer
+EOF
+command -v update-desktop-database >/dev/null && update-desktop-database -q /usr/share/applications 2>/dev/null || true
+command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -f /usr/share/icons/hicolor 2>/dev/null || true
 
 ok=""
 for _ in $(seq 1 15); do
@@ -333,6 +380,13 @@ for _ in $(seq 1 15); do
   sleep 2
 done
 lan="$("$py" -c 'import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("192.0.2.1", 9)); print(s.getsockname()[0])' 2>/dev/null || echo "this computer's address")"
+"$py" - "$dest/server-info.json" "$role" "$domain" "$lan" "$http_port" "$https_port" "$(cat "$conf/outside" 2>/dev/null || echo 0)" "$version" "${ok:+1}" <<'PY'
+import json, sys
+f, role, domain, lan, http, https, outside, version, ok = sys.argv[1:]
+json.dump({"role": role, "domain": domain, "lan": lan, "http_port": int(http), "https_port": int(https),
+           "outside": int(outside), "version": version, "ok": ok == "1"}, open(f, "w"), indent=1)
+PY
+chmod 644 "$dest/server-info.json"
 
 echo
 if [[ -n "$ok" ]]; then echo "Musiplex Online is running on this computer."; else

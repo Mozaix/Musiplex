@@ -111,9 +111,46 @@ jobs:
           # Running it again updates it and keeps the account.
           printf '' | MUSIPLEX_SETUP_TEST=1 bash dist/Musiplex-ci-Linux-Server.run
           sudo musiplex-cloud users | grep owner1
+          test -f /usr/share/applications/musiplex-server.desktop
+          grep -q '"role": "main"' /opt/musiplex/server-info.json
+      - name: A backup joins it for real (HTTPS by name, as at home) and copies the accounts
+        run: |
+          set -eux
+          ca=/var/lib/musiplex-caddy/caddy/pki/authorities/local/root.crt
+          for i in $(seq 1 30); do sudo test -f "$ca" && break; sleep 1; done
+          sudo cp "$ca" /tmp/ca.crt && sudo chmod 644 /tmp/ca.crt
+          # Caddy answers a connection that doesn't name the address too (an older backup's way).
+          echo | openssl s_client -connect 127.0.0.1:443 -noservername 2>/dev/null | openssl x509 -noout -ext subjectAltName | grep ci-music.duckdns.org
+          code=$(sudo musiplex-cloud pair | grep -oE '[A-Z2-7]{4}(-[A-Z2-7]{1,4}){3,}')
+          py=/opt/musiplex/venv/bin/python
+          sudo mkdir -p /tmp/b
+          sudo MUSIPLEX_PAIR_CA=/tmp/ca.crt $py /opt/musiplex/Linux/cloud/musiplex_cloud.py --data /tmp/b \
+            join "$code" --port 8444 --https-port 9443 --domain ci-music.duckdns.org | tee /tmp/join.txt
+          grep -q "Joined" /tmp/join.txt
+          # A code for a different address is refused before anything is sent.
+          code2=$(sudo musiplex-cloud pair | grep -oE '[A-Z2-7]{4}(-[A-Z2-7]{1,4}){3,}')
+          sudo mkdir -p /tmp/c
+          ! sudo MUSIPLEX_PAIR_CA=/tmp/ca.crt $py /opt/musiplex/Linux/cloud/musiplex_cloud.py --data /tmp/c \
+            join "$code2" --port 8445 --https-port 9444 --domain someone-else.duckdns.org 2>&1 | tee /tmp/join2.txt | grep -q Joined
+          grep -q "set up for someone-else.duckdns.org" /tmp/join2.txt
+          # The backup runs, gets the certificate and copies the accounts: owner1 signs in there.
+          sudo MUSIPLEX_PAIR_CA=/tmp/ca.crt nohup $py /opt/musiplex/Linux/cloud/musiplex_cloud.py --data /tmp/b --port 8790 serve > /tmp/backup.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fsS -X POST -H 'Content-Type: application/json' -d '{"user":"owner1","password":"test-pass-111","device":"ci"}' \
+              http://127.0.0.1:8790/account/login 2>/dev/null | grep -q token && break
+            sleep 2
+          done
+          curl -fsS -X POST -H 'Content-Type: application/json' -d '{"user":"owner1","password":"test-pass-111","device":"ci"}' \
+            http://127.0.0.1:8790/account/login | grep -q token
+          echo | openssl s_client -connect 127.0.0.1:9443 -servername ci-music.duckdns.org 2>/dev/null | openssl x509 -noout -ext subjectAltName | grep ci-music.duckdns.org
+          # The main server tells the app it has a backup now.
+          for i in $(seq 1 20); do grep -q '"paired": true' /run/musiplex-cloud/pair.json 2>/dev/null && break; sleep 2; done
+          grep -q '"paired": true' /run/musiplex-cloud/pair.json
       - name: Logs
         if: failure()
-        run: sudo journalctl -u musiplex-cloud -u musiplex-caddy --no-pager | tail -60
+        run: |
+          sudo journalctl -u musiplex-cloud -u musiplex-caddy --no-pager | tail -60
+          cat /tmp/backup.log || true
 
   linux-server-distros:
     # The same download on Arch (CachyOS, Manjaro…) and Fedora: a fresh system with systemd in a container.
@@ -138,11 +175,37 @@ jobs:
             -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /run/lock -v "$PWD/dist:/dist:ro" \
             os /usr/lib/systemd/systemd
           for i in $(seq 1 30); do docker exec os systemctl is-system-running 2>/dev/null | grep -qE 'running|degraded' && break; sleep 2; done
-      - name: Install a home server with the download
+      - name: Install a home server with the Musiplex Server app (what its window does)
         run: |
           set -eux
-          printf '1\nci-music\n00000000-0000-0000-0000-000000000000\nowner1\ntest-pass-111\ntest-pass-111\n\n' |
-            docker exec -i -e MUSIPLEX_SETUP_TEST=1 os bash /dist/Musiplex-ci-Linux-Server.run
+          docker exec os sh -c 'command -v python3 >/dev/null || pacman -Sy --noconfirm python >/dev/null || dnf install -y -q python3'
+          docker exec os sh -c 'command -v curl >/dev/null || pacman -S --noconfirm curl >/dev/null || dnf install -y -q curl'
+          docker exec os sh -c 'mkdir -p /tmp/x && tail -n +$(awk "/^__PAYLOAD__\$/ { print NR + 1; exit }" /dist/Musiplex-ci-Linux-Server.run) /dist/Musiplex-ci-Linux-Server.run | tar -xz -C /tmp/x'
+          docker exec -d -e MUSIPLEX_SETUP_TEST=1 os python3 /tmp/x/Musiplex/Linux/cloud/server_app.py \
+            --source /tmp/x/Musiplex --no-window --port 7799 --token ci
+          app=http://127.0.0.1:7799/ci/api
+          for i in $(seq 1 20); do docker exec os curl -fsS $app/state >/dev/null 2>&1 && break; sleep 1; done
+          docker exec os curl -fsS $app/state | grep -q '"installed": false'
+          # A wrong answer is caught in the window, before anything runs.
+          docker exec os curl -sS -H 'Content-Type: application/json' -d '{"role":"main","sub":"ci-music","token":"nope"}' $app/setup | grep -q "DuckDNS token"
+          docker exec os curl -fsS -H 'Content-Type: application/json' \
+            -d '{"role":"main","sub":"ci-music","token":"00000000-0000-0000-0000-000000000000","owner":"owner1","password":"test-pass-111","email":"","awake":true}' $app/setup
+          wait_job() {
+            for i in $(seq 1 300); do
+              docker exec os curl -fsS "$app/log?from=0" > /tmp/job.json
+              python3 -c 'import json,sys; j=json.load(open("/tmp/job.json")); sys.exit(0 if not j["running"] and j["code"] is not None else 1)' && break
+              sleep 3
+            done
+            python3 -c 'import json; j=json.load(open("/tmp/job.json")); print("\n".join(j["lines"])); raise SystemExit(j["code"])'
+          }
+          wait_job
+          docker exec os curl -fsS $app/state | tee /tmp/state.json | grep -q '"installed": true'
+          grep -q '"running": true' /tmp/state.json
+          docker exec os test -f /usr/share/applications/musiplex-server.desktop
+          docker exec os curl -fsS -H 'Content-Type: application/json' -d '{"do":"invite"}' $app/action | grep -q "Invite code"
+          # Update from the app (keeps every answer)
+          docker exec os curl -fsS -H 'Content-Type: application/json' -d '{}' $app/update
+          wait_job
       - name: It runs, signs in, and can pair a backup
         run: |
           set -eux

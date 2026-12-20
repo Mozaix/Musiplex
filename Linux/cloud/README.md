@@ -23,8 +23,8 @@ Pick one:
 - **An Android device at home** (phone, tablet or TV box, plugged in on your Wi‑Fi): no account
   with a card, and a free `yourname.duckdns.org` address. Your router forwards two ports to it.
   → **[ANDROID.md](ANDROID.md)**
-- **A Linux computer at home** (a spare PC or a Raspberry Pi): the same, set up by one download,
-  `Musiplex-…-Linux-Server.run`. → **[LINUX.md](LINUX.md)**
+- **A Linux computer at home** (a spare PC or a Raspberry Pi): the same, set up by one download
+  (`Musiplex-…-Linux-Server.tar.gz`: double-click **Set Up Musiplex Server**). → **[LINUX.md](LINUX.md)**
 - **Both**, so if one is off the other takes over by itself. → **[BACKUP.md](BACKUP.md)**
 - **A Linux server on the internet**, such as Oracle Cloud's *Always Free* server (4 ARM cores,
   24 GB of memory and 200 GB of storage, but Oracle asks for a card to check it's you), or any

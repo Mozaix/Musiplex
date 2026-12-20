@@ -18,18 +18,25 @@ apps switch to whichever one answers, and back again.
 1. **On your first server**, run:
 
    - Android (in Termux): `musiplex-cloud pair`
-   - Linux: `sudo musiplex-cloud pair`
+   - Linux: open **Musiplex Server** and press **Add a Backup** (or `sudo musiplex-cloud pair`)
 
    It shows a pairing code like `ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ`. It works once, for an hour.
    Keep it to yourself, like a password.
 
 2. **On the backup**, run its setup ([ANDROID.md](ANDROID.md) step 5, or [LINUX.md](LINUX.md)
-   step 3). When it asks *Is this your first Musiplex server?*, type `2`. Use the same DuckDNS name
-   and token as your first server, then type the pairing code. It checks it's talking to your
-   first server and asks you to confirm the address before it sends anything.
+   step 3). When it asks *Is this your first Musiplex server?*, choose the backup (type `2` in
+   Termux). Use the same DuckDNS name and token as your first server, then type the pairing code.
+   It checks it's talking to your first server, with the certificate for that address, before it
+   sends anything. Either one can be the first server and either the backup: Android and Android,
+   Linux and Linux, or one of each. Both have to be on the same home network (a Wi‑Fi repeater
+   that makes its own network keeps them apart).
 
 3. **On your router**, forward one more port: **TCP 8444 → the backup's address**, to the port its
    setup showed (usually 8443). Reserve the backup's address too, as you did for the first one.
+
+If one of them later gets a new address at home (another Wi‑Fi, or the router gave it a different
+one), the other finds it again by itself. The router's port forwarding still points at the old
+address, though, so reserve each one's address on the router.
 
 4. **Try it.** Turn the first server off for a minute: your apps keep playing from the backup.
    Turn it back on: anything you changed meanwhile is copied back.

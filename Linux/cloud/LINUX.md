@@ -36,39 +36,48 @@ public IPv4 address first.
 3. Keep the page open: the installer asks for the name and the **token** at the top of the page.
    The token is like a password: don't share it.
 
-## Step 3: Download and run it (10 minutes)
+## Step 3: Download it and open the setup (10 minutes)
 
 1. On the Linux computer, open <https://github.com/Mozaix/Musiplex/releases/latest> and, under
-   **Assets**, download **Musiplex-…-Linux-Server.run**.
-2. Don't double-click it: that only opens it as a long page of text (in Kate or another text
-   editor). Close that without saving. You run it from a terminal instead.
-3. Open **Terminal** (Ctrl+Alt+T; on CachyOS and other KDE systems it's called **Konsole**) and run:
+   **Assets**, download **Musiplex-…-Linux-Server.tar.gz**.
+2. In your Downloads folder, right-click it and choose **Extract › Extract archive here** (on
+   GNOME: **Extract**). You get a folder called **Musiplex Server …**.
+3. In that folder, double-click **Set Up Musiplex Server**. The **Musiplex Server** window opens
+   and asks everything there; no terminal needed.
 
-   ```sh
-   bash ~/Downloads/Musiplex-*-Linux-Server.run
-   ```
+In the window:
 
-   If you saved it somewhere else, change `~/Downloads` to that folder.
-
-It asks for your computer's password once (to install the service; the letters don't show as you
-type), then:
-
-1. **Is this your first Musiplex server?** Type `1`. (Type `2` to make it a backup for a server
-   you already have: see [BACKUP.md](BACKUP.md).)
-2. **Your DuckDNS name** and **token**. The token doesn't show while you paste it.
+1. **Is this your first Musiplex server?** Choose **Yes, my first server**. (Choose the backup to
+   add it to a server you already have: see [BACKUP.md](BACKUP.md).)
+2. **Your DuckDNS name** and **token**.
 3. **Your name** for Musiplex and a **password** (8 characters or more). You become the owner,
-   who can invite people.
-4. **Your email** (optional), to sign in with your email, and with Google once you set that up.
-5. **On a laptop:** whether to keep it awake. Say yes: it then doesn't go to sleep, even with the
-   lid closed, while Musiplex Online runs (the screen still turns off). Keep it plugged in. To let
-   it sleep again: `sudo systemctl disable --now musiplex-awake`.
+   who can invite people. **Your email** is optional, to sign in with your email, and with Google
+   once you set that up.
+4. **On a laptop:** leave **Keep this laptop awake** on. It then doesn't go to sleep, even with
+   the lid closed, while Musiplex Online runs (the screen still turns off). Keep it plugged in.
+
+Press **Set It Up**. Your computer asks for its password once, in its own password box, to install
+the server. The window shows each step, and at the end what to set on your router.
+
+Afterwards, **Musiplex Server** is in your app menu (search for it). It shows whether the server is
+running and whether the backup answers, and warns you if this computer's address changed (on
+another Wi‑Fi, for example). Its buttons restart the server, invite someone, add a backup and
+update it. The server itself runs in the background, with the window closed and after a restart.
+
+**Double-clicking only shows text?** Some desktops don't run icons from a download (GNOME, for
+example). Open a terminal in that folder (right-click › Open in Terminal) and type
+`bash musiplex-server.run`: it asks the same questions there.
+
+**No screen** (a Raspberry Pi you reach over SSH)? Download **Musiplex-…-Linux-Server.run**
+instead and run it in the terminal: `bash Musiplex-*-Linux-Server.run`. Don't double-click the
+.run file: that only opens it as text (in Kate, for example).
 
 On Arch-based systems (CachyOS, Manjaro, EndeavourOS) it installs Caddy with `pacman`; if the
 system's package list is out of date, it brings the system up to date first, as Arch requires.
 If you already run the regular Musiplex server on this computer (`Linux/install.sh`), both work
 side by side.
 
-When it finishes, it prints your address, this computer's address on your network, and the ports
+When it finishes, it shows your address, this computer's address on your network, and the ports
 to forward.
 
 What it installs: Python and Caddy, Musiplex in `/opt/musiplex`, everyone's accounts and songs in
@@ -111,7 +120,8 @@ in **Settings › Your Own Server**.
 
 | What | Command |
 |---|---|
-| Update Musiplex | download the new `Linux-Server.run` and run it the same way |
+| Update Musiplex | download the new `Linux-Server.tar.gz`, extract it, double-click **Set Up Musiplex Server**, press **Update** |
+| See how it's doing | open **Musiplex Server** from the app menu |
 | Make an invite code | `sudo musiplex-cloud invite` |
 | Accounts and space used | `sudo musiplex-cloud users` |
 | Change someone's password | `sudo musiplex-cloud passwd NAME` |

@@ -93,16 +93,16 @@ step("Get a free address",
      sc("browser", "duckdns.org", ("out", "token: a1b2c3d4-…"), ("hl", "yourname-music  .duckdns.org"), ("btn", "add domain")),
      link="https://www.duckdns.org", label="Open duckdns.org")
 step("Download the server",
-     "On the Linux computer, open Musiplex's download page and, under Assets, click the file ending in Linux-Server.run. It goes to your Downloads folder. It's the whole server in one file. Don't double-click it: that only opens it as a long page of text (in Kate, for example). You run it from Terminal in the next step.",
-     sc("browser", "github.com/Mozaix/Musiplex/releases", ("out", "▾ Assets"), ("out", "Musiplex-…-Android.apk"), ("hl", "Musiplex-…-Linux-Server.run"), ("out", "Musiplex-…-Windows-Setup.exe")),
+     "On the Linux computer, open Musiplex's download page and, under Assets, click the file ending in Linux-Server.tar.gz. In your Downloads folder, right-click it and choose Extract › Extract archive here (or just Extract). You get a folder called Musiplex Server.",
+     sc("browser", "github.com/Mozaix/Musiplex/releases", ("out", "▾ Assets"), ("out", "Musiplex-…-Android.apk"), ("hl", "Musiplex-…-Linux-Server.tar.gz"), ("out", "Musiplex-…-Linux-Server.run")),
      link="https://github.com/Mozaix/Musiplex/releases/latest", label="Open the download page")
-step("Run it",
-     "Open Terminal (Ctrl+Alt+T; on CachyOS and other KDE systems it's called Konsole), paste this line and press Enter. It asks for your computer's password once, to install the service: the letters don't show as you type. Then type 1 (your first server). If you saved the file somewhere else, change ~/Downloads to that folder.",
-     sc("terminal", "Terminal", ("cmd", "bash ~/Downloads/Musiplex-*-Linux-Server.run"), ("out", "It needs your password once, to install the service."), ("hl", "Is this your first Musiplex server?  1")),
-     command="bash ~/Downloads/Musiplex-*-Linux-Server.run")
+step("Open the setup",
+     "In that folder, double-click Set Up Musiplex Server. The Musiplex Server window opens and asks everything there: no terminal. Choose Yes, my first server. (If double-clicking only shows text, open a terminal in that folder and type the line below.)",
+     sc("browser", "Musiplex Server", ("big", "Is this your first Musiplex server?"), ("hl", "Yes, my first (or only) server"), ("out", "No, a backup for my first server")),
+     command="bash musiplex-server.run")
 step("Your address and account",
-     "It asks for the DuckDNS name and token (the token doesn't show while you paste), then a name and password for you. You'll be the owner, who can invite people. Your email is optional, for Continue with Google. On a laptop it also offers to keep it awake, even with the lid closed: say yes, and keep it plugged in.",
-     sc("terminal", "Terminal", ("out", "==> Your free address (duckdns.org)"), ("hl", "The name you picked: yourname-music"), ("hl", "Your DuckDNS token: "), ("ok", "DuckDNS now points yourname-music.duckdns.org at your home."), ("hl", "Your name: sam")))
+     "Paste the DuckDNS name and token, then pick a name and password for you. You'll be the owner, who can invite people. Your email is optional, for Continue with Google. On a laptop, leave Keep this laptop awake on and keep it plugged in. Press Set It Up: your computer asks for its password once, in its own box.",
+     sc("browser", "Musiplex Server", ("field", "yourname-music"), ("field", "Your DuckDNS token"), ("field", "sam"), ("btn", "Set It Up")))
 step("Set up the router",
      "At the end it shows this computer's address and two ports. On the router's page: reserve that address for this computer (DHCP reservation or Static IP), then forward TCP 80 and TCP 443 to it, to the ports shown (usually 80 and 443). Don't use DMZ or UPnP.",
      sc("router", "Router › Forward Rules › Port Mapping", ("field", "Internal host: 192.168.1.40"), ("hl", "TCP  80 → 80"), ("hl", "TCP  443 → 443"), ("btn", "Apply")))
@@ -114,14 +114,15 @@ step("Sign in everywhere",
      "iPhone and iPad: menu › Musiplex Online. Mac: Settings › Musiplex Online, then Send My Library. Android, Windows and Linux: menu › Musiplex Online. Any browser: open your address. To add someone: Settings › Account › Invite Someone.",
      sc("phone", "Musiplex › Musiplex Online", ("field", "yourname-music.duckdns.org"), ("field", "Name or email"), ("field", "Password"), ("btn", "Sign In")))
 step("Add a backup server (optional)",
-     "An Android device or another Linux computer at home can keep a copy of everything and take over by itself when this one is off. On this server, run the line below: it shows a pairing code. On the other one, run its setup, type 2 (a backup) and then the code. Then forward one more port on the router: TCP 8444 → the backup's address and the port its setup shows.",
-     sc("terminal", "Terminal", ("cmd", "sudo musiplex-cloud pair"), ("out", "Pairing code for your backup server (works for an hour):"), ("hl", "ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ")),
+     "An Android device or another Linux computer at home can keep a copy of everything and take over by itself when this one is off. Open Musiplex Server here and press Add a Backup: it shows a pairing code. On the other one, run its setup, choose a backup and type the code. Then forward one more port on the router: TCP 8444 → the backup's address and the port it shows. Both have to be on the same home network.",
+     sc("browser", "Musiplex Server", ("btn", "Add a Backup"), ("out", "Type this on the backup (works for an hour):"), ("hl", "ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ")),
      command="sudo musiplex-cloud pair")
+step("Your server's app",
+     "Search for Musiplex Server in your app menu at any time. It shows whether the server is running, whether the backup answers, and warns you if this computer's address changed (another Wi‑Fi, for example). It also has buttons to restart, invite someone or add a backup. The server itself runs in the background, even with the window closed and after a restart.",
+     sc("browser", "Musiplex Server", ("ok", "● Running"), ("out", "Your backup answers. Last copied: 12 s ago."), ("btn", "Invite Someone")))
 step("Keep it up to date",
-     "When there's a new Musiplex, download the new Linux-Server.run and run it the same way. Your accounts, songs and settings stay.",
-     sc("terminal", "Terminal", ("cmd", "bash ~/Downloads/Musiplex-*-Linux-Server.run"), ("ok", "Musiplex Online is running on this computer.")),
-     command="bash ~/Downloads/Musiplex-*-Linux-Server.run")
-
+     "When there's a new Musiplex, download the new Linux-Server.tar.gz, extract it and double-click Set Up Musiplex Server again, then press Update. Your accounts, songs and settings stay.",
+     sc("browser", "Musiplex Server", ("big", "Update to the new version"), ("out", "Your accounts, songs and settings stay."), ("btn", "Update")))
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["js"]:
