@@ -115,6 +115,50 @@ jobs:
         if: failure()
         run: sudo journalctl -u musiplex-cloud -u musiplex-caddy --no-pager | tail -60
 
+  linux-server-distros:
+    # The same download on Arch (CachyOS, Manjaro…) and Fedora: a fresh system with systemd in a container.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [archlinux, fedora]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start a fresh ${{ matrix.os }} with systemd
+        run: |
+          set -eux
+          bash Linux/cloud/make-server-installer.sh ci
+          if [ "${{ matrix.os }}" = fedora ]; then
+            printf 'FROM fedora:latest\nRUN dnf install -y -q systemd && dnf clean all\n' > Dockerfile.os
+          else
+            printf 'FROM archlinux:latest\n' > Dockerfile.os
+          fi
+          docker build -q -t os - < Dockerfile.os
+          docker run -d --name os --privileged --cgroupns=host -e container=docker \
+            -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /run/lock -v "$PWD/dist:/dist:ro" \
+            os /usr/lib/systemd/systemd
+          for i in $(seq 1 30); do docker exec os systemctl is-system-running 2>/dev/null | grep -qE 'running|degraded' && break; sleep 2; done
+      - name: Install a home server with the download
+        run: |
+          set -eux
+          printf '1\nci-music\n00000000-0000-0000-0000-000000000000\nowner1\ntest-pass-111\ntest-pass-111\n\n' |
+            docker exec -i -e MUSIPLEX_SETUP_TEST=1 os bash /dist/Musiplex-ci-Linux-Server.run
+      - name: It runs, signs in, and can pair a backup
+        run: |
+          set -eux
+          docker exec os systemctl is-active musiplex-cloud musiplex-caddy
+          test "$(docker exec os curl -fsS http://127.0.0.1:8780/ping)" = musiplex
+          docker exec os curl -fsS -X POST -H 'Content-Type: application/json' \
+            -d '{"user":"owner1","password":"test-pass-111","device":"ci"}' http://127.0.0.1:8780/account/login | grep -q token
+          docker exec os musiplex-cloud pair | grep -E '[A-Z2-7]{4}-[A-Z2-7]{4}-'
+          docker exec os musiplex-cloud users | grep owner1
+          docker exec os sh -c 'read -r h s < /etc/musiplex-online/ports; test "$s" = 443'
+          printf '' | docker exec -i -e MUSIPLEX_SETUP_TEST=1 os bash /dist/Musiplex-ci-Linux-Server.run
+          docker exec os musiplex-cloud users | grep owner1
+      - name: Logs
+        if: failure()
+        run: docker exec os journalctl -u musiplex-cloud -u musiplex-caddy --no-pager | tail -60 || true
+
   windows:
     runs-on: windows-latest
     steps:

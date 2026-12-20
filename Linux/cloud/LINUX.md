@@ -1,6 +1,6 @@
 # Musiplex Online on a Linux computer at home
 
-Turn a Linux computer that stays on at home (a spare PC, an old laptop or a Raspberry Pi) into
+Turn a Linux computer that stays on at home (a spare PC, a laptop or a Raspberry Pi) into
 your Musiplex Online server. It's the same server as on an Android device at home
 ([ANDROID.md](ANDROID.md)), set up by one download. It costs nothing, needs no card, and you
 reach it from anywhere at your own free address, like `https://yourname.duckdns.org`.
@@ -10,8 +10,8 @@ The apps show the same steps as a guide that plays like a video: **Linux Server*
 
 **You'll need**
 
-- A computer with **Debian, Ubuntu, Linux Mint or Raspberry Pi OS** that stays on, with plenty of
-  free storage (that's the space for everyone's songs). A cable to the router is best.
+- A computer that stays on, with **Ubuntu, Debian, Linux Mint, Raspberry Pi OS, CachyOS, Arch,
+  Manjaro, EndeavourOS or Fedora**, and plenty of free storage (that's the space for everyone's songs). A cable to the router is best.
 - The password for your home router's settings page (often printed on a sticker on the router).
 - About 20 minutes.
 
@@ -54,6 +54,14 @@ It asks for your computer's password once (to install the service), then:
 3. **Your name** for Musiplex and a **password** (8 characters or more). You become the owner,
    who can invite people.
 4. **Your email** (optional), to sign in with your email, and with Google once you set that up.
+5. **On a laptop:** whether to keep it awake. Say yes: it then doesn't go to sleep, even with the
+   lid closed, while Musiplex Online runs (the screen still turns off). Keep it plugged in. To let
+   it sleep again: `sudo systemctl disable --now musiplex-awake`.
+
+On Arch-based systems (CachyOS, Manjaro, EndeavourOS) it installs Caddy with `pacman`; if the
+system's package list is out of date, it brings the system up to date first, as Arch requires.
+If you already run the regular Musiplex server on this computer (`Linux/install.sh`), both work
+side by side.
 
 When it finishes, it prints your address, this computer's address on your network, and the ports
 to forward.

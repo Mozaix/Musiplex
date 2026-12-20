@@ -17,7 +17,7 @@ tar -C "$work" -czf "$work/payload.tgz" Musiplex
 
 cat > "$out" <<'HEAD'
 #!/usr/bin/env bash
-# Musiplex Online server for Linux (Debian, Ubuntu, Linux Mint, Raspberry Pi OS).
+# Musiplex Online server for Linux (Debian, Ubuntu, Mint, Raspberry Pi OS, Arch, CachyOS, Manjaro, Fedora).
 # Turns this computer into your own always-on Musiplex server, like an Android device at home.
 #
 #   bash Musiplex-*-Linux-Server.run

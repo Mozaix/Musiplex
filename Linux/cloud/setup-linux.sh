@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Musiplex Online on a Linux computer at home (a spare PC, laptop or Raspberry Pi that stays on):
 # the same kind of server as an Android device at home (ANDROID.md), as a background service.
-# Made for Debian, Ubuntu, Linux Mint and Raspberry Pi OS. The Musiplex-…-Linux-Server.run
+# Made for Debian, Ubuntu, Linux Mint, Raspberry Pi OS, Arch, CachyOS, Manjaro, EndeavourOS and
+# Fedora. The Musiplex-…-Linux-Server.run
 # download runs this for you; from a copy of the repo:  sudo bash Linux/cloud/setup-linux.sh
 #
 # It asks whether this is your first Musiplex server or a backup for it: a backup keeps a copy of
@@ -13,7 +14,10 @@ say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 die() { printf '\n\033[31m%s\033[0m\n' "$*" >&2; exit 1; }
 
 [[ $EUID -eq 0 ]] || die "Run it with sudo:  sudo bash $0"
-command -v apt-get >/dev/null || die "This setup is for Debian, Ubuntu, Linux Mint and Raspberry Pi OS (it uses apt)."
+if command -v apt-get >/dev/null; then pm=apt          # Debian, Ubuntu, Mint, Raspberry Pi OS
+elif command -v pacman >/dev/null; then pm=pacman     # Arch, CachyOS, Manjaro, EndeavourOS
+elif command -v dnf >/dev/null; then pm=dnf           # Fedora
+else die "This setup is for Debian, Ubuntu, Linux Mint, Raspberry Pi OS, Arch, CachyOS, Manjaro, EndeavourOS and Fedora."; fi
 command -v systemctl >/dev/null || die "This setup needs systemd."
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -27,13 +31,30 @@ umask 022
 mkdir -p "$conf"
 chmod 700 "$conf"
 
+pkg_install() {   # install packages with this computer's own package manager
+  case "$pm" in
+    apt) apt-get install -y -qq "$@" </dev/null >/dev/null ;;
+    dnf) dnf install -y -q "$@" </dev/null >/dev/null ;;
+    pacman)
+      # Arch installs new packages only on an up-to-date system: if the package list is out of date,
+      # bring the system up to date first (what pacman -Syu does).
+      pacman -S --needed --noconfirm "$@" </dev/null >/dev/null 2>&1 || {
+        echo "Updating the system first (Arch needs that before it installs something new)…"
+        pacman -Syu --needed --noconfirm "$@" </dev/null >/dev/null; } ;;
+  esac
+}
+
 say "Installing what it needs (Python, curl)"
-export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq </dev/null
-apt-get install -y -qq python3 python3-venv curl ca-certificates </dev/null >/dev/null
+case "$pm" in
+  apt) export DEBIAN_FRONTEND=noninteractive
+       apt-get update -qq </dev/null
+       pkg_install python3 python3-venv curl ca-certificates ;;
+  pacman) pkg_install python curl ca-certificates ;;
+  dnf) pkg_install python3 curl ca-certificates shadow-utils util-linux ;;
+esac
 
 say "Copying Musiplex to $dest"
-id musiplex >/dev/null 2>&1 || useradd --system --home-dir "$data" --shell /usr/sbin/nologin musiplex
+id musiplex >/dev/null 2>&1 || useradd --system --home-dir "$data" --shell "$(command -v nologin || echo /usr/sbin/nologin)" musiplex
 mkdir -p "$dest" "$data"
 if [[ "$src" != "$dest" ]]; then
   rm -rf "$dest/Linux" "$dest/Client"
@@ -139,8 +160,9 @@ cat > /usr/local/bin/musiplex-cloud <<EOF
 #!/bin/sh
 # Accounts and invites: musiplex-cloud adduser NAME | invite | passwd NAME | deluser NAME | users
 #                       | email NAME EMAIL | google (Continue with Google) | address | pair (add a backup)
+[ "\$(id -u)" = 0 ] || exec sudo "\$0" "\$@"
 cd /
-exec sudo -u musiplex env MUSIPLEX_CLOUD_DATA=$data MUSIPLEX_HTTPS_PORT=$https_port XDG_DATA_HOME=$tls \\
+exec runuser -u musiplex -- env MUSIPLEX_CLOUD_DATA=$data MUSIPLEX_HTTPS_PORT=$https_port XDG_DATA_HOME=$tls \\
   $py $dest/Linux/cloud/musiplex_cloud.py --data $data "\$@"
 EOF
 chmod 755 /usr/local/bin/musiplex-cloud
@@ -176,11 +198,13 @@ if [[ "$role" = main ]]; then
   had_caddy=""
   command -v caddy >/dev/null && had_caddy=1
   if [[ -z "$had_caddy" ]]; then
-    apt-get install -y -qq debian-keyring debian-archive-keyring apt-transport-https gnupg </dev/null >/dev/null
-    curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
-    curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt > /etc/apt/sources.list.d/caddy-stable.list
-    apt-get update -qq </dev/null
-    apt-get install -y -qq caddy </dev/null >/dev/null
+    if [[ "$pm" = apt ]]; then
+      pkg_install debian-keyring debian-archive-keyring apt-transport-https gnupg
+      curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+      curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt > /etc/apt/sources.list.d/caddy-stable.list
+      apt-get update -qq </dev/null
+    fi
+    pkg_install caddy     # Arch and Fedora have Caddy in their own repositories
     # Its own Caddy runs as Musiplex's, below; the one the package starts isn't needed.
     systemctl disable --now caddy >/dev/null 2>&1 || true
     touch "$conf/caddy-was-installed-by-musiplex"
@@ -239,9 +263,43 @@ else
   rm -f /etc/systemd/system/musiplex-caddy.service
 fi
 
-# Open the port(s) if this computer has a firewall turned on.
+# Open the port(s) if this computer has a firewall turned on (ufw: Ubuntu, CachyOS; firewalld: Fedora).
 if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
   for p in $http_port $https_port; do [[ "$p" != 0 ]] && ufw allow "$p/tcp" >/dev/null; done
+fi
+if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
+  for p in $http_port $https_port; do [[ "$p" != 0 ]] && firewall-cmd --quiet --permanent --add-port="$p/tcp"; done
+  firewall-cmd --quiet --reload
+fi
+
+# ---- a laptop: keep it awake (a server that sleeps can't play your music)
+if compgen -G "/sys/class/power_supply/BAT*" >/dev/null; then
+  if [[ ! -f "$conf/awake" ]]; then
+    say "This is a laptop"
+    echo "A server has to stay awake. Musiplex can keep this laptop from going to sleep, even with the"
+    echo "lid closed, while it's on. Keep it plugged in. (The screen still turns off as usual.)"
+    read -rp "Keep this laptop awake? [Y/n]: " awake
+    case "$awake" in [nN]*) echo no > "$conf/awake" ;; *) echo yes > "$conf/awake" ;; esac
+  fi
+  if [[ "$(cat "$conf/awake")" = yes ]]; then
+    cat > /etc/systemd/system/musiplex-awake.service <<EOF
+[Unit]
+Description=Musiplex Online: keep this laptop awake, even with the lid closed
+
+[Service]
+ExecStart=$(command -v systemd-inhibit) --what=sleep:handle-lid-switch --who=Musiplex "--why=Musiplex Online is serving your music" --mode=block $(command -v sleep) infinity
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload
+    systemctl enable --now musiplex-awake >/dev/null 2>&1 || true
+  else
+    systemctl disable --now musiplex-awake >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/musiplex-awake.service
+  fi
 fi
 
 if [[ "$role" = backup ]] && ! grep -q '"role": "backup"' "$data/node.json" 2>/dev/null; then
@@ -308,4 +366,7 @@ Check it from mobile data (Wi‑Fi off): https://$domain
   - Add a backup server (an Android device or another computer): sudo musiplex-cloud pair
   - Logs: journalctl -u musiplex-cloud -f   (and -u musiplex-caddy)
 EOF
+  [[ -f /etc/systemd/system/musiplex-awake.service ]] &&
+    echo "  - This laptop stays awake while Musiplex Online runs. To let it sleep again:  sudo systemctl disable --now musiplex-awake"
+  true
 fi

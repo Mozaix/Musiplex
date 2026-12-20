@@ -82,8 +82,8 @@ step("Keep it up to date",
 # ---- a Linux computer at home (the Linux-Server.run download)
 S = GUIDES["linux"]
 step("What you need",
-     "A Linux computer that can stay on at home: a spare PC, an old laptop or a Raspberry Pi, with Debian, Ubuntu, Linux Mint or Raspberry Pi OS. A cable to the router is best. Your router's password, usually on its sticker. About 20 minutes. It's free, and nothing asks for a card.",
-     sc("terminal", "Your Linux computer", ("ok", "✓ Stays on, plugged in"), ("ok", "✓ On your home network"), ("ok", "✓ Debian, Ubuntu, Mint or Raspberry Pi OS"), ("ok", "✓ Free space for music")))
+     "A Linux computer that can stay on at home: a spare PC, a laptop or a Raspberry Pi, with Ubuntu, Debian, Linux Mint, Raspberry Pi OS, CachyOS, Arch, Manjaro, EndeavourOS or Fedora. A cable to the router is best. Your router's password, usually on its sticker. About 20 minutes. It's free, and nothing asks for a card.",
+     sc("terminal", "Your Linux computer", ("ok", "✓ Stays on, plugged in"), ("ok", "✓ On your home network"), ("ok", "✓ Ubuntu, Debian, Mint, CachyOS, Arch or Fedora"), ("ok", "✓ Free space for music")))
 step("Check your internet allows it",
      "On your home network, open api.ipify.org and note the number. Then open your router's page (often 192.168.1.1 or 192.168.0.1) and find its WAN or Internet IP. The same number means you're fine. A different one means your provider shares one address between homes (CGNAT): ask them for a public IPv4 address first.",
      sc("browser", "api.ipify.org", ("big", "203.0.113.7"), ("out", "Router › WAN IP: 203.0.113.7"), ("ok", "Same number ✓")),
@@ -101,7 +101,7 @@ step("Run it",
      sc("terminal", "Terminal", ("cmd", "bash ~/Downloads/Musiplex-*-Linux-Server.run"), ("out", "It needs your password once, to install the service."), ("hl", "Is this your first Musiplex server?  1")),
      command="bash ~/Downloads/Musiplex-*-Linux-Server.run")
 step("Your address and account",
-     "It asks for the DuckDNS name and token (the token doesn't show while you paste), then a name and password for you. You'll be the owner, who can invite people. Your email is optional, for Continue with Google.",
+     "It asks for the DuckDNS name and token (the token doesn't show while you paste), then a name and password for you. You'll be the owner, who can invite people. Your email is optional, for Continue with Google. On a laptop it also offers to keep it awake, even with the lid closed: say yes, and keep it plugged in.",
      sc("terminal", "Terminal", ("out", "==> Your free address (duckdns.org)"), ("hl", "The name you picked: yourname-music"), ("hl", "Your DuckDNS token: "), ("ok", "DuckDNS now points yourname-music.duckdns.org at your home."), ("hl", "Your name: sam")))
 step("Set up the router",
      "At the end it shows this computer's address and two ports. On the router's page: reserve that address for this computer (DHCP reservation or Static IP), then forward TCP 80 and TCP 443 to it, to the ports shown (usually 80 and 443). Don't use DMZ or UPnP.",

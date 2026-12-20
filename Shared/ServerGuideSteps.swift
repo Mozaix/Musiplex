@@ -77,9 +77,9 @@ extension ServerGuide {
     ]
     static let linux: [GuideStep] = [
         GuideStep(title: "What you need",
-                  body: "A Linux computer that can stay on at home: a spare PC, an old laptop or a Raspberry Pi, with Debian, Ubuntu, Linux Mint or Raspberry Pi OS. A cable to the router is best. Your router's password, usually on its sticker. About 20 minutes. It's free, and nothing asks for a card.",
+                  body: "A Linux computer that can stay on at home: a spare PC, a laptop or a Raspberry Pi, with Ubuntu, Debian, Linux Mint, Raspberry Pi OS, CachyOS, Arch, Manjaro, EndeavourOS or Fedora. A cable to the router is best. Your router's password, usually on its sticker. About 20 minutes. It's free, and nothing asks for a card.",
                   command: nil, link: nil, linkLabel: nil,
-                  scene: GuideScene(kind: .terminal, bar: "Your Linux computer", lines: [.init(.ok, "✓ Stays on, plugged in"), .init(.ok, "✓ On your home network"), .init(.ok, "✓ Debian, Ubuntu, Mint or Raspberry Pi OS"), .init(.ok, "✓ Free space for music")])),
+                  scene: GuideScene(kind: .terminal, bar: "Your Linux computer", lines: [.init(.ok, "✓ Stays on, plugged in"), .init(.ok, "✓ On your home network"), .init(.ok, "✓ Ubuntu, Debian, Mint, CachyOS, Arch or Fedora"), .init(.ok, "✓ Free space for music")])),
         GuideStep(title: "Check your internet allows it",
                   body: "On your home network, open api.ipify.org and note the number. Then open your router's page (often 192.168.1.1 or 192.168.0.1) and find its WAN or Internet IP. The same number means you're fine. A different one means your provider shares one address between homes (CGNAT): ask them for a public IPv4 address first.",
                   command: nil, link: "https://api.ipify.org", linkLabel: "Open api.ipify.org",
@@ -97,7 +97,7 @@ extension ServerGuide {
                   command: "bash ~/Downloads/Musiplex-*-Linux-Server.run", link: nil, linkLabel: nil,
                   scene: GuideScene(kind: .terminal, bar: "Terminal", lines: [.init(.cmd, "bash ~/Downloads/Musiplex-*-Linux-Server.run"), .init(.out, "It needs your password once, to install the service."), .init(.hl, "Is this your first Musiplex server?  1")])),
         GuideStep(title: "Your address and account",
-                  body: "It asks for the DuckDNS name and token (the token doesn't show while you paste), then a name and password for you. You'll be the owner, who can invite people. Your email is optional, for Continue with Google.",
+                  body: "It asks for the DuckDNS name and token (the token doesn't show while you paste), then a name and password for you. You'll be the owner, who can invite people. Your email is optional, for Continue with Google. On a laptop it also offers to keep it awake, even with the lid closed: say yes, and keep it plugged in.",
                   command: nil, link: nil, linkLabel: nil,
                   scene: GuideScene(kind: .terminal, bar: "Terminal", lines: [.init(.out, "==> Your free address (duckdns.org)"), .init(.hl, "The name you picked: yourname-music"), .init(.hl, "Your DuckDNS token: "), .init(.ok, "DuckDNS now points yourname-music.duckdns.org at your home."), .init(.hl, "Your name: sam")])),
         GuideStep(title: "Set up the router",
