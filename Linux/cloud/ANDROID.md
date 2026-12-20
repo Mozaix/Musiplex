@@ -145,6 +145,8 @@ Still not working? See "Something's wrong" below.
 - **Mac:** Musiplex › Settings › **Musiplex Online**. Sign in, then **Send My Library**. It sends
   your songs (only what's missing) and your playlists, and with *Keep sending new songs and
   playlists* on, it sends what's new every 30 minutes. Playlist changes you make on a phone stay.
+- **Windows and Linux app:** Settings › **Musiplex Online**. Sign in, then **Send My Library** (songs and
+  playlists, the same as the Mac). It keeps sending while the app runs, even with its window closed.
 - **Android:** in the connection sheet, type the address and sign in.
 - **Windows, or any computer:** open the address in a browser and sign in.
 

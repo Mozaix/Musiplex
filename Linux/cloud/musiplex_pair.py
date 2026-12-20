@@ -28,11 +28,15 @@ import os
 import secrets
 import shutil
 import socket
+import sys
 import ssl
 import time
 from pathlib import Path
 
 from aiohttp import ClientSession, ClientTimeout, web
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pair_code  # noqa: E402
 
 EVERY = 15                      # seconds between looks at the other server
 SETTLE_NS = 3_000_000_000       # files changed in the last 3 s aren't offered yet (still being written)
@@ -72,18 +76,12 @@ def good_lan_url(url) -> bool:
 
 
 def make_code(ip: str, port: int, secret: bytes) -> str:
-    raw = ipaddress.IPv4Address(ip).packed + port.to_bytes(2, "big") + secret
-    text = base64.b32encode(raw).decode().rstrip("=")
-    return "-".join(text[i:i + 4] for i in range(0, len(text), 4))
+    return pair_code.make(ip, port, secret)
 
 
 def read_code(code: str) -> tuple[str, int, str]:
-    text = "".join(ch for ch in code.upper() if ch.isalnum())
-    text = text.replace("0", "O").replace("1", "I").replace("8", "B")      # read off a screen
-    raw = base64.b32decode(text + "=" * (-len(text) % 8))
-    if len(raw) != 16:
-        raise ValueError("That code isn't complete. It's 7 groups of letters and numbers.")
-    return str(ipaddress.IPv4Address(raw[:4])), int.from_bytes(raw[4:6], "big"), raw[6:].hex()
+    """The main server's address and port, and the one-time secret (new and pre-3.3.5 codes)."""
+    return pair_code.read(code, lan_ip())
 
 
 def skipped(rel: str) -> bool:
@@ -292,14 +290,18 @@ class Pair:
         self.node.load()
         body = await self.cloud.body(request)
         pairing = self.node.db.get("pairing") or {}
+        url = str(body.get("url", ""))
         code_ok = (pairing.get("secret") and time.time() < pairing.get("until", 0)
-                   and hmac.compare_digest(str(body.get("code", "")).encode(), pairing["secret"].encode()))
+                   and hmac.compare_digest(str(body.get("code", "")).encode(), pairing["secret"].encode())
+                   and pairing.get("usedBy") in (None, url.rstrip("/")))
         if not code_ok:
             if (wait := await self.cloud.slow_down(request)):
                 return web.json_response({"error": wait}, status=429)
             self.cloud.failed(request)
-            return web.json_response({"error": "That pairing code is wrong or older than an hour. Make a new one: musiplex-cloud pair"}, status=403)
-        url, secret = str(body.get("url", "")), str(body.get("secret", ""))
+            return web.json_response({"error": "That pairing code isn't this server's current one: it's from an "
+                                               "older pairing, or more than an hour old. Make a new one on this server "
+                                               "(musiplex-cloud pair, or Add a Backup in Musiplex Server)."}, status=403)
+        secret = str(body.get("secret", ""))
         try:
             port = int(body.get("port", 0))
         except (TypeError, ValueError):
@@ -312,7 +314,8 @@ class Pair:
         public = f"https://{domain_of(mine)}" + ("" if port == 443 else f":{port}")
         if TEST and body.get("public"):
             public = str(body["public"])
-        self.node.db.pop("pairing", None)
+        pairing["usedBy"] = url.rstrip("/")          # the same backup can try again within the hour
+        self.node.db["pairing"] = pairing
         self.node.db.update(role="main", public=mine,
                             peer={"url": url.rstrip("/"), "domain": domain_of(mine), "secret": secret, "public": public})
         self.node.save()
@@ -576,12 +579,13 @@ def pair_command(data: Path, port: int | None, ip: str | None):
             port = int(conf.read_text().split()[1])          # Android: "HTTP HTTPS"
         except (OSError, ValueError, IndexError):
             port = 443
-    secret = secrets.token_bytes(10)
+    secret = secrets.token_bytes(6)
     node.db["pairing"] = {"secret": secret.hex(), "until": time.time() + 3600}
     node.db["lan_port"] = port
     node.save()
     print("Pairing code for your backup server (works for an hour):\n")
     print("   " + make_code(ip, port, secret) + "\n")
+    print(pair_code.NOTE)
     print(f"It points to this server at {ip}, port {port}. On the backup, run its setup and choose")
     print("\"a backup for my first server\", then type this code.")
 

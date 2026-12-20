@@ -20,7 +20,7 @@ apps switch to whichever one answers, and back again.
    - Android (in Termux): `musiplex-cloud pair`
    - Linux: open **Musiplex Server** and press **Add a Backup** (or `sudo musiplex-cloud pair`)
 
-   It shows a pairing code like `ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ`. It works once, for an hour.
+   It shows a pairing code like `7K3Q-D2XM-9APB-40RT`. It works for an hour. There is no letter O in it: every round character is the number zero.
    Keep it to yourself, like a password.
 
 2. **On the backup**, run its setup ([ANDROID.md](ANDROID.md) step 5, or [LINUX.md](LINUX.md)

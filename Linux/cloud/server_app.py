@@ -41,6 +41,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import pair_code  # noqa: E402
 DEST = Path("/opt/musiplex")
 INFO = DEST / "server-info.json"
 STATUS = Path("/run/musiplex-cloud/pair.json")
@@ -53,17 +55,9 @@ DOWNLOADS = "https://github.com/Mozaix/Musiplex/releases/download/"
 
 
 def pairing_code(typed: str) -> str | None:
-    """The pairing code as typed: spaces, dashes, lower case, and 0/1/8 for O/I/B are all fine (the same
-    as musiplex_pair.read_code). None if it isn't a whole code."""
-    text = "".join(ch for ch in str(typed).upper() if ch.isalnum())
-    text = text.replace("0", "O").replace("1", "I").replace("8", "B")
-    try:
-        raw = base64.b32decode(text + "=" * (-len(text) % 8))
-    except (ValueError, base64.binascii.Error):
-        return None
-    if len(raw) != 16:
-        return None
-    return "-".join(text[i:i + 4] for i in range(0, len(text), 4))
+    """The pairing code as typed: spaces, dashes, lower case, and O/I/L for 0/1 are all fine (the same
+    as musiplex_pair.read_code). None if it isn't a whole code; ValueError for a typo."""
+    return pair_code.tidy(typed)
 
 
 def version_of(root: Path) -> str | None:
@@ -175,6 +169,7 @@ class App:
         self.source = source if source and (source / "Linux" / "cloud" / "setup-linux.sh").exists() else None
         self.job = Job()
         self.fresh: Path | None = None         # a newer download for the setup to use
+        self.restart_into: Path | None = None  # set after that download: the app restarts from it
         self.seen = time.time() + 90          # the window has a while to open before the first hello
         self.token = secrets.token_urlsafe(18)
 
@@ -247,9 +242,9 @@ class App:
             typed = str(a.get("code", "")).strip()
             code = pairing_code(typed)
             if not code:
-                raise ValueError("That pairing code isn't complete. It's 7 groups of letters and numbers, like "
-                                 "ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ, from musiplex-cloud pair on your first server."
-                                 if typed else "Type the pairing code from your first server (musiplex-cloud pair).")
+                raise ValueError("That pairing code isn't complete. It's 16 letters and numbers, like "
+                                 "7K3Q-D2XM-9APB-40RT, from Add a Backup (or musiplex-cloud pair) on your first server."
+                                 if typed else "Type the pairing code from your first server (Add a Backup, or musiplex-cloud pair).")
             keep["code"] = code
             outside = str(a.get("outside", "") or "8444").strip()
             if not outside.isdigit() or not 0 < int(outside) < 65536:
@@ -323,6 +318,9 @@ class App:
         previous, self.source = self.source, source
         if not install:
             self.fresh = folder
+            new_app = source / "Linux" / "cloud" / "server_app.py"
+            if "--reopened" in new_app.read_text(errors="replace"):
+                self.restart_into = source       # this window switches to the new download's app
             return info["version"]
         try:
             self.update(cleanup_extra=folder)
@@ -456,7 +454,8 @@ def handler_for(app: App, port_holder: list[int]):
                 if path == "api/latest":
                     return self.json(app.latest())
                 if path == "api/download":
-                    return self.json({"version": app.download_newest(install=body.get("install", True) is not False)})
+                    install = body.get("install", True) is not False
+                    return self.json({"version": app.download_newest(install=install), "restart": not install})
                 if path == "api/action":
                     return self.json({"text": app.action(str(body.get("do", "")))})
                 if path == "api/quit":
@@ -491,6 +490,8 @@ def main():
     ap.add_argument("--no-window", action="store_true")
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--token")
+    ap.add_argument("--reopened", action="store_true", help=argparse.SUPPRESS)   # a window is already open
+    ap.add_argument("--fresh", help=argparse.SUPPRESS)                             # remove this folder at the end
     args = ap.parse_args()
     source = Path(args.source).resolve() if args.source else HERE.parent.parent
     if source == DEST and not args.source:
@@ -498,19 +499,30 @@ def main():
     app = App(source)
     if args.token:
         app.token = args.token
+    if args.fresh:
+        app.fresh = Path(args.fresh)
     port_holder = [0]
     server = ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(app, port_holder))
     port_holder[0] = server.server_address[1]
     url = f"http://127.0.0.1:{port_holder[0]}/{app.token}/"
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    if args.no_window:
+    if args.no_window or args.reopened:
         print(url, flush=True)
     else:
         print("Musiplex Server is open in a window. (Closing this doesn't stop your server.)", flush=True)
         open_window(url)
     # Stays while the window is open (it says hello every few seconds) or the setup is running.
     while args.no_window or app.job.running or time.time() - app.seen < 45:
-        time.sleep(2)
+        time.sleep(1)
+        if app.restart_into and not app.job.running:
+            # A newer download for the setup: carry on in its app (same window, same address), so the
+            # setup screen and its checks are the new ones too.
+            new = app.restart_into
+            server.shutdown()
+            server.server_close()
+            again = [sys.executable, str(new / "Linux" / "cloud" / "server_app.py"), "--source", str(new),
+                     "--port", str(port_holder[0]), "--token", app.token, "--fresh", str(app.fresh)]
+            os.execv(sys.executable, again + (["--no-window"] if args.no_window else ["--reopened"]))
     server.shutdown()
     if app.fresh:
         shutil.rmtree(app.fresh, ignore_errors=True)

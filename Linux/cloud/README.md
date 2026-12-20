@@ -94,6 +94,8 @@ If you have your own domain, point it at the server's IP first and then run
 - **Mac:** Musiplex › Settings › **Musiplex Online**. Sign in, then **Send My Library**. It sends
   your songs (only what's missing) and your playlists, and with *Keep sending new songs and
   playlists* on, it sends what's new every 30 minutes. Playlist changes you make on a phone stay.
+- **Windows and Linux app:** Settings › **Musiplex Online**. Sign in, then **Send My Library** (songs and
+  playlists, the same as the Mac). It keeps sending while the app runs, even with its window closed.
 - **iPhone / iPad:** tap the connection pill › Settings › **Musiplex Online**. Type the address,
   your name (or email) and password, then tap Sign In, or tap Continue with Google. Sign Out goes
   back to your Mac at home.

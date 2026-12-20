@@ -106,7 +106,8 @@ a{color:var(--accent)}
       <li><b>A Linux computer:</b> open <b>Musiplex Server</b> there and press <b>Add a Backup</b> (or type <code>sudo musiplex-cloud pair</code> in a terminal)</li>
     </ul>
     <label for="code">The pairing code</label>
-    <input id="code" type="text" autocomplete="off" spellcheck="false" class="mono" placeholder="ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ">
+    <input id="code" type="text" autocomplete="off" spellcheck="false" class="mono" placeholder="7K3Q-D2XM-9APB-40RT">
+    <p class="sub">There's no letter O in pairing codes: every round character is the number zero (typing O works too). Lower case and missing dashes are fine.</p>
     <label for="outside">The router's outside port for this backup</label>
     <input id="outside" type="number" value="8444" min="1" max="65535">
     <p class="sub">Keep 8444 unless your first server already uses it for something else. Your router sends this port to this computer (that's set up at the end).</p>
@@ -118,10 +119,14 @@ a{color:var(--accent)}
     <label class="check"><input id="awake" type="checkbox" checked><span>Keep this laptop awake while Musiplex Online runs, even with the lid closed. Keep it plugged in. (The screen still turns off.)</span></label>
   </div>
 
-  <div class="card hidden" id="wLatest">
-    <h2>A newer Musiplex is out</h2>
-    <p class="sub" id="wLatestText"></p>
-    <div class="row"><button class="main" id="wDownload">Download It First</button></div>
+  <div class="card" id="wLatest">
+    <h2>Updates</h2>
+    <p class="sub" id="wLatestText">Checking GitHub for a newer Musiplex…</p>
+    <div class="row">
+      <button class="main hidden" id="wDownload">Download the Newest</button>
+      <button id="wCheck">Check for Updates</button>
+    </div>
+    <p class="sub">You can update before setting up or pairing: the setup then uses the newest Musiplex, fixes included.</p>
   </div>
 
   <div class="card">
@@ -316,8 +321,8 @@ $("#bInvite").onclick = (e) => act("invite", "Invite someone", t => {
 }, e.target);
 $("#bUsers").onclick = (e) => act("users", "Accounts", null, e.target);
 $("#bPair").onclick = (e) => act("pair", "Add a backup", t => {
-  const code = (t.match(/[A-Z2-7]{4}(?:-[A-Z2-7]{1,4}){3,}/) || [])[0];
-  return code ? `<p>On the backup (an Android device or another computer, on this same home network), run its setup, choose <b>a backup for my first server</b>, and type this code. It works for an hour.</p><div class="code mono">${esc(code)}</div>`
+  const code = (t.match(/[0-9A-Z]{4}(?:-[0-9A-Z]{1,4}){3,}/) || [])[0];
+  return code ? `<p>On the backup (an Android device or another computer, on this same home network), run its setup, choose <b>a backup for my first server</b>, and type this code. It works for an hour.</p><div class="code mono">${esc(code)}</div><p class="sub">There's no letter O in it: every round character is the number zero.</p>`
               : `<pre>${esc(t)}</pre>`;
 }, e.target);
 $("#bLog").onclick = (e) => act("log", "The server's log", null, e.target);
@@ -328,25 +333,34 @@ $("#bUpdate").onclick = async () => {
 };
 
 let latest = null, checkedAt = 0, wizChecked = false;
-async function wizardLatest() {
-  if (wizChecked) return;
+async function wizardLatest(force) {
+  if (wizChecked && !force) return;
   wizChecked = true;
+  $("#wLatestText").textContent = "Checking GitHub for a newer Musiplex…";
+  $("#wDownload").classList.add("hidden");
   try {
     const l = await api("latest", {});
-    if (!l.newer) return;
-    $("#wLatest").classList.remove("hidden");
-    $("#wLatestText").innerHTML = `Musiplex <b>${esc(l.version)}</b> is on GitHub; this download is ${esc(l.mine)}. Get the newer one first, then press Set It Up.`;
-    $("#wDownload").textContent = `Download ${l.version} First`;
-  } catch (e) {}
+    if (!l.newer) { $("#wLatestText").textContent = `This is the newest Musiplex (${l.mine || l.version}).`; return; }
+    $("#wLatestText").innerHTML = `Musiplex <b>${esc(l.version)}</b> is on GitHub; this one is ${esc(l.mine || "older")}. Get the newest first: it may fix things you haven't run into yet.`;
+    $("#wDownload").textContent = `Download ${l.version}`;
+    $("#wDownload").classList.remove("hidden");
+  } catch (e) { $("#wLatestText").textContent = e.message; }
 }
+$("#wCheck").onclick = () => wizardLatest(true);
 $("#wDownload").onclick = async (e) => {
   e.target.disabled = true;
   $("#wLatestText").textContent = "Downloading from GitHub…";
   try {
     const r = await api("download", {install: false});
-    $("#wLatestText").innerHTML = `Got Musiplex <b>${esc(r.version)}</b>. Press Set It Up below: it uses this one.`;
+    $("#wLatestText").innerHTML = `Got Musiplex <b>${esc(r.version)}</b>. Opening it…`;
     $("#wDownload").classList.add("hidden");
-    $("#ver").textContent = `Musiplex ${r.version}`;
+    if (r.restart) {
+      for (let i = 0; i < 30; i++) {          // the app restarts from the new download
+        await new Promise(ok => setTimeout(ok, 1000));
+        try { const s = await api("state"); if (s.sourceVersion === r.version) return location.reload(); } catch (err) {}
+      }
+      $("#wLatestText").innerHTML = `Got Musiplex <b>${esc(r.version)}</b>. Press Set It Up below: it uses this one.`;
+    }
   } catch (err) { $("#wLatestText").textContent = err.message; e.target.disabled = false; }
 };
 async function checkLatest(force) {

@@ -169,7 +169,7 @@ if [ "$role" = main ]; then
 elif ! grep -q '"role": "backup"' "$data/node.json" 2>/dev/null; then
   say "Join your first server"
   echo "On your first server, in Termux (or a terminal on Linux), run:   musiplex-cloud pair"
-  echo "It shows a code like ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ."
+  echo "It shows a code like 7K3Q-D2XM-9APB-40RT (no letter O: round characters are zeros)."
   read -rp "Type the code here: " code
   read -rp "The router's outside port for this backup [8444]: " outside
   outside="${outside:-8444}"

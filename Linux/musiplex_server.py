@@ -54,7 +54,7 @@ except ImportError:  # Bonjour is optional (Tailscale / typed address still work
 
 AUDIO = {".mp3", ".m4a", ".mp4", ".aac", ".wav", ".aif", ".aiff", ".flac", ".ogg", ".opus", ".caf"}
 WINDOWS = os.name == "nt"
-VERSION = "3.3.2"
+VERSION = "3.3.5"
 RELEASES = "https://api.github.com/repos/Mozaix/Musiplex/releases/latest"
 CONFIG = (Path(os.environ.get("APPDATA", Path.home())) / "Musiplex" if WINDOWS
           else Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "musiplex")
@@ -2151,6 +2151,138 @@ class Server:
             self.broadcast({"type": "library"})
         # "taste", "exportPlaylist" and Bluetooth "fetch" are Mac-only: ignored here.
 
+    # ---- Send My Library (3.3.5): this computer's songs and playlists to Musiplex Online, like the Mac
+
+    def online_rel(self, path: str) -> str | None:
+        """Where a song goes on the online server: its place inside the first music folder, or inside
+        another one under that folder's name (the same as the Mac)."""
+        roots = sorted((str(r) for r in self.library.roots), key=len, reverse=True)
+        root = next((r for r in roots if path.startswith(r.rstrip(os.sep) + os.sep)), None)
+        if root is None:
+            return None
+        rel = Path(path).relative_to(root).as_posix()
+        if root != str(self.library.roots[0]):
+            rel = Path(root).name + "/" + rel
+        return unicodedata.normalize("NFC", rel)
+
+    def online_state(self) -> dict:
+        o = self.cfg.get("online") or {}
+        st = getattr(self, "sending", None) or {}
+        return {"origin": o.get("origin"), "keep": bool(o.get("keep")), "lastRun": o.get("lastRun"),
+                "running": bool(st.get("running")), "sent": st.get("sent", 0), "toSend": st.get("toSend", 0),
+                "status": st.get("status", "")}
+
+    async def local_online(self, request):
+        """Settings › Musiplex Online on this computer: send this library to your online account."""
+        if not self.local(request, write=request.method == "POST"):
+            return web.Response(status=403)
+        if request.method == "POST":
+            body = await request.json()
+            o = self.cfg.setdefault("online", {})
+            if body.get("forget"):
+                self.cfg.pop("online", None)
+                self.sending = {"stop": True}
+            if isinstance(body.get("origin"), str) and isinstance(body.get("token"), str):
+                if not body["origin"].startswith(("https://", "http://")):
+                    return web.json_response({"error": "That isn't a Musiplex Online address."}, status=400)
+                o.update(origin=body["origin"].rstrip("/"), token=body["token"])
+            if "keep" in body:
+                o["keep"] = bool(body["keep"])
+            Library._save(self.cfg_file, self.cfg)
+            if body.get("stop") and getattr(self, "sending", None):
+                self.sending["stop"] = True
+            if body.get("send") and not (getattr(self, "sending", None) or {}).get("running"):
+                asyncio.ensure_future(self.send_library())
+        return web.json_response(self.online_state())
+
+    async def send_library(self):
+        """Every song the server doesn't have yet (one at a time), then the playlists."""
+        o = self.cfg.get("online") or {}
+        origin, token = o.get("origin"), o.get("token")
+        st = self.sending = {"running": True, "sent": 0, "toSend": 0, "status": "Checking what's there already…"}
+        if not origin or not token:
+            st.update(running=False, status="Sign in to Musiplex Online first.")
+            return
+        timeout = ClientTimeout(total=None, connect=15, sock_read=120)
+        try:
+            async with ClientSession(timeout=timeout) as http:
+                async with http.get(f"{origin}/library/files", params={"t": token}) as r:
+                    if r.status == 401:
+                        st.update(status="Signed out. Sign in to Musiplex Online again.")
+                        return
+                    if r.status != 200:
+                        st.update(status=f"The server didn't answer properly ({r.status}). Try again later.")
+                        return
+                    have = {unicodedata.normalize("NFC", f["path"]): f["size"]
+                            for f in (await r.json(content_type=None)).get("files", [])}
+                missing, seen = [], set()
+                for path in list(self.library.paths.values()):
+                    rel = self.online_rel(path)
+                    if not rel or rel in seen:
+                        continue
+                    seen.add(rel)
+                    try:
+                        size = os.path.getsize(path)
+                    except OSError:
+                        continue
+                    if have.get(rel) != size:
+                        missing.append((path, rel, size))
+                st["toSend"] = len(missing)
+                failed = 0
+                for path, rel, size in missing:
+                    if st.get("stop"):
+                        st.update(status=f"Stopped. {st['sent']} sent.")
+                        return
+                    st["status"] = f"Sending {st['sent'] + 1} of {len(missing)}: {Path(rel).stem}"
+                    try:
+                        with open(path, "rb") as f:
+                            async with http.post(f"{origin}/library/add", params={"path": rel, "t": token}, data=f,
+                                                 headers={"Content-Type": "application/octet-stream"}) as r:
+                                if r.status == 200:
+                                    st["sent"] += 1
+                                elif r.status == 401:
+                                    st.update(status="Signed out. Sign in to Musiplex Online again.")
+                                    return
+                                elif r.status == 507:
+                                    st.update(status=((await r.json(content_type=None)).get("error") or "The server is full.")
+                                              + f" {st['sent']} sent.")
+                                    return
+                                else:
+                                    failed += 1
+                    except (OSError, ClientError, asyncio.TimeoutError):
+                        failed += 1
+                lists = [{"key": p["id"], "name": p["name"],
+                          "paths": [r for r in (self.online_rel(self.library.paths[i]) for i in p["trackIDs"]
+                                                if i in self.library.paths) if r]}
+                         for p in self.library.playlists]
+                sent_lists = None
+                if lists:
+                    async with http.post(f"{origin}/library/playlists", params={"t": token},
+                                         json={"source": socket.gethostname().split(".")[0] or self.name, "playlists": lists}) as r:
+                        sent_lists = len(lists) if r.status == 200 else None
+                also = f" and your {sent_lists} playlist{'s' if sent_lists != 1 else ''}" if sent_lists else ""
+                if not missing:
+                    st["status"] = f"Everything's there{', with your ' + str(sent_lists) + ' playlist' + ('s' if sent_lists != 1 else '') if sent_lists else ''}."
+                elif failed:
+                    st["status"] = f"Sent {st['sent']}{also}. {failed} didn't go: they'll be tried again next time."
+                else:
+                    st["status"] = f"Sent {st['sent']} song{'s' if st['sent'] != 1 else ''}{also}."
+                o["lastRun"] = now()
+                Library._save(self.cfg_file, self.cfg)
+        except (OSError, ClientError, asyncio.TimeoutError, ValueError):
+            st["status"] = "Couldn't reach Musiplex Online. Check your internet."
+        finally:
+            st["running"] = False
+
+    async def online_keeper(self):
+        """With "Keep sending new songs and playlists" on: every 30 minutes."""
+        while True:
+            await asyncio.sleep(60)
+            o = self.cfg.get("online") or {}
+            if o.get("keep") and o.get("token") and now() - (o.get("lastRun") or 0) > 1800 \
+                    and not (getattr(self, "sending", None) or {}).get("running"):
+                await self.send_library()
+
     # ---- background jobs
 
     async def ticker(self):
@@ -2239,6 +2371,7 @@ class Server:
         http.router.add_route("*", "/local/filebox", self.local_filebox)
         http.router.add_post("/local/open", self.local_open)
         http.router.add_get("/local/battery", self.local_battery)
+        http.router.add_route("*", "/local/online", self.local_online)
         http.router.add_route("*", "/local/update", self.local_update)
         http.router.add_get("/library/files", self.library_files)
         http.router.add_post("/library/add", self.library_add)
@@ -2267,7 +2400,8 @@ class Server:
         if self.stay_awake and not self.cloud:
             self.apply_awake()
         try:
-            jobs = [self.ticker(), self.rescanner()] + ([] if self.cloud else [self.mac_link(), self.focus.loop()])
+            jobs = [self.ticker(), self.rescanner()] + ([] if self.cloud else [self.mac_link(), self.focus.loop(),
+                                                                               self.online_keeper()])
             if getattr(self, "toddle", None) is not None:
                 jobs.append(self.toddle.loop(self.client))   # Toddle deadlines every 15 minutes
             await asyncio.gather(*jobs)

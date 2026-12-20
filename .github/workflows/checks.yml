@@ -105,7 +105,7 @@ jobs:
           test "$(curl -fsS http://127.0.0.1:8780/ping)" = musiplex
           curl -fsS -X POST -H 'Content-Type: application/json' -d '{"user":"owner1","password":"test-pass-111","device":"ci"}' \
             http://127.0.0.1:8780/account/login | grep -q token
-          sudo musiplex-cloud pair | grep -E '[A-Z2-7]{4}-[A-Z2-7]{4}-'
+          sudo musiplex-cloud pair | grep -E '[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}'
           sudo musiplex-cloud users | grep owner1
           read -r h s < /etc/musiplex-online/ports; test "$s" = 443
           # The Mac's playlists (Send My Library) get through to the owner's own server.
@@ -131,14 +131,17 @@ jobs:
           sudo cp "$ca" /tmp/ca.crt && sudo chmod 644 /tmp/ca.crt
           # Caddy answers a connection that doesn't name the address too (an older backup's way).
           echo | openssl s_client -connect 127.0.0.1:443 -noservername 2>/dev/null | openssl x509 -noout -ext subjectAltName | grep ci-music.duckdns.org
-          code=$(sudo musiplex-cloud pair | grep -oE '[A-Z2-7]{4}(-[A-Z2-7]{1,4}){3,}')
+          code=$(sudo musiplex-cloud pair | grep -oE '[0-9A-Z]{4}(-[0-9A-Z]{4}){3}')
+          # Typed as people do (lower case, O for zero, no dashes); a typo is caught as a typo.
+          ! python3 -c "import sys; sys.path.insert(0, '/opt/musiplex/Linux/cloud'); import pair_code; pair_code.read('${code:0:5}' + ('A' if '${code:5:1}' != 'A' else 'B') + '${code:6}', '10.0.0.2')" 2> /tmp/typo.txt
+          grep -q "typo" /tmp/typo.txt
           py=/opt/musiplex/venv/bin/python
           sudo mkdir -p /tmp/b
           sudo MUSIPLEX_PAIR_CA=/tmp/ca.crt $py /opt/musiplex/Linux/cloud/musiplex_cloud.py --data /tmp/b \
-            join "$code" --port 8444 --https-port 9443 --domain ci-music.duckdns.org | tee /tmp/join.txt
+            join "$(echo "$code" | tr '0A-Z' 'oa-z' | tr -d -)" --port 8444 --https-port 9443 --domain ci-music.duckdns.org | tee /tmp/join.txt
           grep -q "Joined" /tmp/join.txt
           # A code for a different address is refused before anything is sent.
-          code2=$(sudo musiplex-cloud pair | grep -oE '[A-Z2-7]{4}(-[A-Z2-7]{1,4}){3,}')
+          code2=$(sudo musiplex-cloud pair | grep -oE '[0-9A-Z]{4}(-[0-9A-Z]{4}){3}')
           sudo mkdir -p /tmp/c
           ! sudo MUSIPLEX_PAIR_CA=/tmp/ca.crt $py /opt/musiplex/Linux/cloud/musiplex_cloud.py --data /tmp/c \
             join "$code2" --port 8445 --https-port 9444 --domain someone-else.duckdns.org 2>&1 | tee /tmp/join2.txt | grep -q Joined
@@ -226,7 +229,7 @@ jobs:
           test "$(docker exec os curl -fsS http://127.0.0.1:8780/ping)" = musiplex
           docker exec os curl -fsS -X POST -H 'Content-Type: application/json' \
             -d '{"user":"owner1","password":"test-pass-111","device":"ci"}' http://127.0.0.1:8780/account/login | grep -q token
-          docker exec os musiplex-cloud pair | grep -E '[A-Z2-7]{4}-[A-Z2-7]{4}-'
+          docker exec os musiplex-cloud pair | grep -E '[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}'
           docker exec os musiplex-cloud users | grep owner1
           docker exec os sh -c 'read -r h s < /etc/musiplex-online/ports; test "$s" = 443'
           printf '' | docker exec -i -e MUSIPLEX_SETUP_TEST=1 os bash /dist/Musiplex-ci-Linux-Server.run
