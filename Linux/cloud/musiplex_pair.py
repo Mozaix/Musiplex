@@ -384,6 +384,8 @@ class Pair:
         url = base.rstrip("/") + path
         extra = {} if url.startswith("http://") else {"ssl": client_ssl(), "server_hostname": peer["domain"]}
         headers = {"X-Musiplex-Pair": peer["secret"]}
+        if not url.startswith("http://"):
+            headers["Host"] = peer["domain"]           # the main server's Caddy answers only its address
         if (mine := self.node.own_url()):
             headers["X-Musiplex-Pair-Url"] = mine
         return self.http.get(url, headers=headers, **extra, **kw)
@@ -619,13 +621,21 @@ async def join_async(data: Path, code: str, url: str, port: int, https_port: int
                              "(the DuckDNS name), and has it got its certificate (its router forwards 80 and 443)?")
         if not confirm(domain):
             raise SystemExit("Stopped. Nothing was changed.")
-        extra = {"ssl": client_ssl(), "server_hostname": domain}    # from here on, only that name
+        # From here on, only that name, and asked for by name: Caddy sends a request on to Musiplex
+        # only when it names the address (not the device's number).
+        extra = {"ssl": client_ssl(), "server_hostname": domain, "headers": {"Host": domain}}
     body = {"code": once, "secret": secret, "url": url, "port": port}
     if TEST and os.environ.get("MUSIPLEX_PAIR_PUBLIC"):
         body["public"] = os.environ["MUSIPLEX_PAIR_PUBLIC"]
     async with ClientSession(timeout=ClientTimeout(total=30)) as http:
         async with http.post(main_url + "/pair/hello", json=body, **extra) as r:
-            got = await r.json()
+            try:
+                got = await r.json(content_type=None)
+            except ValueError:
+                got = None
+            if not isinstance(got, dict):
+                raise SystemExit("The main server answered, but not as Musiplex. Is Musiplex Online running on it, "
+                                 "and is the code from that server?")
             if r.status != 200:
                 raise SystemExit(got.get("error") or f"The main server said {r.status}.")
     domain, public = got["domain"], got["yours"]
