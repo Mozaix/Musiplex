@@ -66,12 +66,38 @@ if [ -f "$conf/duckdns" ]; then
 fi
 
 say "HTTPS for $domain (Caddy)"
-# Android apps can't use ports 80 and 443, so Caddy listens on 8080 and 8443 and the router
-# forwards 80 → 8080 and 443 → 8443. Its admin port is off, so no other app can change it.
+# Android apps can't use ports 80 and 443, so Caddy listens on 8080 and 8443 (or the next free
+# ones, if another app such as a web server already uses them) and the router forwards 80 and
+# 443 to them. The ports are kept once chosen. Caddy's admin port is off, so no other app can
+# change it.
+free_port() {   # the first port from $1 up that nothing else is listening on
+  "$py" - "$1" <<'PY'
+import socket, sys
+p = int(sys.argv[1])
+while p < int(sys.argv[1]) + 50:
+    s = socket.socket()
+    try:
+        s.bind(("0.0.0.0", p)); print(p); break
+    except OSError:
+        p += 1
+    finally:
+        s.close()
+PY
+}
+if [ -f "$conf/ports" ]; then
+  read -r http_port https_port < "$conf/ports"
+else
+  for s in musiplex-caddy; do [ -d "$sv/$s" ] && SVDIR="$sv" sv down "$s" >/dev/null 2>&1 || true; done
+  http_port="$(free_port 8080)"
+  https_port="$(free_port 8443)"
+  [ -n "$http_port" ] && [ -n "$https_port" ] || die "Couldn't find free ports for HTTPS."
+  echo "$http_port $https_port" > "$conf/ports"
+fi
+echo "Caddy will use ports $http_port and $https_port on this device."
 cat > "$conf/Caddyfile" <<EOF
 {
-	http_port 8080
-	https_port 8443
+	http_port $http_port
+	https_port $https_port
 	admin off
 }
 
@@ -155,8 +181,8 @@ Your address:  https://$domain
 
 If you haven't yet, set up your router (ANDROID.md, step 4):
   - Give this device a fixed address on your network:  $lan
-  - Forward TCP port 80  → $lan port 8080
-  - Forward TCP port 443 → $lan port 8443
+  - Forward TCP port 80  → $lan port $http_port
+  - Forward TCP port 443 → $lan port $https_port
 Then, to fetch the HTTPS certificate straight away:  sv restart musiplex-caddy
 Check it from mobile data (Wi‑Fi off): https://$domain
 

@@ -86,7 +86,9 @@ Every router looks different. The names in quotes are what to look for.
    | Musiplex HTTP | TCP | **80** | the device's address | **8080** |
 
    Android apps can't use ports 80 and 443 themselves. That's why the router changes them to
-   8080 and 8443.
+   8080 and 8443. If another app on the device already uses 8080 or 8443 (for example, its own
+   web server), the setup in step 5 picks the next free ports and shows you which. Change the
+   two rules to those.
 
 Don't use "DMZ", "Exposed host" or UPnP for this. Forward only these two ports.
 
