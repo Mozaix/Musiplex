@@ -1,0 +1,311 @@
+#!/usr/bin/env bash
+# Musiplex Online on a Linux computer at home (a spare PC, laptop or Raspberry Pi that stays on):
+# the same kind of server as an Android device at home (ANDROID.md), as a background service.
+# Made for Debian, Ubuntu, Linux Mint and Raspberry Pi OS. The Musiplex-…-Linux-Server.run
+# download runs this for you; from a copy of the repo:  sudo bash Linux/cloud/setup-linux.sh
+#
+# It asks whether this is your first Musiplex server or a backup for it: a backup keeps a copy of
+# everything and takes over by itself when the first one is off (musiplex_pair.py).
+# Run it again at any time to update Musiplex; your accounts, songs and settings stay.
+set -euo pipefail
+
+say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
+die() { printf '\n\033[31m%s\033[0m\n' "$*" >&2; exit 1; }
+
+[[ $EUID -eq 0 ]] || die "Run it with sudo:  sudo bash $0"
+command -v apt-get >/dev/null || die "This setup is for Debian, Ubuntu, Linux Mint and Raspberry Pi OS (it uses apt)."
+command -v systemctl >/dev/null || die "This setup needs systemd."
+
+here="$(cd "$(dirname "$0")" && pwd)"
+src="$(cd "$here/../.." && pwd)"
+dest=/opt/musiplex                   # the programs (replaced on each update)
+data=/var/lib/musiplex-cloud         # accounts and everyone's songs (kept)
+tls=/var/lib/musiplex-caddy          # Caddy's certificates (the first server only)
+conf=/etc/musiplex-online            # this computer's own settings
+py="$dest/venv/bin/python"
+umask 022
+mkdir -p "$conf"
+chmod 700 "$conf"
+
+say "Installing what it needs (Python, curl)"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq </dev/null
+apt-get install -y -qq python3 python3-venv curl ca-certificates </dev/null >/dev/null
+
+say "Copying Musiplex to $dest"
+id musiplex >/dev/null 2>&1 || useradd --system --home-dir "$data" --shell /usr/sbin/nologin musiplex
+mkdir -p "$dest" "$data"
+if [[ "$src" != "$dest" ]]; then
+  rm -rf "$dest/Linux" "$dest/Client"
+  cp -r "$src/Linux" "$src/Client" "$dest/"
+fi
+[[ -x "$py" ]] || python3 -m venv "$dest/venv"
+"$py" -m pip install --quiet --upgrade pip </dev/null
+"$py" -m pip install --quiet --upgrade aiohttp mutagen </dev/null
+chown -R musiplex:musiplex "$data"
+chmod 700 "$data"
+
+free_port() {   # the first port from $1 up that nothing is listening on
+  "$py" - "$1" <<'PY'
+import socket, sys
+p = int(sys.argv[1])
+while p < int(sys.argv[1]) + 50:
+    s = socket.socket()
+    try:
+        s.bind(("0.0.0.0", p)); print(p); break
+    except OSError:
+        p += 1
+    finally:
+        s.close()
+PY
+}
+
+# ---- first server or backup
+if grep -q '"role": "backup"' "$data/node.json" 2>/dev/null; then role=backup
+elif [[ -f "$conf/role" ]]; then role="$(cat "$conf/role")"
+else
+  say "Is this your first Musiplex server?"
+  echo "  1) Yes, my first (or only) server"
+  echo "  2) No, a backup for my first server (an Android device or another computer): it keeps a"
+  echo "     copy of everything and takes over when that one is off"
+  read -rp "Type 1 or 2: " pick
+  case "$pick" in 2) role=backup ;; *) role=main ;; esac
+fi
+echo "$role" > "$conf/role"
+
+# ---- free address (DuckDNS)
+if [[ -f "$conf/domain" ]]; then
+  domain="$(cat "$conf/domain")"
+else
+  say "Your free address (duckdns.org)"
+  cat <<'TXT'
+Musiplex needs an address on the internet that always points at your home. DuckDNS gives one
+for free (no card):
+  1. On any device, open https://www.duckdns.org and sign in (Google, GitHub… any of them).
+  2. Type a name, e.g. sam-music, and press "add domain".
+  3. Keep the page open: you need the name and the token at the top of the page.
+TXT
+  [[ "$role" = backup ]] && echo "For a backup, use the same name and token as your first server."
+  read -rp "The name you picked (the part before .duckdns.org): " sub
+  sub="$(printf %s "$sub" | tr 'A-Z' 'a-z' | sed 's/\.duckdns\.org$//')"
+  [[ "$sub" =~ ^[a-z0-9-]+$ ]] || die "That name has characters DuckDNS doesn't use."
+  read -rsp "Your DuckDNS token (it won't show as you paste): " token; echo
+  [[ "$token" =~ ^[0-9a-f-]{36}$ ]] || die "That doesn't look like a DuckDNS token (36 letters, numbers and dashes)."
+  ( umask 077; printf 'url = "https://www.duckdns.org/update?domains=%s&token=%s&ip="\n' "$sub" "$token" > "$conf/duckdns" )
+  unset token
+  [[ "${MUSIPLEX_SETUP_TEST:-}" = 1 || "$(curl -fsS --max-time 15 -K "$conf/duckdns" || true)" = "OK" ]] ||
+    { rm -f "$conf/duckdns"; die "DuckDNS didn't accept that name and token. Check both on duckdns.org and run this again."; }
+  domain="$sub.duckdns.org"
+  echo "$domain" > "$conf/domain"
+  echo "DuckDNS now points $domain at your home."
+fi
+if [[ -f "$conf/duckdns" ]]; then
+  cat > /etc/systemd/system/musiplex-duckdns.service <<EOF
+[Unit]
+Description=Musiplex Online: keep DuckDNS pointing at this home
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/curl -fsS --max-time 30 -K $conf/duckdns
+EOF
+  cat > /etc/systemd/system/musiplex-duckdns.timer <<'EOF'
+[Unit]
+Description=Musiplex Online: update DuckDNS every 5 minutes
+
+[Timer]
+OnBootSec=30
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
+EOF
+fi
+
+# ---- ports
+if [[ -f "$conf/ports" ]]; then
+  read -r http_port https_port < "$conf/ports"
+else
+  systemctl stop musiplex-caddy musiplex-cloud 2>/dev/null || true
+  if [[ "$role" = main ]]; then http_port="$(free_port 80)"; https_port="$(free_port 443)"
+  else http_port=0; https_port="$(free_port 8443)"; fi
+  [[ -n "$https_port" ]] || die "Couldn't find a free port for HTTPS."
+  echo "$http_port $https_port" > "$conf/ports"
+fi
+
+# ---- the musiplex-cloud command and the service
+cat > /usr/local/bin/musiplex-cloud <<EOF
+#!/bin/sh
+# Accounts and invites: musiplex-cloud adduser NAME | invite | passwd NAME | deluser NAME | users
+#                       | email NAME EMAIL | google (Continue with Google) | address | pair (add a backup)
+cd /
+exec sudo -u musiplex env MUSIPLEX_CLOUD_DATA=$data MUSIPLEX_HTTPS_PORT=$https_port XDG_DATA_HOME=$tls \\
+  $py $dest/Linux/cloud/musiplex_cloud.py --data $data "\$@"
+EOF
+chmod 755 /usr/local/bin/musiplex-cloud
+
+mkdir -p "$tls"
+chown musiplex:musiplex "$tls"
+chmod 700 "$tls"
+cat > /etc/systemd/system/musiplex-cloud.service <<EOF
+[Unit]
+Description=Musiplex Online
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=musiplex
+Environment=MUSIPLEX_CLOUD_DATA=$data XDG_DATA_HOME=$tls
+ExecStart=$py $dest/Linux/cloud/musiplex_cloud.py --data $data --port 8780 serve
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=$data
+ReadOnlyPaths=$tls
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+if [[ "$role" = main ]]; then
+  say "HTTPS for $domain (Caddy)"
+  had_caddy=""
+  command -v caddy >/dev/null && had_caddy=1
+  if [[ -z "$had_caddy" ]]; then
+    apt-get install -y -qq debian-keyring debian-archive-keyring apt-transport-https gnupg </dev/null >/dev/null
+    curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+    curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt > /etc/apt/sources.list.d/caddy-stable.list
+    apt-get update -qq </dev/null
+    apt-get install -y -qq caddy </dev/null >/dev/null
+    # Its own Caddy runs as Musiplex's, below; the one the package starts isn't needed.
+    systemctl disable --now caddy >/dev/null 2>&1 || true
+    touch "$conf/caddy-was-installed-by-musiplex"
+  fi
+  cat > "$conf/Caddyfile" <<EOF
+{
+	http_port $http_port
+	https_port $https_port
+	admin off$( [[ "${MUSIPLEX_SETUP_TEST:-}" = 1 ]] && printf '\n\tlocal_certs' )
+}
+
+http://$domain {
+	redir https://$domain{uri} permanent
+}
+
+$domain {
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy 127.0.0.1:8780 {
+		flush_interval -1
+	}
+}
+EOF
+  chmod 644 "$conf/Caddyfile"
+  # A Caddy of its own (as the musiplex user), so any web server already on this computer is left
+  # alone, and Musiplex can read the certificate to share it with a backup.
+  cat > /etc/systemd/system/musiplex-caddy.service <<EOF
+[Unit]
+Description=Musiplex Online HTTPS (Caddy)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=musiplex
+Environment=XDG_DATA_HOME=$tls XDG_CONFIG_HOME=$tls
+ExecStart=$(command -v caddy) run --config $conf/Caddyfile --adapter caddyfile
+Restart=always
+RestartSec=3
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=$tls
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  chmod 755 "$conf"            # the Caddyfile is read by the musiplex user (no secrets in it)
+  chmod 600 "$conf/duckdns" 2>/dev/null || true
+  caddy validate --config "$conf/Caddyfile" --adapter caddyfile >/dev/null 2>&1 ||
+    die "Caddy didn't like its settings: caddy validate --config $conf/Caddyfile --adapter caddyfile"
+  musiplex-cloud address "https://$domain" >/dev/null
+else
+  systemctl disable --now musiplex-caddy >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/musiplex-caddy.service
+fi
+
+# Open the port(s) if this computer has a firewall turned on.
+if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+  for p in $http_port $https_port; do [[ "$p" != 0 ]] && ufw allow "$p/tcp" >/dev/null; done
+fi
+
+if [[ "$role" = backup ]] && ! grep -q '"role": "backup"' "$data/node.json" 2>/dev/null; then
+  say "Join your first server"
+  echo "On your first server, run:   musiplex-cloud pair"
+  echo "(Android: in Termux. Linux: in a terminal.) It shows a code like ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ."
+  read -rp "Type the code here: " code
+  read -rp "The router's outside port for this backup [8444]: " outside
+  outside="${outside:-8444}"
+  [[ "$outside" =~ ^[0-9]+$ ]] || die "That isn't a port number."
+  echo "$outside" > "$conf/outside"
+  musiplex-cloud join "$code" --port "$outside" --https-port "$https_port"
+fi
+
+say "Starting it (and whenever this computer turns on)"
+systemctl daemon-reload
+units="musiplex-cloud"
+[[ "$role" = main ]] && units="$units musiplex-caddy"
+for u in $units; do systemctl enable "$u" >/dev/null 2>&1; systemctl restart "$u"; done
+[[ -f "$conf/duckdns" && "${MUSIPLEX_SETUP_TEST:-}" != 1 ]] && systemctl enable --now musiplex-duckdns.timer >/dev/null 2>&1 || true
+
+if [[ "$role" = main ]] && ! musiplex-cloud users | grep -qw owner; then
+  say "Make your own account (you'll be the owner, who can invite others)"
+  read -rp "Your name (lowercase letters or numbers, e.g. sam): " owner
+  musiplex-cloud adduser "$owner"
+fi
+
+ok=""
+for _ in $(seq 1 15); do
+  if [[ "$(curl -fsS --max-time 3 http://127.0.0.1:8780/ping 2>/dev/null || true)" = "musiplex" ]]; then ok=1; break; fi
+  sleep 2
+done
+lan="$("$py" -c 'import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("192.0.2.1", 9)); print(s.getsockname()[0])' 2>/dev/null || echo "this computer's address")"
+
+echo
+if [[ -n "$ok" ]]; then echo "Musiplex Online is running on this computer."; else
+  echo "It didn't answer yet. Its log: journalctl -u musiplex-cloud -n 50"; fi
+if [[ "$role" = backup ]]; then
+  outside="$(cat "$conf/outside" 2>/dev/null || echo 8444)"
+  cat <<EOF
+
+This backup's address:  https://$domain:$outside   (the apps find it by themselves)
+
+Set up your router:
+  - Give this computer a fixed address on your network:  $lan
+  - Forward TCP port $outside → $lan port $https_port
+Then turn your first server off for a minute and check that the apps keep playing.
+  - Logs: journalctl -u musiplex-cloud -f
+EOF
+else
+  cat <<EOF
+
+Your address:  https://$domain
+
+Set up your router (in its settings page, usually http://192.168.1.1 or http://192.168.0.1):
+  - Give this computer a fixed address on your network:  $lan
+  - Forward TCP port 80  → $lan port $http_port
+  - Forward TCP port 443 → $lan port $https_port
+Then, to fetch the HTTPS certificate straight away:  sudo systemctl restart musiplex-caddy
+Check it from mobile data (Wi‑Fi off): https://$domain
+
+  - Sign in on your devices: in Musiplex, menu › Musiplex Online, type $domain.
+  - Invite someone: sudo musiplex-cloud invite   (or Settings › Account › Invite Someone)
+  - Add a backup server (an Android device or another computer): sudo musiplex-cloud pair
+  - Logs: journalctl -u musiplex-cloud -f   (and -u musiplex-caddy)
+EOF
+fi

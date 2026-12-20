@@ -21,6 +21,10 @@ final class AppModel {
     var showQueue = false
     /// The feature tour: shown once per release, and from Help → Musiplex Walkthrough.
     var showWalkthrough = Walkthrough.isDue
+    /// The Android or Linux server guide, when it's open.
+    var serverGuide: ServerKind?
+    /// A part of Settings to scroll to when it opens ("server": Your Own Server).
+    var settingsFocus: String?
     /// The "name this playlist" prompt (new or rename).
     var playlistPrompt: PlaylistPrompt?
     /// Short status message shown at the bottom of the window.
@@ -573,6 +577,8 @@ struct MusiplexApp: App {
             }
             CommandGroup(replacing: .help) {
                 Button("Musiplex Walkthrough") { model.showWalkthrough = true }
+                Button("Android Server Guide…") { model.serverGuide = .android }
+                Button("Linux Server Guide…") { model.serverGuide = .linux }
             }
         }
 

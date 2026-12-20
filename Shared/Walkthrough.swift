@@ -15,7 +15,7 @@ struct WalkthroughPage: Identifiable {
 /// don't go unnoticed) and any time from Help (Mac), the sidebar (iPhone) or the ? button (iPad).
 enum Walkthrough {
     /// Bump when the tour changes enough to show it again.
-    static let version = "3.0"
+    static let version = "3.2"
     private static let key = "walkthroughSeen"
 
     static var isDue: Bool { UserDefaults.standard.string(forKey: key) != version }
@@ -65,7 +65,7 @@ enum Walkthrough {
                                  "Away from home: turn on Tailscale (Settings → Listen From Anywhere)."]),
         WalkthroughPage(symbol: "globe", title: "Musiplex Online", isNew: true,
                         text: "Your own always-on server, with sign-in, so your music is there from anywhere, even when this Mac is off.",
-                        points: ["Set it up for free on Oracle Cloud (Linux/cloud/README.md in the download).",
+                        points: ["No server yet? Android Server and Linux Server, in the sidebar, show every step to make a device at home your server. Set up both and one covers for the other.",
                                  "Settings → Musiplex Online → Send My Library sends your songs there, and keeps sending new ones.",
                                  "Invite friends and family: each gets their own account and their own music."]),
         WalkthroughPage(symbol: "music.note.list", title: "Playlists everywhere",
@@ -114,8 +114,9 @@ enum Walkthrough {
                                      "They stay on this \(device) for offline, without a second copy.",
                                      "Floaters, in \(phone ? "the sidebar" : "the tabs"), shows what's on its way and the Mac's Floating songs."]),
             WalkthroughPage(symbol: "globe", title: "Musiplex Online", isNew: true,
-                            text: "Have your own server online? Sign in and your music is here from anywhere, without your Mac.",
-                            points: ["Tap the connection pill › Settings › Musiplex Online, then sign in.",
+                            text: "Your own server online, so your music is here from anywhere, without your Mac.",
+                            points: [phone ? "Open the menu and tap Musiplex Online, then sign in." : "Tap the cloud button at the top, then sign in.",
+                                     "No server yet? Android Server and Linux Server\(phone ? ", in the menu," : ", at the top,") show every step to make a device at home your server. Set up both and one covers for the other.",
                                      "Got an invite code? Turn on \"I have an invite code\" to make your own account.",
                                      "Sign Out goes back to your Mac at home. Downloads stay."]),
             WalkthroughPage(symbol: "music.note.list", title: "Playlists and history",

@@ -71,6 +71,9 @@ svg{width:1em;height:1em;fill:currentColor;flex:none}
 .tour p{color:var(--dim);font-size:15px;margin:0 0 12px}.tour ul{text-align:left;margin:0;padding:12px 14px 12px 34px;background:rgba(255,255,255,.06);border-radius:12px;font-size:14px;line-height:1.45}.tour li{margin:4px 0}.tour li::marker{color:var(--accent)}
 .tour .dots{display:flex;gap:6px;justify-content:center;margin:14px 0 4px}.tour .dots i{width:6px;height:6px;border-radius:3px;background:rgba(255,255,255,.25)}.tour .dots i.on{background:#fff}
 .setcard{margin:0 16px 14px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.srvrow{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line, rgba(255,255,255,.08))}.srvrow .dim{font-size:13px}
+.srvic svg{width:30px;height:30px;color:var(--accent)}
+.setcard.flash{animation:flash 1.6s ease}@keyframes flash{0%,40%{box-shadow:0 0 0 2px var(--accent)}100%{box-shadow:0 0 0 2px transparent}}
 .setcard h3{margin:0 0 10px;font-size:15px;display:flex;align-items:center;gap:8px}.setcard h3 svg{color:var(--accent)}
 .kv{display:flex;justify-content:space-between;gap:12px;padding:5px 0;font-size:14px}.kv span:first-child{color:var(--dim)}
 .kv code{font:13px ui-monospace,Consolas,monospace;-webkit-user-select:text;user-select:text}
@@ -183,6 +186,24 @@ body.desk .grid{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
 .nspk{display:flex;flex-direction:column;align-items:flex-end;gap:6px}.nspk .np-vol{width:120px;height:3px;accent-color:var(--accent)}
 #drawer{position:absolute;right:0;top:0;bottom:0;width:340px;background:var(--panel);border-left:1px solid var(--line);z-index:6;overflow-y:auto;transform:translateX(100%);transition:transform .25s}
 #drawer.open{transform:none}#drawer h3{margin:16px;font-size:17px}
+/* ---------------- Host Your Own Server (the guide) ---------------- */
+.gbar{height:3px;background:var(--line);margin:0 0 14px}.gbar i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),#ff6ea3);transition:width .4s}
+.gscreen{border:1px solid rgba(255,255,255,.12);border-radius:14px;overflow:hidden;background:#15151b;box-shadow:0 10px 30px rgba(140,110,255,.15)}
+.gscreen.terminal{background:#000}
+.gscreen .gtop{display:flex;align-items:center;gap:6px;padding:8px 12px;font-size:12px;font-weight:600;color:var(--dim);background:rgba(255,255,255,.06);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gscreen.terminal .gtop{color:#5fd068}.gscreen .dots{display:inline-flex;gap:4px;margin-right:4px}.gscreen .dots i{width:7px;height:7px;border-radius:50%;background:rgba(255,255,255,.25)}
+.gscreen .glines{padding:12px;min-height:170px;display:grid;align-content:start;gap:9px}.gscreen.terminal .glines{gap:4px}
+.gl.in{animation:gin .3s ease-out}@keyframes gin{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.gl.cmd,.gscreen.terminal .gl{font:13px/1.45 ui-monospace,Menlo,Consolas,monospace;word-break:break-all}.gl.cmd b{color:#5fd068;font-weight:400;margin-right:6px}
+.gl.out{color:rgba(255,255,255,.5);font-size:14px}.gl.ok{color:#5fd068;font-weight:600;font-size:14px}.gl.big{font-size:26px;font-weight:700}
+.gl.hl{font-weight:600;font-size:14px;padding:6px 8px;border-radius:8px;background:rgba(140,110,255,.28);border:1px solid var(--accent);justify-self:start}
+.gscreen.terminal .gl.hl{background:none;border:0;padding:0;color:#ffd84d}
+.gl.btn{justify-self:start;background:var(--accent);color:#fff;border-radius:99px;padding:6px 14px;font-weight:600;font-size:14px}
+.gl.field{justify-self:stretch;max-width:320px;background:rgba(255,255,255,.08);border-radius:8px;padding:7px 10px;font-size:14px;color:rgba(255,255,255,.75)}
+.gcur{display:inline-block;width:7px;height:1em;vertical-align:-2px;background:#fff;animation:gblink 1s steps(1) infinite}@keyframes gblink{50%{opacity:0}}
+.gstep{font-size:12px;font-weight:700;color:var(--accent);margin-top:4px}.gtitle{font-size:21px;font-weight:700;margin:0}.gtext{font-size:15px;line-height:1.5;color:rgba(255,255,255,.85);margin:0}
+.gcmd{font:13.5px/1.45 ui-monospace,Menlo,Consolas,monospace;background:#000;border-radius:10px;padding:12px;word-break:break-all;user-select:all}
+.gctl{display:flex;justify-content:center;gap:12px;padding:14px 16px 4px}.gctl .primary{min-width:150px}
 /* ---------------- sheets & menus ---------------- */
 .sheet{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center;opacity:0;pointer-events:none;transition:opacity .25s}
 .sheet.open{opacity:1;pointer-events:auto}
@@ -296,6 +317,8 @@ body.n{background:transparent}
 <symbol id="i-clock" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm-1 5v6l5 3 1-1.7-4-2.3V7z"/></symbol>
 <symbol id="i-mini" viewBox="0 0 24 24"><path d="M3 4h18v16H3zm2 2v12h14V6zm6 5h7v6h-7z"/></symbol>
 <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 4h7v2H7.4l4.3 4.3-1.4 1.4L6 7.4V11H4zm16 16h-7v-2h3.6l-4.3-4.3 1.4-1.4 4.3 4.3V13h2z"/></symbol>
+<symbol id="i-penguinsrv" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M8 2C5.8 2 4.5 3.8 4.5 6C4.5 7.1 4 8.1 3.3 9.1C2.4 10.6 2 12.4 2 14C2 17.5 4.7 21 8 21C11.3 21 14 17.5 14 14C14 12.4 13.6 10.6 12.7 9.1C12 8.1 11.5 7.1 11.5 6C11.5 3.8 10.2 2 8 2ZM4.6 14.5a3.4 5 0 1 0 6.8 0a3.4 5 0 1 0-6.8 0ZM5.9 5.6a.8 .8 0 1 0 1.6 0a.8 .8 0 1 0-1.6 0ZM8.5 5.6a.8 .8 0 1 0 1.6 0a.8 .8 0 1 0-1.6 0ZM7 7.1h2L8 8.4ZM4.6 21.9a1.5 .8 0 1 0 3 0a1.5 .8 0 1 0-3 0ZM8.4 21.9a1.5 .8 0 1 0 3 0a1.5 .8 0 1 0-3 0ZM15.8 13.5h6.4a.8.8 0 0 1 .8.8v2.65a.8.8 0 0 1-.8.8h-6.4a.8.8 0 0 1-.8-.8V14.3a.8.8 0 0 1 .8-.8ZM16.3 15.6a.7.7 0 1 0 1.4 0a.7.7 0 1 0-1.4 0ZM15.8 18.75h6.4a.8.8 0 0 1 .8.8v2.65a.8.8 0 0 1-.8.8h-6.4a.8.8 0 0 1-.8-.8v-2.65a.8.8 0 0 1 .8-.8ZM16.3 20.85a.7.7 0 1 0 1.4 0a.7.7 0 1 0-1.4 0Z"/></symbol>
+<symbol id="i-phonesrv" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M5 2h6a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2ZM4.6 4.2h6.8v14H4.6ZM7.2 19.9a.8.8 0 1 0 1.6 0a.8.8 0 1 0-1.6 0ZM15.8 13.5h6.4a.8.8 0 0 1 .8.8v2.65a.8.8 0 0 1-.8.8h-6.4a.8.8 0 0 1-.8-.8V14.3a.8.8 0 0 1 .8-.8ZM16.3 15.6a.7.7 0 1 0 1.4 0a.7.7 0 1 0-1.4 0ZM15.8 18.75h6.4a.8.8 0 0 1 .8.8v2.65a.8.8 0 0 1-.8.8h-6.4a.8.8 0 0 1-.8-.8v-2.65a.8.8 0 0 1 .8-.8ZM16.3 20.85a.7.7 0 1 0 1.4 0a.7.7 0 1 0-1.4 0Z"/></symbol>
 <symbol id="i-box" viewBox="0 0 24 24"><path d="M3 7l9-4 9 4v10l-9 4-9-4zm9-1.8L6.4 7.6 12 10l5.6-2.4zM5 9v6.7l6 2.6V11.6zm14 0-6 2.6v6.7l6-2.6z"/></symbol>
 <symbol id="i-clip" viewBox="0 0 24 24"><path d="M9 2h6v2h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h3zm0 4H6v14h12V6h-3v1H9zm0 5h6v2H9zm0 4h6v2H9z"/></symbol>
 <symbol id="i-pen" viewBox="0 0 24 24"><path d="M15 3l6 6L9 21H3v-6zm0 2.8L5 15.8V19h3.2l10-10z"/></symbol>
@@ -1779,7 +1802,7 @@ function crossfadePills(container) {
   [0, 2, 4, 6, 8, 12].forEach(v => { const b = h(`<button class="${(state && state.crossfade || 0) === v ? "on" : ""}">${v ? v + "s" : "Off"}</button>`); b.onclick = () => { command("crossfade", { value: v }); setTimeout(render, 300); }; p.appendChild(b); });
   container.appendChild(p);
 }
-const APP_VERSION = "3.0";
+const APP_VERSION = "3.2";
 function appVersion() { try { if (bridge && bridge.appVersion) return bridge.appVersion(); } catch {} return APP_VERSION; }
 function viewSettings(c) {
   if (!wide()) backButton(c, "Back");
@@ -1837,6 +1860,7 @@ function viewSettings(c) {
     s.appendChild(h(`<div class="kv" style="margin-top:6px"><span>Devices connected</span><span></span></div>`));
     dl.forEach(d => s.appendChild(h(`<div class="kv" style="padding:2px 0 2px 10px"><span>${icon(deviceIcon(d))} ${esc(d.id === deviceID ? `This ${myWord}` : d.name)}</span><span>${state && state.activeDevice === d.id ? '<span class="grad" style="font-weight:600">Playing</span>' : ""}</span></div>`)));
   }
+  onlineCard(c);
   // Playback
   const pb = card(c, "speaker", "Playback");
   pb.appendChild(h(`<div class="kv"><span>Crossfade</span><span></span></div>`)); crossfadePills(pb);
@@ -2053,9 +2077,15 @@ function onlineAddress(typed) {
   if (/^[\d.]+(:\d+)?$/.test(name) || /^\[?[0-9a-f:]+\]?$/i.test(name) || /\.local$/i.test(name) || !/[a-z]/i.test(name) || !name.includes(".")) return "";
   try { return new URL("https://" + name).origin; } catch { return ""; }
 }
-function onlineFetch(origin, path, body, method) {
-  return fetch(origin + path, body === undefined && method !== "POST" ? { cache: "no-store" } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) })
-    .then(async r => { let j = {}; try { j = await r.json(); } catch {} if (!r.ok) throw new Error(j.error || (r.status === 401 ? "Signed out" : `The server answered ${r.status}`)); return j; });
+function onlineFetch(origin, path, body, method, tried) {
+  return fetch((tried ? tried[tried.length - 1] : origin) + path, body === undefined && method !== "POST" ? { cache: "no-store" } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) })
+    .catch(e => {
+      // Can't reach it at all (not an error answer): try the account's other server, if it has one.
+      const others = (alts[origin] || []).filter(x => !(tried || []).includes(x));
+      if (!others.length) throw e;
+      return onlineFetch(origin, path, body, method, [...(tried || []), others[0]]).then(j => ({ ok: true, json: async () => j, status: 200, _done: true }));
+    })
+    .then(async r => { if (r._done) return r.json(); let j = {}; try { j = await r.json(); } catch {} if (!r.ok) throw new Error(j.error || (r.status === 401 ? "Signed out" : `The server answered ${r.status}`)); return j; });
 }
 // Continue with Google: this page (or the Android app, through the phone's browser) goes to the
 // server, which checks the Google account; the one-time code that comes back only works with the
@@ -2088,6 +2118,105 @@ function signedIn(origin, r, isNew) {
   account[origin] = { user: r.user, owner: r.owner }; store.set("account", account);
   closeSheet(); start(origin); toast(isNew ? `Welcome, ${r.user}` : `Signed in as ${r.user}`); setTimeout(maybeTour, 900);
 }
+const SERVER_GUIDE = {"android":[{"title":"What you need","body":"An Android phone, tablet or TV box that can stay at home, plugged in and on Wi‑Fi (Android 7 or newer, with free space for the music). Your router's password, which is usually on a sticker on the router. About 30 minutes. It's free, and nothing asks for a card.","command":null,"link":null,"label":null,"scene":{"kind":"phone","bar":"Your Android device","lines":[{"s":"ok","t":"✓ Plugged in"},{"s":"ok","t":"✓ On your home Wi‑Fi"},{"s":"ok","t":"✓ Android 7 or newer"},{"s":"ok","t":"✓ Free space for music"}]}},{"title":"Check your internet allows it","body":"On your home Wi‑Fi, open api.ipify.org and note the number. Then open your router's page (often 192.168.1.1 or 192.168.0.1) and find its WAN or Internet IP. The same number means you're fine. A different one means your provider shares one address between homes (CGNAT): ask them for a public IPv4 address first.","command":null,"link":"https://api.ipify.org","label":"Open api.ipify.org","scene":{"kind":"browser","bar":"api.ipify.org","lines":[{"s":"big","t":"203.0.113.7"},{"s":"out","t":"Router › WAN IP: 203.0.113.7"},{"s":"ok","t":"Same number ✓"}]}},{"title":"Install Termux","body":"On the Android device, open Chrome and go to Termux's download page. Scroll to Assets (tap it if it's closed) and tap the file ending in _universal.apk. Tap Download anyway, then Open. When Android asks, tap Settings, turn on Allow from this source, go back and tap Install. (Termux isn't in the Play Store search.)","command":null,"link":"https://github.com/termux/termux-app/releases/latest","label":"Open Termux's download page","scene":{"kind":"browser","bar":"github.com/termux/termux-app/releases","lines":[{"s":"out","t":"▾ Assets"},{"s":"out","t":"termux-app_…_arm64-v8a.apk"},{"s":"hl","t":"termux-app_…_universal.apk"},{"s":"out","t":"Source code (zip)"}]}},{"title":"Install Termux:Boot","body":"Same again from Termux:Boot's page: tap the file ending in .apk and install it. Open Termux:Boot once, then close it, so it can start your server whenever the device turns on. Then turn Allow from this source off again (Settings › Apps › Chrome › Install unknown apps).","command":null,"link":"https://github.com/termux/termux-boot/releases/latest","label":"Open Termux:Boot's download page","scene":{"kind":"browser","bar":"github.com/termux/termux-boot/releases","lines":[{"s":"out","t":"▾ Assets"},{"s":"hl","t":"termux-boot-app_…debug.apk"},{"s":"out","t":"checksums-sha256.txt"}]}},{"title":"Keep it running","body":"Settings › Apps › Termux › Battery › Unrestricted, and the same for Termux:Boot, so Android doesn't put them to sleep. On Android 14 or newer, also turn on Developer options (Settings › About › tap Build number 7 times), then Settings › Developer options › Disable child process restrictions.","command":null,"link":null,"label":null,"scene":{"kind":"phone","bar":"Settings › Apps › Termux › Battery","lines":[{"s":"hl","t":"◉ Unrestricted"},{"s":"out","t":"○ Optimised"},{"s":"out","t":"○ Restricted"}]}},{"title":"Get a free address","body":"On any device, open duckdns.org and sign in (Google is fine). Type a name such as yourname-music and tap add domain. Keep the page open: you'll need the name and the token shown at the top. The token is like a password, so don't share it.","command":null,"link":"https://www.duckdns.org","label":"Open duckdns.org","scene":{"kind":"browser","bar":"duckdns.org","lines":[{"s":"out","t":"token: a1b2c3d4-…"},{"s":"hl","t":"yourname-music  .duckdns.org"},{"s":"btn","t":"add domain"}]}},{"title":"Find the device's address","body":"On the Android device: Settings › Wi‑Fi › tap your network. Write down its IP address, like 192.168.1.23. You'll need it for the router.","command":null,"link":null,"label":null,"scene":{"kind":"phone","bar":"Settings › Wi‑Fi › Home Wi‑Fi","lines":[{"s":"out","t":"Status: Connected"},{"s":"hl","t":"IP address: 192.168.1.23"},{"s":"out","t":"Frequency: 5 GHz"}]}},{"title":"Reserve that address","body":"Open your router's page and sign in (the password is usually on its sticker). Find DHCP reservation, Static IP or Address reservation. Add the device's hardware (MAC) address, which the router's list of connected devices shows, with the IP address from the last step. Now the device always gets the same address.","command":null,"link":null,"label":null,"scene":{"kind":"router","bar":"Router › LAN › DHCP Static IP","lines":[{"s":"field","t":"MAC address: 3A:5F:…:7C:21"},{"s":"hl","t":"IP address: 192.168.1.23"},{"s":"btn","t":"Apply"}]}},{"title":"Forward two ports","body":"Find Port forwarding, Port mapping, Virtual server or NAT. Make one rule for the device's address with two lines: TCP 443 → 8443 and TCP 80 → 8080. Don't use DMZ or UPnP. If the setup later picks other ports, change these to match (step 14).","command":null,"link":null,"label":null,"scene":{"kind":"router","bar":"Router › Forward Rules › Port Mapping","lines":[{"s":"field","t":"Internal host: 192.168.1.23"},{"s":"hl","t":"TCP  443 → 8443"},{"s":"hl","t":"TCP  80 → 8080"},{"s":"btn","t":"Apply"}]}},{"title":"Open Termux and update it","body":"Open Termux on the Android device. Copy this line, paste it into Termux (long-press › Paste) and press Enter. If it asks a question, press Enter. Wait until the $ comes back before the next step.","command":"pkg upgrade -y","link":null,"label":null,"scene":{"kind":"terminal","bar":"Termux","lines":[{"s":"cmd","t":"pkg upgrade -y"},{"s":"out","t":"Reading package lists... Done"},{"s":"out","t":"Setting up …"},{"s":"cmd","t":""}]}},{"title":"Install git","body":"Paste this line and press Enter. git is what downloads Musiplex in the next step.","command":"pkg install -y git","link":null,"label":null,"scene":{"kind":"terminal","bar":"Termux","lines":[{"s":"cmd","t":"pkg install -y git"},{"s":"out","t":"Setting up git …"},{"s":"cmd","t":""}]}},{"title":"Download Musiplex","body":"Paste this line and press Enter. It's all one line, web address included.","command":"git clone --depth 1 https://github.com/Mozaix/Musiplex.git","link":null,"label":null,"scene":{"kind":"terminal","bar":"Termux","lines":[{"s":"cmd","t":"git clone --depth 1 https://github.com/Mozaix/Musiplex.git"},{"s":"out","t":"Cloning into 'Musiplex'..."},{"s":"cmd","t":""}]}},{"title":"Run the setup","body":"Paste this line and press Enter. It installs everything, then asks whether this is your first server (type 1), your DuckDNS name, your DuckDNS token (it doesn't show while you paste), a name and password for you (you'll be the owner, who can invite people) and, if you like, your email.","command":"bash Musiplex/Linux/cloud/setup-android.sh","link":null,"label":null,"scene":{"kind":"terminal","bar":"Termux","lines":[{"s":"cmd","t":"bash Musiplex/Linux/cloud/setup-android.sh"},{"s":"hl","t":"Is this your first Musiplex server?  1"},{"s":"out","t":"==> Your free address (duckdns.org)"},{"s":"hl","t":"The name you picked: yourname-music"},{"s":"hl","t":"Your DuckDNS token: "},{"s":"hl","t":"Your name: sam"},{"s":"hl","t":"Password: "}]}},{"title":"Match the router to the ports","body":"Near the end, the setup shows which ports it uses, such as: Caddy will use ports 8081 and 8443. If they aren't 8080 and 8443 (another app already used one), change the router rule from step 9 to match: 80 → the first number, 443 → the second.","command":null,"link":null,"label":null,"scene":{"kind":"terminal","bar":"Termux","lines":[{"s":"hl","t":"Caddy will use ports 8081 and 8443 on this device."},{"s":"out","t":"Your address: https://yourname-music.duckdns.org"},{"s":"hl","t":"Forward TCP port 80  → 192.168.1.23 port 8081"},{"s":"hl","t":"Forward TCP port 443 → 192.168.1.23 port 8443"}]}},{"title":"Check it from outside","body":"On your phone, turn Wi‑Fi off and open https://yourname-music.duckdns.org (with your name). You should see the Musiplex sign-in with a padlock. If not, wait a minute, or paste the line below into Termux to fetch the certificate again.","command":"sv restart musiplex-caddy","link":null,"label":null,"scene":{"kind":"browser","bar":"🔒 yourname-music.duckdns.org","lines":[{"s":"big","t":"Musiplex"},{"s":"field","t":"Name or email"},{"s":"field","t":"Password"},{"s":"btn","t":"Sign In"}]}},{"title":"Sign in everywhere","body":"iPhone and iPad: menu › Musiplex Online. Mac: Settings › Musiplex Online, then Send My Library. Android, Windows and Linux: Settings › Musiplex Online. Any browser: open your address. To add someone: Settings › Account › Invite Someone.","command":null,"link":null,"label":null,"scene":{"kind":"phone","bar":"Musiplex › Musiplex Online","lines":[{"s":"field","t":"yourname-music.duckdns.org"},{"s":"field","t":"Name or email"},{"s":"field","t":"Password"},{"s":"btn","t":"Sign In"}]}},{"title":"Add a backup server (optional)","body":"A second Android device or a Linux computer at home can keep a copy of everything and take over by itself when this one is off. On this server, paste the line below: it shows a pairing code. On the other device, run its setup, type 2 (a backup) and then the code. Then forward one more port on the router: TCP 8444 → the backup's address and the port its setup shows.","command":"musiplex-cloud pair","link":null,"label":null,"scene":{"kind":"terminal","bar":"Termux","lines":[{"s":"cmd","t":"musiplex-cloud pair"},{"s":"out","t":"Pairing code for your backup server (works for an hour):"},{"s":"hl","t":"ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ"},{"s":"out","t":"On the backup, choose \"a backup for my first server\""}]}},{"title":"Keep it up to date","body":"About once a month, paste this line into Termux. Your accounts and songs stay. For Continue with Google, see GOOGLE.md in Musiplex's Linux/cloud folder.","command":"cd ~/Musiplex && git pull && bash Linux/cloud/setup-android.sh","link":null,"label":null,"scene":{"kind":"terminal","bar":"Termux","lines":[{"s":"cmd","t":"cd ~/Musiplex && git pull && bash Linux/cloud/setup-android.sh"},{"s":"out","t":"Already up to date."},{"s":"ok","t":"Musiplex Online is running on this device."}]}}],"linux":[{"title":"What you need","body":"A Linux computer that can stay on at home: a spare PC, an old laptop or a Raspberry Pi, with Debian, Ubuntu, Linux Mint or Raspberry Pi OS. A cable to the router is best. Your router's password, usually on its sticker. About 20 minutes. It's free, and nothing asks for a card.","command":null,"link":null,"label":null,"scene":{"kind":"terminal","bar":"Your Linux computer","lines":[{"s":"ok","t":"✓ Stays on, plugged in"},{"s":"ok","t":"✓ On your home network"},{"s":"ok","t":"✓ Debian, Ubuntu, Mint or Raspberry Pi OS"},{"s":"ok","t":"✓ Free space for music"}]}},{"title":"Check your internet allows it","body":"On your home network, open api.ipify.org and note the number. Then open your router's page (often 192.168.1.1 or 192.168.0.1) and find its WAN or Internet IP. The same number means you're fine. A different one means your provider shares one address between homes (CGNAT): ask them for a public IPv4 address first.","command":null,"link":"https://api.ipify.org","label":"Open api.ipify.org","scene":{"kind":"browser","bar":"api.ipify.org","lines":[{"s":"big","t":"203.0.113.7"},{"s":"out","t":"Router › WAN IP: 203.0.113.7"},{"s":"ok","t":"Same number ✓"}]}},{"title":"Get a free address","body":"On any device, open duckdns.org and sign in (Google is fine). Type a name such as yourname-music and tap add domain. Keep the page open: the installer asks for the name and the token at the top. The token is like a password, so don't share it.","command":null,"link":"https://www.duckdns.org","label":"Open duckdns.org","scene":{"kind":"browser","bar":"duckdns.org","lines":[{"s":"out","t":"token: a1b2c3d4-…"},{"s":"hl","t":"yourname-music  .duckdns.org"},{"s":"btn","t":"add domain"}]}},{"title":"Download the server","body":"On the Linux computer, open Musiplex's download page and, under Assets, click the file ending in Linux-Server.run. It goes to your Downloads folder. It's the whole server in one file.","command":null,"link":"https://github.com/Mozaix/Musiplex/releases/latest","label":"Open the download page","scene":{"kind":"browser","bar":"github.com/Mozaix/Musiplex/releases","lines":[{"s":"out","t":"▾ Assets"},{"s":"out","t":"Musiplex-…-Android.apk"},{"s":"hl","t":"Musiplex-…-Linux-Server.run"},{"s":"out","t":"Musiplex-…-Windows-Setup.exe"}]}},{"title":"Run it","body":"Open Terminal (Ctrl+Alt+T), paste this line and press Enter. It asks for your computer's password once, to install the service. Then type 1 (your first server).","command":"bash ~/Downloads/Musiplex-*-Linux-Server.run","link":null,"label":null,"scene":{"kind":"terminal","bar":"Terminal","lines":[{"s":"cmd","t":"bash ~/Downloads/Musiplex-*-Linux-Server.run"},{"s":"out","t":"It needs your password once, to install the service."},{"s":"hl","t":"Is this your first Musiplex server?  1"}]}},{"title":"Your address and account","body":"It asks for the DuckDNS name and token (the token doesn't show while you paste), then a name and password for you. You'll be the owner, who can invite people. Your email is optional, for Continue with Google.","command":null,"link":null,"label":null,"scene":{"kind":"terminal","bar":"Terminal","lines":[{"s":"out","t":"==> Your free address (duckdns.org)"},{"s":"hl","t":"The name you picked: yourname-music"},{"s":"hl","t":"Your DuckDNS token: "},{"s":"ok","t":"DuckDNS now points yourname-music.duckdns.org at your home."},{"s":"hl","t":"Your name: sam"}]}},{"title":"Set up the router","body":"At the end it shows this computer's address and two ports. On the router's page: reserve that address for this computer (DHCP reservation or Static IP), then forward TCP 80 and TCP 443 to it, to the ports shown (usually 80 and 443). Don't use DMZ or UPnP.","command":null,"link":null,"label":null,"scene":{"kind":"router","bar":"Router › Forward Rules › Port Mapping","lines":[{"s":"field","t":"Internal host: 192.168.1.40"},{"s":"hl","t":"TCP  80 → 80"},{"s":"hl","t":"TCP  443 → 443"},{"s":"btn","t":"Apply"}]}},{"title":"Check it from outside","body":"On your phone, turn Wi‑Fi off and open https://yourname-music.duckdns.org (with your name). You should see the Musiplex sign-in with a padlock. If not, wait a minute, or run the line below on the server to fetch the certificate again.","command":"sudo systemctl restart musiplex-caddy","link":null,"label":null,"scene":{"kind":"browser","bar":"🔒 yourname-music.duckdns.org","lines":[{"s":"big","t":"Musiplex"},{"s":"field","t":"Name or email"},{"s":"field","t":"Password"},{"s":"btn","t":"Sign In"}]}},{"title":"Sign in everywhere","body":"iPhone and iPad: menu › Musiplex Online. Mac: Settings › Musiplex Online, then Send My Library. Android, Windows and Linux: menu › Musiplex Online. Any browser: open your address. To add someone: Settings › Account › Invite Someone.","command":null,"link":null,"label":null,"scene":{"kind":"phone","bar":"Musiplex › Musiplex Online","lines":[{"s":"field","t":"yourname-music.duckdns.org"},{"s":"field","t":"Name or email"},{"s":"field","t":"Password"},{"s":"btn","t":"Sign In"}]}},{"title":"Add a backup server (optional)","body":"An Android device or another Linux computer at home can keep a copy of everything and take over by itself when this one is off. On this server, run the line below: it shows a pairing code. On the other one, run its setup, type 2 (a backup) and then the code. Then forward one more port on the router: TCP 8444 → the backup's address and the port its setup shows.","command":"sudo musiplex-cloud pair","link":null,"label":null,"scene":{"kind":"terminal","bar":"Terminal","lines":[{"s":"cmd","t":"sudo musiplex-cloud pair"},{"s":"out","t":"Pairing code for your backup server (works for an hour):"},{"s":"hl","t":"ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ"}]}},{"title":"Keep it up to date","body":"When there's a new Musiplex, download the new Linux-Server.run and run it the same way. Your accounts, songs and settings stay.","command":"bash ~/Downloads/Musiplex-*-Linux-Server.run","link":null,"label":null,"scene":{"kind":"terminal","bar":"Terminal","lines":[{"s":"cmd","t":"bash ~/Downloads/Musiplex-*-Linux-Server.run"},{"s":"ok","t":"Musiplex Online is running on this computer."}]}}]};
+// Your Own Server: the whole Musiplex Online set-up on an Android device or a Linux computer at home, played
+// like a video (each screen draws itself, then it moves on) or stepped through by hand. Same
+// steps as Shared/ServerGuideSteps.swift on the Mac, iPhone and iPad.
+function copyText(t) {
+  try { if (bridge && bridge.copy) { bridge.copy(t); return toast("Copied"); } } catch {}
+  if (api && api.copy) { api.copy(t); return toast("Copied"); }
+  const done = () => toast("Copied");
+  const old = () => { const a = document.createElement("textarea"); a.value = t; document.body.appendChild(a); a.select(); try { document.execCommand("copy"); done(); } catch { toast("Couldn't copy: select it and copy"); } a.remove(); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, old); else old();
+}
+function shareText(t) {
+  try { if (bridge && bridge.share) return bridge.share(t); } catch {}
+  if (navigator.share) return navigator.share({ text: t }).catch(() => {});
+  copyText(t);
+}
+const SERVER_KINDS = { android: { title: "Android Server", icon: "phonesrv", to: "Android", detail: "An Android phone, tablet or TV box at home, set up with a few commands." },
+  linux: { title: "Linux Server", icon: "penguinsrv", to: "Computer", detail: "A Linux computer at home (a spare PC or a Raspberry Pi): one download that sets it all up." } };
+const guideCommands = kind => (kind === "linux" ? "Musiplex: commands for the Linux computer's Terminal, one at a time (press Enter after each):\n\n" : "Musiplex: commands for Termux, one at a time (press Enter after each):\n\n")
+  + [...new Set(SERVER_GUIDE[kind].map(s => s.command).filter(c => c && !c.startsWith("sv ") && !c.startsWith("sudo systemctl")))].join("\n\n");
+/** The sidebar's server shortcuts: until a server is set up (signed in as its owner) or turned off in Settings. */
+const serverLinksOn = () => settings.serverLinks !== false && !Object.values(account).some(a => a && a.owner);
+/** Settings, scrolled to Your Own Server (not the top). */
+function openServerSettings() {
+  go({ v: "settings" });
+  setTimeout(() => {
+    const e = $("set-server"); if (!e) return;
+    e.style.scrollMarginTop = wide() ? "12px" : "84px";          // below the phone's top bar
+    e.scrollIntoView({ block: "start" });
+    e.classList.add("flash"); setTimeout(() => e.classList.remove("flash"), 1600);
+  }, 60);
+}
+function openServerGuide(kind) {
+  kind = SERVER_KINDS[kind] ? kind : "android";
+  const K = SERVER_KINDS[kind], G = SERVER_GUIDE[kind], wait = ms => new Promise(r => setTimeout(r, ms));
+  let i = 0, playing = false, shown = 0, typed = 0, drawn = -1, tok = 0;
+  const box = sheet("guide", `<h3>${icon(K.icon)} ${K.title} <button class="x" data-close>Close</button></h3><div class="gbar"><i></i></div>
+    <div class="pad" id="gbody"></div><div class="gctl"><button class="btn" id="gprev" aria-label="Previous step">${icon("prev")}</button><button class="btn primary" id="gplay"></button><button class="btn" id="gnext" aria-label="Next step">${icon("next")}</button></div>
+    <div class="pad" style="padding-top:8px"><button class="btn small" id="gall">${icon("copy")} ${shareCapable() ? (kind === "linux" ? "Send all commands to your Linux computer" : "Send all commands to your Android device") : "Copy all commands"}</button></div>`);
+  const q = s => box.querySelector(s), here = () => sheetName === "guide";
+  function screen() {
+    const sc = G[i].scene, term = sc.kind === "terminal";
+    const lines = sc.lines.map((l, n) => {
+      if (n > shown || (n === shown && !(l.s === "cmd" && typed > 0))) return "";
+      if (l.s === "cmd") { const cur = n === shown, t = cur ? l.t.slice(0, typed) : l.t; return `<div class="gl cmd${cur ? " typing" : ""}"><b>$</b><span class="gt">${esc(t)}</span>${cur || !l.t ? '<span class="gcur"></span>' : ""}</div>`; }
+      return `<div class="gl ${l.s}${n === shown - 1 ? " in" : ""}">${esc(l.t)}</div>`;
+    }).join("");
+    return `<div class="gscreen ${sc.kind}"><div class="gtop">${sc.kind === "browser" || sc.kind === "router" ? '<span class="dots"><i></i><i></i><i></i></span>' : ""}${esc(sc.bar)}</div><div class="glines">${lines}</div></div>`;
+  }
+  const paintScreen = () => { const e = q("#gscreen"); if (e) e.innerHTML = screen(); };
+  function controls() {
+    q("#gplay").innerHTML = playing ? `${icon("pause")} Pause` : `${icon("play")} ${i === 0 && drawn < 0 ? "Play" : "Play from here"}`;
+    q("#gprev").disabled = i === 0; q("#gnext").disabled = i === G.length - 1;
+    q(".gbar i").style.width = `${100 * (i + 1) / G.length}%`;
+  }
+  function draw() {
+    const st = G[i];
+    q("#gbody").innerHTML = `<div id="gscreen">${screen()}</div><div class="gstep">Step ${i + 1} of ${G.length}</div><h2 class="gtitle">${esc(st.title)}</h2><p class="gtext">${esc(st.body)}</p>
+      ${st.command ? `<div class="gcmd">${esc(st.command)}</div><div class="btns" style="padding:0"><button class="btn small primary" id="gcopy">${icon("copy")} Copy</button>${shareCapable() ? `<button class="btn small" id="gshare">${icon("link")} Send to ${K.to}</button>` : ""}</div>` : ""}
+      ${st.link ? `<button class="btn small" id="glink">${icon("globe")} ${esc(st.label || st.link)}</button>` : ""}`;
+    if (q("#gcopy")) q("#gcopy").onclick = () => copyText(st.command);
+    if (q("#gshare")) q("#gshare").onclick = () => shareText(st.command);
+    if (q("#glink")) q("#glink").onclick = () => openURL(st.link);
+    q("#gbody").scrollIntoView({ block: "nearest" });
+    controls(); run(++tok);
+  }
+  async function run(t) {
+    const st = G[i], live = () => t === tok && here();
+    if (drawn !== i) {
+      shown = 0; typed = 0; paintScreen(); await wait(350);
+      for (const l of st.scene.lines) {
+        if (!live()) return;
+        if (l.s === "cmd" && l.t) {
+          for (let n = 1; n <= l.t.length; n++) {
+            typed = n;
+            const e = n > 1 && q("#gscreen .typing .gt");
+            if (e) e.textContent = l.t.slice(0, n); else paintScreen();
+            await wait(28); if (!live()) return;
+          }
+          await wait(300);
+        }
+        else await wait(450);
+        if (!live()) return;
+        typed = 0; shown++; paintScreen();
+      }
+      drawn = i;
+    }
+    if (!playing) return;
+    await wait(Math.max(5000, st.body.split(" ").length * 300));
+    if (!live() || !playing) return;
+    if (i < G.length - 1) { i++; draw(); } else { playing = false; controls(); }
+  }
+  q("#gprev").onclick = () => { if (i > 0) { i--; draw(); } };
+  q("#gnext").onclick = () => { if (i < G.length - 1) { i++; draw(); } };
+  q("#gplay").onclick = () => { if (!playing && i === G.length - 1) i = 0; playing = !playing; draw(); };
+  q("#gall").onclick = () => shareCapable() ? shareText(guideCommands(kind)) : copyText(guideCommands(kind));
+  draw();
+}
+const shareCapable = () => !!((bridge && bridge.share) || navigator.share);
 function openSignIn(origin, invite, message) {
   origin = origin || host;
   const name = origin.replace(/^https?:\/\//, "");
@@ -2102,8 +2231,9 @@ function openSignIn(origin, invite, message) {
     ${ONLINE_PAGE ? "" : `<button class="btn" id="si-home">Use a home server instead</button>`}</div>`);
   const q = id => box.querySelector(id);
   q("#si-other").onclick = () => openSignIn(origin, !invite);
-  if (googleHere()) onlineFetch(origin, "/account/options").then(o => {
-    if (!o.google) return;
+  onlineFetch(origin, "/account/options").then(o => {
+    if (o.servers && o.servers.length > 1 && !local) { alts[origin] = o.servers.filter(x => x !== origin); store.set("alts", alts); }
+    if (!o.google || !googleHere()) return;
     const g = q("#si-google"); g.classList.remove("hidden");
     g.onclick = async () => {
       const code = invite ? q("#si-inv").value.trim() : "";
@@ -2286,6 +2416,7 @@ function buildPhone() {
   <nav id="menu" aria-label="Menu"><div class="logo"><b>${icon("note")}</b>Musiplex</div>
     ${PHONE_TABS.map(([v, t, i], n) => `${n === 0 ? `<div class="sec">LIBRARY</div>` : v === "sound" ? `<div class="sec">TOOLS</div>` : ""}<button class="nav" data-tab="${v}">${icon(i)}${t}${v === "focus" ? `<i class="focusdot hidden"></i>` : ""}</button>`).join("")}
     ${hasBrowser() ? `<button class="nav" id="mbrw">${icon("globe")}Browser</button>` : ""}
+    <div class="sec">ONLINE</div><button class="nav" id="monl">${icon("link")}Musiplex Online</button>${serverLinksOn() ? Object.entries(SERVER_KINDS).map(([k, K]) => `<button class="nav" data-srv="${k}">${icon(K.icon)}${K.title}</button>`).join("") : ""}
     <div class="gap"></div><button class="nav" id="mtour">${icon("sparkles")}Walkthrough</button></nav>
   <div id="mini" class="hidden"><div class="art np-art" id="miniart"></div><div class="t"><div class="n np-title"></div><div class="w">${icon("speaker")}<span class="np-where"></span></div></div><button class="np-toggle"></button><button class="np-next" style="font-size:20px">${icon("next")}</button></div>
   <div id="full"><div class="tint"></div><div class="in">
@@ -2304,6 +2435,8 @@ function buildPhone() {
   </div></div>`;
   document.querySelectorAll("#menu [data-tab]").forEach(b => b.onclick = () => { menu(false); if (route.v !== b.dataset.tab) { query = $("search").value = ""; go({ v: b.dataset.tab }); } });
   $("menubtn").onclick = () => menu(true);
+  $("monl").onclick = () => { menu(false); signInOnline(); };
+  document.querySelectorAll("#menu [data-srv]").forEach(b => b.onclick = () => { menu(false); openServerSettings(); });
   $("scrim").onclick = () => menu(false);
   $("mtour").onclick = () => { menu(false); openTour(); };
   if ($("mbrw")) $("mbrw").onclick = () => { menu(false); openBrowser(); };
@@ -2380,6 +2513,8 @@ function drawSidebar() {
     <div class="sec">${mini ? "" : "LIBRARY"}</div>
     ${local ? `<button class="nav" id="imp">${icon("plus")}Import Folder…</button>` : ""}
     <button class="nav" id="conn"><span class="ring2 statusdot" style="margin:0 5px"></span><span class="statuslabel" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">…</span></button>
+    <button class="nav" id="donl" title="Musiplex Online">${icon("link")}${mini ? "" : "Musiplex Online"}</button>
+    ${serverLinksOn() ? Object.entries(SERVER_KINDS).map(([k, K]) => `<button class="nav" data-srv="${k}" title="${K.title}">${icon(K.icon)}${mini ? "" : K.title}</button>`).join("") : ""}
     <div class="sec">${mini ? "" : "FOR YOU"}</div>
     <button class="fy${route.v === "surprise" ? " sel" : ""}" id="fys" title="Surprise"><b>${icon("sparkles")}</b>${mini ? "" : `<div>Surprise<span>Picks as it plays</span></div>`}</button>
     ${guess ? `<button class="fy${route.v === "list" && route.id === "auto-guess" ? " sel" : ""}" id="fyg" title="Guess"><b>${icon("wand")}</b>${mini ? "" : `<div>Guess<span>${esc(moment(guess))}</span></div>`}</button>` : ""}
@@ -2394,6 +2529,8 @@ function drawSidebar() {
   if ($("brw")) $("brw").onclick = openBrowser;
   drawFocusBadges();
   $("conn").onclick = () => local ? go({ v: "settings" }) : openLink();
+  $("donl").onclick = signInOnline;
+  document.querySelectorAll("#sidebar [data-srv]").forEach(b => b.onclick = openServerSettings);
   $("fys").onclick = () => { query = ""; go({ v: "surprise" }); };
   if ($("fyg")) $("fyg").onclick = () => { query = ""; go({ v: "list", id: "auto-guess", kind: "Guess" }); };
   $("newpl").onclick = async () => { const n = await ask("New playlist", "New Playlist"); if (n) newPlaylist(n); };
@@ -2909,7 +3046,7 @@ function drawNotchFocus(p) {
 
 // ======================================================================= walkthrough
 // A short tour of what this app can do: shown once per release and from Settings → Walkthrough.
-const TOUR_VERSION = "3.0";
+const TOUR_VERSION = "3.2";
 function tourPages() {
   const server = !!local, win = !!(local && local.windows), pc = win ? "PC" : "computer";
   const P = [];
@@ -2934,8 +3071,8 @@ function tourPages() {
   if (ANDROID) P.push({ ic: "menu", t: "The menu", isNew: true, d: "The tabs moved into a menu: tap ☰ at the top left.", p: ["Library: Songs, Albums, Playlists, Offline and History.", "Tools: Sound, Focus and Calendar.", "Settings → Updates gets new versions of Musiplex."] });
   if (ANDROID) P.push({ ic: "down", t: "Take it offline", d: "Tap the arrow next to a song, album or playlist to keep it on this phone.",
     p: ["Offline, in the menu, shows what's here and plays without your server.", "Sync downloads every song you don't have yet.", "Controls are on the lock screen, in the notification and in the Musiplex widgets."] });
-  if (ANDROID || ONLINE_PAGE) P.push({ ic: "globe", t: "Musiplex Online", isNew: true, d: ONLINE_PAGE ? "This is your own Musiplex server online: your music, playlists and history, from anywhere." : "Have your own server online? Type its address in the connection sheet and sign in.",
-    p: ["Sign in with the same name and password on all your devices.", "Settings › Account › Upload Songs adds music from this device.", "Got an invite code? Tap \"I have an invite code\" to make your own account."] });
+  P.push({ ic: "globe", t: "Musiplex Online", isNew: true, d: ONLINE_PAGE ? "This is your own Musiplex server online: your music, playlists and history, from anywhere." : `Your own server online, so your music is there from anywhere. Musiplex Online is in the ${wide() ? "sidebar" : "menu"}.`,
+    p: ["Sign in with the same name and password on all your devices.", `No server yet? Android Server and Linux Server, in the ${wide() ? "sidebar" : "menu"}, show every step to make a device at home your server. Set up both and one covers for the other.`, "Settings › Account › Upload Songs adds music from this device.", "Got an invite code? Tap \"I have an invite code\" to make your own account."] });
   if (ANDROID) P.push({ ic: "float", t: "Floaters", d: "Put songs in Music › Floaters, share them to Musiplex, or download them in the Browser.",
     p: ["On Wi-Fi they're sent to your server and join your library on every device.", "They stay on this phone for offline.", "Floaters, in the menu, shows what's on its way and the Floating songs."] });
   if (win) P.push({ ic: "expand", t: "The notch", d: "Rest your pointer at the top of the screen to open a slim bar with small tools:",
@@ -2976,6 +3113,35 @@ function build() {
   else if (wide()) buildDesk();
   else buildPhone();
   render(); drawPlayer(); drawStatus();
+}
+function onlineCard(c) {
+  const s = card(c, "globe", "Musiplex Online");
+  const signedIn = isOnline(host) && tokens[host];
+  s.appendChild(h(`<div><div class="note" style="margin-top:0">${signedIn ? `Signed in to ${esc(host.replace(/^https?:\/\//, ""))}. Your music, playlists and history are there from anywhere.` : "Your own always-on Musiplex server, for you and people you invite: your music from anywhere, on every device you sign in on."}</div>
+    ${signedIn ? "" : `<div class="btns" style="padding:8px 0 0"><button class="btn small primary" id="on-in">Sign In to a Server…</button></div>`}</div>`));
+  if (s.querySelector("#on-in")) s.querySelector("#on-in").onclick = signInOnline;
+  serverCard(c);
+}
+/** Settings › Your Own Server (3.2): the Android and Linux guides, and the sidebar shortcuts' switch. */
+function serverCard(c) {
+  const s = card(c, "box", "Your Own Server"); s.id = "set-server";
+  s.appendChild(h(`<div class="note" style="margin-top:0">Make a device at home your always-on Musiplex server, for you and people you invite. Set up both and, if one is off, the other takes over by itself.</div>`));
+  Object.entries(SERVER_KINDS).forEach(([k, K]) => {
+    const r = h(`<div class="srvrow"><span class="srvic">${icon(K.icon)}</span><div><b>${K.title}</b><div class="dim">${K.detail}</div><div class="btns" style="padding:6px 0 0"><button class="btn small primary" data-how>Show Me How…</button>${k === "linux" ? `<button class="btn small" data-dl>${icon("globe")} Download</button>` : ""}</div></div></div>`);
+    r.querySelector("[data-how]").onclick = () => openServerGuide(k);
+    if (r.querySelector("[data-dl]")) r.querySelector("[data-dl]").onclick = () => openURL("https://github.com/Mozaix/Musiplex/releases/latest");
+    s.appendChild(r);
+  });
+  s.appendChild(toggleRow(wide() ? "Show in the sidebar" : "Show in the menu", settings.serverLinks !== false, v => { settings.serverLinks = v; saveSettings(); if (wide()) drawSidebar(); else { build(); openServerSettings(); } }, "The shortcuts go away by themselves once you've signed in as your server's owner."));
+}
+/** Menu › Musiplex Online: signed in, it shows the account; otherwise it asks for the address. */
+async function signInOnline() {
+  if (isOnline(host) && tokens[host]) return go({ v: "settings" });
+  const typed = await ask("Your Musiplex Online address, e.g. yourname.duckdns.org", isOnline(host) ? host.replace(/^https?:\/\//, "") : "");
+  if (!typed) return;
+  const origin = /^https?:\/\//i.test(typed) ? typed.replace(/\/+$/, "") : `https://${typed.replace(/\/.*$/, "")}`;
+  if (local && !ANDROID) return openURL(origin);       // this computer's own window stays on this computer's server
+  openSignIn(origin);
 }
 let wasWide = wide();
 addEventListener("resize", () => { if (wide() !== wasWide) { wasWide = wide(); if (wasWide && !["songs", "albums", "playlists", "history"].includes(route.v)) route = { v: "home" }; build(); } });

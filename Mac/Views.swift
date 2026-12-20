@@ -36,6 +36,9 @@ struct RootView: View {
                           send: { a, v, t in model.session.perform(Command(action: a, value: v, text: t)) },
                           close: { model.showTogether = false })
         }
+        .sheet(item: Binding(get: { model.serverGuide }, set: { model.serverGuide = $0 })) { kind in
+            ServerGuideView(kind: kind) { model.serverGuide = nil }
+        }
         .sheet(isPresented: Binding(get: { model.showWalkthrough }, set: { model.showWalkthrough = $0; if !$0 { Walkthrough.markSeen() } })) {
             WalkthroughView(pages: Walkthrough.pages) { model.showWalkthrough = false }
                 .frame(width: 640, height: 560)
@@ -66,6 +69,7 @@ struct RootView: View {
 
 struct Sidebar: View {
     @Environment(AppModel.self) private var model
+    @AppStorage(ServerLinks.key) private var serverLinks = true
     @Environment(\.openWindow) private var openWindow
     @AppStorage("sidebarWidth") private var width: Double = 236
     @AppStorage("sidebarCollapsed") private var collapsed = false
@@ -116,6 +120,16 @@ struct Sidebar: View {
             }
             .buttonStyle(.plain)
             .help("Open the browser — downloads go to Floating")
+            action(model.online.account.map { "Online · \($0.user)" } ?? "Musiplex Online", "cloud.fill") {
+                model.search = ""; model.route = .settings
+            }
+            if ServerLinks.visible(on: serverLinks, owner: model.online.account?.owner == true) {
+                ForEach(ServerKind.allCases) { kind in
+                    action(kind.title, icon: { ServerIcon(kind: kind, size: 18) }) {
+                        model.search = ""; model.settingsFocus = "server"; model.route = .settings
+                    }
+                }
+            }
 
             if collapsed {
                 Divider().padding(.vertical, 10)
@@ -308,9 +322,13 @@ struct Sidebar: View {
     }
 
     private func action(_ title: String, _ icon: String, _ run: @escaping () -> Void) -> some View {
+        action(title, icon: { Image(systemName: icon) }, run)
+    }
+
+    private func action(_ title: String, @ViewBuilder icon: () -> some View, _ run: @escaping () -> Void) -> some View {
         Button(action: run) {
             HStack(spacing: 12) {
-                Image(systemName: icon).frame(width: 20)
+                icon().frame(width: 20)
                 if !collapsed {
                     Text(title).lineLimit(1)
                     Spacer()
@@ -445,9 +463,20 @@ struct MainView: View {
                 }
                 .padding(.horizontal, 24).padding(.vertical, 14)
 
-                ScrollView {
-                    content.padding(.horizontal, 24).padding(.bottom, 24)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        content.padding(.horizontal, 24).padding(.bottom, 24)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    // A server shortcut opens Settings at Your Own Server, not at the top.
+                    .onChange(of: model.settingsFocus) { _, focus in
+                        guard let focus else { return }
+                        Task {
+                            try? await Task.sleep(for: .milliseconds(150))
+                            withAnimation { proxy.scrollTo(focus, anchor: .top) }
+                            model.settingsFocus = nil
+                        }
+                    }
                 }
             }
         }

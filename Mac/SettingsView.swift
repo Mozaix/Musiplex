@@ -24,6 +24,7 @@ struct SettingsView: View {
             TasteCard()
             FloatingCard()
             OnlineCard()
+            ServerCard().id("server")
             LinkedServerCard()
             WorkloadCard()
             UpdatesCard()
@@ -615,6 +616,36 @@ struct OnlineCard: View {
                 try? await Task.sleep(for: .milliseconds(600))
                 if let origin = OnlineAccount.origin(from: address) { googleOn = await OnlineAccount.googleOn(origin: origin) }
             }
+        }
+    }
+}
+
+/// Your Own Server (3.2): the Android and Linux guides, and the sidebar shortcuts' switch.
+struct ServerCard: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage(ServerLinks.key) private var serverLinks = true
+
+    var body: some View {
+        SettingsCard(title: "Your Own Server", symbol: "server.rack") {
+            Text("Make a device at home your always-on Musiplex server, for you and people you invite. Set up both and, if one is off, the other takes over by itself.")
+                .font(.callout).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+            ForEach(ServerKind.allCases) { kind in
+                HStack(spacing: 12) {
+                    ServerIcon(kind: kind, size: 26).foregroundStyle(Theme.accent).frame(width: 34)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(kind.title).font(.callout.weight(.semibold))
+                        Text(kind.detail).font(.caption).foregroundStyle(Theme.dim)
+                    }
+                    Spacer()
+                    if kind == .linux, let url = URL(string: "https://github.com/Mozaix/Musiplex/releases/latest") {
+                        Link("Download", destination: url)
+                    }
+                    Button("Show Me How…") { model.serverGuide = kind }
+                }
+            }
+            Toggle("Show in the sidebar", isOn: $serverLinks)
+            Text("The shortcuts go away by themselves once you've signed in as your server's owner.")
+                .font(.caption).foregroundStyle(Theme.dim)
         }
     }
 }

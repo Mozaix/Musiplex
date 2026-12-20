@@ -24,6 +24,8 @@ Linux/cloud/README.md (a computer online) or Linux/cloud/ANDROID.md (an Android 
   python3 musiplex_cloud.py email NAME EMAIL lets NAME sign in with that Google account / email (- to clear)
   python3 musiplex_cloud.py address URL      this server's address, e.g. https://music.example.com
   python3 musiplex_cloud.py google           turn on "Continue with Google" (google off: turn it off)
+  python3 musiplex_cloud.py pair             a code to add a backup server (see musiplex_pair.py)
+  python3 musiplex_cloud.py join CODE        make this a backup of the server that showed CODE
 
 Changes made with these commands while the server runs are picked up straight away.
 """
@@ -51,6 +53,8 @@ from pathlib import Path
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from musiplex_pair import Pair, join_command, pair_command  # noqa: E402
 SERVER = HERE.parent / "musiplex_server.py"
 DATA = Path(os.environ.get("MUSIPLEX_CLOUD_DATA", Path.home() / "musiplex-cloud"))
 NAME_RULE = re.compile(r"^[a-z0-9][a-z0-9_.-]{1,23}$")
@@ -288,11 +292,13 @@ class Backend:
     """One person's musiplex_server.py, kept running, on this machine only."""
 
     def __init__(self, accounts: Accounts, name: str):
+        self.accounts = accounts
         self.name = name
+        self.used_at = now()
         self.home = accounts.home(name)
         self.music = accounts.music(name)
         slot = accounts.users[name]["slot"]
-        self.offset = 100 + 2 * slot
+        self.offset = int(os.environ.get("MUSIPLEX_BACKEND_BASE", "100")) + 2 * slot   # two servers on one machine: tests
         self.http = 7860 + self.offset
         self.ws = 7861 + self.offset
         self.proc: asyncio.subprocess.Process | None = None
@@ -309,6 +315,11 @@ class Backend:
             env = dict(os.environ, HOME=str(self.home), XDG_CONFIG_HOME=str(self.home / "config"),
                        MUSIPLEX_FLOATERS=str(self.music / "Floaters"),
                        MUSIPLEX_FILEBOX=str(self.home / "File Box"), PYTHONUNBUFFERED="1")
+            # Two servers (main and backup) keep their data in different folders: songs get
+            # their IDs from the main server's folder names, so playlists work on both.
+            root = self.accounts.settings.get("id_root")
+            if root and Path(root) != self.accounts.data:
+                env.update(MUSIPLEX_ID_FROM=str(self.music), MUSIPLEX_ID_AS=str(Path(root) / "users" / self.name / "Music"))
             log = open(self.home / "server.log", "ab")
             self.proc = await asyncio.create_subprocess_exec(
                 sys.executable, str(SERVER), "--cloud", "--music", str(self.music), "--name", "Musiplex Online",
@@ -357,6 +368,8 @@ class Cloud:
         self.jams: dict[str, str] = {}              # Listen Together code -> whose session it is
         self.jam_adds: dict[str, float] = {}        # guest address -> last song added
         self.http: ClientSession | None = None
+        self.live: dict[str, int] = {}              # name -> open live links
+        self.pair = Pair(self)
         page = page_file()
         self.page = page.read_text() if page else "<h1>Musiplex Online</h1><p>The player page is missing.</p>"
         self.page = self.page.replace("<head>", "<head><script>window.MUSIPLEX_ONLINE=1</script>", 1)
@@ -378,18 +391,32 @@ class Cloud:
                 del self.failures[ip]
             for ip in [ip for ip, v in self.jam_adds.items() if t - v > 60]:
                 del self.jam_adds[ip]
+            # With a second server, a person's server here stops when nobody has used it for a
+            # while, so only the one in use writes their files (the other copies them).
+            if self.pair.node.peer:
+                for name, b in list(self.backends.items()):
+                    if not self.live.get(name) and t - b.used_at > 900:
+                        self.backends.pop(name, None)
+                        await b.stop()
 
     def backend(self, name: str) -> Backend:
         b = self.backends.get(name)
         if b is None:
             b = self.backends[name] = Backend(self.accounts, name)
             asyncio.ensure_future(b.keep_running())
+        b.used_at = now()
         return b
+
+    def servers(self) -> list[str]:
+        """Every address this account's data is at (main and backup), for the apps to switch between."""
+        return [x for x in self.accounts.settings.get("servers", []) if isinstance(x, str)]
 
     # ---- helpers
 
     @staticmethod
     def address(request) -> str:
+        if request.secure:                     # the backup's own HTTPS: nobody in front to say who it is
+            return request.remote or ""
         fwd = request.headers.get("X-Forwarded-For", "")
         return (fwd.split(",")[-1].strip() if fwd else "") or (request.remote or "")
 
@@ -503,11 +530,12 @@ class Cloud:
         free = shutil.disk_usage(self.accounts.data).free
         return web.json_response({"user": name, "owner": bool(user.get("owner")), "quota": user.get("quota"),
                                   "used": used, "free": free, "devices": devices, "email": user.get("email"),
-                                  "password": bool(user.get("password")), "google": bool(self.accounts.google())})
+                                  "password": bool(user.get("password")), "google": bool(self.accounts.google()),
+                                  "servers": self.servers()})
 
     async def options(self, request):
         """What this server offers on its sign-in screen."""
-        return web.json_response({"google": bool(self.accounts.google())})
+        return web.json_response({"google": bool(self.accounts.google()), "servers": self.servers()})
 
     async def invite(self, request):
         s = self.who(request)
@@ -610,7 +638,7 @@ class Cloud:
         trip = self.trips.get(request.query.get("s", ""))
         if not g or not trip or now() - trip["created"] > 600:
             return self.google_failed(None, "That sign-in link has expired. Go back to Musiplex and try again.")
-        q = {"client_id": g["id"], "redirect_uri": self.accounts.settings["public"] + "/account/google/back",
+        q = {"client_id": g["id"], "redirect_uri": self.pair.public() + "/account/google/back",
              "response_type": "code", "scope": "openid email", "state": request.query["s"], "prompt": "select_account",
              "nonce": trip["nonce"], "code_challenge": challenge(trip["verifier"]), "code_challenge_method": "S256"}
         raise web.HTTPFound(GOOGLE_AUTH + "?" + urllib.parse.urlencode(q))
@@ -626,7 +654,7 @@ class Cloud:
             async with ClientSession(timeout=ClientTimeout(total=20)) as http:
                 async with http.post(GOOGLE_TOKEN, data={
                         "code": request.query["code"], "client_id": g["id"], "client_secret": g["secret"],
-                        "redirect_uri": self.accounts.settings["public"] + "/account/google/back",
+                        "redirect_uri": self.pair.public() + "/account/google/back",
                         "grant_type": "authorization_code", "code_verifier": trip["verifier"]}) as r:
                     answer = await r.json(content_type=None)
                     if r.status != 200:
@@ -804,6 +832,7 @@ class Cloud:
             await ws.close()
             return ws
         self.sockets.setdefault(key, set()).add(ws)
+        self.live[sess["user"]] = self.live.get(sess["user"], 0) + 1
 
         def inward(text: str) -> str:
             try:
@@ -824,7 +853,7 @@ class Cloud:
             if isinstance(m, dict) and m.get("type") in ("welcome", "state", "promoted"):
                 self.note_jam(sess["user"], m.get("state"))
             if isinstance(m, dict) and m.get("type") == "welcome":
-                m["token"], m["hosts"] = token, []
+                m["token"], m["hosts"] = token, self.servers()
                 return json.dumps(m)
             return text
 
@@ -852,6 +881,8 @@ class Cloud:
             for t in tasks:
                 t.cancel()
             self.sockets.get(key, set()).discard(ws)
+            self.live[sess["user"]] = max(0, self.live.get(sess["user"], 1) - 1)
+            b.used_at = now()
             await up.close()
             await ws.close()
         return ws
@@ -871,11 +902,14 @@ class Cloud:
         answers here may be read from any page (keys travel in the address, never cookies)."""
         resp.headers.update(CORS)
         resp.headers.update(SECURITY)
+        if request.secure:
+            resp.headers["Strict-Transport-Security"] = "max-age=31536000"
 
     async def run(self):
         self.http = ClientSession(timeout=ClientTimeout(total=None, sock_connect=5), auto_decompress=False)
-        for name in self.accounts.users:
-            self.backend(name)
+        if not self.pair.node.backup:          # a backup starts each person's server only when it's used
+            for name in self.accounts.users:
+                self.backend(name)
         app = web.Application(middlewares=[self.open_to_apps], client_max_size=1 << 20)  # songs stream through, unlimited
         app.on_response_prepare.append(self.headers)
         r = app.router
@@ -895,10 +929,12 @@ class Cloud:
         r.add_get("/account/google/go", self.google_go)
         r.add_get("/account/google/back", self.google_back)
         r.add_post("/account/exchange", self.google_exchange)
+        self.pair.routes(r)
         r.add_route("*", "/{tail:.*}", self.passthrough)
         runner = web.AppRunner(app, access_log=None)
         await runner.setup()
         await web.TCPSite(runner, "127.0.0.1", self.port).start()
+        await self.pair.start(runner)
         asyncio.ensure_future(self.tidy())
         print(f"Musiplex Online on 127.0.0.1:{self.port} · {len(self.accounts.users)} account(s) · data in {self.accounts.data}", flush=True)
         done = asyncio.Event()
@@ -910,6 +946,7 @@ class Cloud:
             for b in self.backends.values():
                 await b.stop()
             await self.http.close()
+            await self.pair.close()
 
 
 # ---------------------------------------------------------------- commands
@@ -954,11 +991,26 @@ def main():
     e.add_argument("email")
     sub.add_parser("address").add_argument("url", nargs="?")
     sub.add_parser("google").add_argument("off", nargs="?", choices=["off"])
+    p = sub.add_parser("pair")
+    p.add_argument("--port", type=int, help="this server's HTTPS port on the home network (Android: found by itself)")
+    p.add_argument("--ip", help="this server's home-network address (found by itself)")
+    j = sub.add_parser("join")
+    j.add_argument("code")
+    j.add_argument("--port", type=int, default=8444, help="the router's outside port for this backup")
+    j.add_argument("--https-port", type=int, default=8443, help="the port this backup serves HTTPS on")
+    j.add_argument("--url", help="how the main server reaches this one, e.g. https://192.168.1.30:8443")
+    j.add_argument("--yes", action="store_true")
     args = parser.parse_args()
     accounts = Accounts(Path(args.data).expanduser())
 
     if args.cmd in (None, "serve"):
         asyncio.run(Cloud(accounts, args.port).run())
+    elif args.cmd == "pair":
+        if not accounts.settings.get("public"):
+            raise SystemExit("Set this server's address first: musiplex-cloud address https://YOUR-ADDRESS")
+        pair_command(accounts.data, args.port, args.ip)
+    elif args.cmd == "join":
+        join_command(accounts.data, args.code, args.url, args.port, args.https_port, args.yes)
     elif args.cmd == "adduser":
         name = args.name.strip().lower()
         if not NAME_RULE.match(name):

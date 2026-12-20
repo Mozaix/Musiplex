@@ -10,6 +10,8 @@ final class OnlineSync {
     private(set) var account = OnlineAccount.load()
     private(set) var running = false
     private(set) var status = ""
+    /// The address in use right now: the main server, or its backup.
+    @ObservationIgnored private var active: String?
     private(set) var sent = 0
     private(set) var toSend = 0
     private(set) var lastRun = UserDefaults.standard.object(forKey: "onlineLastRun") as? Date
@@ -88,6 +90,15 @@ final class OnlineSync {
         toSend = 0
         status = "Checking what \(account.name) already has…"
         defer { running = false }
+        // The main server, or its backup (3.2) when the main one doesn't answer.
+        let listed = await OnlineAccount.servers(origin: account.origin)
+        if listed.count > 1, var updated = self.account, updated.servers != listed {
+            updated.servers = listed
+            self.account = updated
+            OnlineAccount.save(updated)
+        }
+        active = await OnlineAccount.reachable(self.account ?? account)
+        guard active != nil else { status = "Can't reach \(account.name) right now."; return }
         guard let have = await serverFiles(account, token) else { return }
         let missing = songs().filter { song in
             let size = (try? song.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -1
@@ -101,7 +112,7 @@ final class OnlineSync {
         }
         var failed = 0
         for song in missing {
-            if stopAsked || self.account != account { status = "Stopped. \(sent) sent."; return }
+            if stopAsked || self.account?.origin != account.origin || self.account?.user != account.user { status = "Stopped. \(sent) sent."; return }
             status = "Sending \(sent + 1) of \(toSend): \(song.url.deletingPathExtension().lastPathComponent)"
             switch await upload(song, account, token) {
             case .ok: sent += 1
@@ -120,7 +131,7 @@ final class OnlineSync {
     }
 
     private func url(_ account: OnlineAccount, _ path: String, _ token: String, _ extra: [URLQueryItem] = []) -> URL? {
-        var c = URLComponents(string: account.origin + path)
+        var c = URLComponents(string: (active ?? account.origin) + path)
         c?.queryItems = extra + [URLQueryItem(name: "t", value: token)]
         return c?.url
     }

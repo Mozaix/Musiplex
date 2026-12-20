@@ -504,7 +504,32 @@ final class NearbyHost: NSObject, MCSessionDelegate, MCNearbyServiceAdvertiserDe
         setAdvertising(true)
     }
 
+    private var wanted = false
+    private var pulse: Timer?
+
     func setAdvertising(_ on: Bool) {
+        guard advertiser != nil else { return }
+        wanted = on
+        if on {
+            pulse?.invalidate()
+            pulse = nil
+            advertise(true)
+        } else if pulse == nil {
+            advertise(false)
+            // Quiet, but not silent: a short window every 20 s, so a device that just
+            // lost Wi‑Fi (or the Mac still thinks is on it) finds this Mac over Bluetooth.
+            pulse = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
+                guard let self, !self.wanted else { return }
+                self.advertise(true)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                    guard let self, !self.wanted else { return }
+                    self.advertise(false)
+                }
+            }
+        }
+    }
+
+    private func advertise(_ on: Bool) {
         guard let advertiser, on != advertising else { return }
         advertising = on
         if on { advertiser.startAdvertisingPeer() } else { advertiser.stopAdvertisingPeer() }

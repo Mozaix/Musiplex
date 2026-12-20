@@ -73,6 +73,9 @@ struct PhoneRoot: View {
     @State private var menuOpen = false
     @State private var showBrowser = false
     @State private var showWrapped = false
+    @State private var showOnline = false
+    @State private var showServer = false
+    @AppStorage(ServerLinks.key) private var serverLinks = true
     @AppStorage("songSort") private var songSort = SongSort.title.rawValue
     @AppStorage("songGenre") private var songGenre = ""
     @GestureState(resetTransaction: Transaction(animation: .spring(response: 0.35, dampingFraction: 0.85)))
@@ -179,7 +182,8 @@ struct PhoneRoot: View {
             if PhoneTab.usesSidebar {
                 PhoneSidebar(tab: $tab, isOpen: $menuOpen, progress: menuProgress,
                              showLink: { showLink = true }, showWalkthrough: { showWalkthrough = true },
-                             showBrowser: { showBrowser = true }, showWrapped: { showWrapped = true })
+                             showBrowser: { showBrowser = true }, showWrapped: { showWrapped = true },
+                             showOnline: { showOnline = true }, showServer: { showServer = true })
                     .simultaneousGesture(menuSwipe, including: menuOpen ? .all : .subviews)
             }
         }
@@ -221,6 +225,12 @@ struct PhoneRoot: View {
         }
         .sheet(isPresented: $showLink) {
             LinkSheet().presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showOnline) {
+            LinkSheet(onlineOnly: true).presentationDetents([.large])
+        }
+        .sheet(isPresented: $showServer) {
+            LinkSheet(focusServer: true).presentationDetents([.large])
         }
         .fullScreenCover(isPresented: Binding(get: { PhoneFocus.shared.bounced },
                                               set: { PhoneFocus.shared.bounced = $0 })) {
@@ -395,6 +405,18 @@ struct PhoneRoot: View {
                     Image(systemName: "globe").font(.title3).foregroundStyle(Theme.dim)
                 }
                 .accessibilityLabel("Browser")
+                Button { showOnline = true } label: {
+                    Image(systemName: "cloud").font(.title3).foregroundStyle(Theme.dim)
+                }
+                .accessibilityLabel("Musiplex Online")
+                if ServerLinks.visible(on: serverLinks, owner: model.online?.owner == true) {
+                    ForEach(ServerKind.allCases) { kind in
+                        Button { showServer = true } label: {
+                            ServerIcon(kind: kind, size: 24).foregroundStyle(Theme.dim)
+                        }
+                        .accessibilityLabel(kind.title)
+                    }
+                }
                 Button { showWalkthrough = true } label: {
                     Image(systemName: "questionmark.circle").font(.title3).foregroundStyle(Theme.dim)
                 }
@@ -1445,11 +1467,18 @@ struct LinkSheet: View {
     @State private var signingIn = false
     @State private var signInError: String?
     @State private var googleOn = false
+    @State private var guide: ServerKind?
+    @AppStorage(ServerLinks.key) private var serverLinks = true
     @Environment(\.webAuthenticationSession) private var webAuth
+    /// Just the Musiplex Online sign-in (menu › Musiplex Online), not all of Settings.
+    var onlineOnly = false
+    /// Opened from a server shortcut: scrolled to Your Own Server.
+    var focusServer = false
 
     var body: some View {
         @Bindable var model = model
         NavigationStack {
+            ScrollViewReader { proxy in
             Form {
                 Section("Status") {
                     HStack {
@@ -1462,6 +1491,8 @@ struct LinkSheet: View {
                     }
                 }
                 onlineSection
+                serverSection
+                if !onlineOnly {
                 if model.link == .needsPIN {
                     Section {
                         TextField("6‑digit PIN", text: $pin)
@@ -1573,17 +1604,52 @@ struct LinkSheet: View {
                 } footer: {
                     Text("Over Bluetooth you can control playback and download songs (keep the devices close — it's slower than Wi‑Fi). Songs that aren't downloaded can only stream over Wi‑Fi or Tailscale.")
                 }
+                }
+            }
+            .fullScreenCover(item: $guide) { kind in
+                ServerGuideView(kind: kind) { guide = nil }
+            }
+            .task {
+                guard focusServer else { return }
+                try? await Task.sleep(for: .milliseconds(350))
+                withAnimation { proxy.scrollTo("server", anchor: .top) }
+            }
             }
             .safeAreaInset(edge: .bottom) {
-                Text(AppVersion.line).font(.caption).foregroundStyle(Theme.dim).padding(.bottom, 6)
+                if !onlineOnly {
+                    Text(AppVersion.line).font(.caption).foregroundStyle(Theme.dim).padding(.bottom, 6)
+                }
             }
-            .navigationTitle("Settings")
+            .navigationTitle(onlineOnly ? "Musiplex Online" : "Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
             .onChange(of: model.link) { _, link in
                 if model.isLinked, !pin.isEmpty { dismiss() }
             }
         }
+    }
+
+    /// Settings › Your Own Server: the Android and Linux guides, and the menu shortcuts' switch.
+    private var serverSection: some View {
+        Section {
+            ForEach(ServerKind.allCases) { kind in
+                Button { guide = kind } label: {
+                    HStack(spacing: 12) {
+                        ServerIcon(kind: kind, size: 26).foregroundStyle(Theme.accent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(kind.title).foregroundStyle(.primary)
+                            Text(kind.detail).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            Toggle(PhoneTab.usesSidebar ? "Show in the menu" : "Show at the top", isOn: $serverLinks)
+        } header: {
+            Text("Your Own Server")
+        } footer: {
+            Text("Make a device at home your always-on Musiplex server, for you and people you invite: step-by-step guides that play like a video. Use both, and if one is off the other takes over. The shortcuts go away once you've signed in as your server's owner.")
+        }
+        .id("server")
     }
 
     @ViewBuilder private var onlineSection: some View {
@@ -1651,7 +1717,7 @@ struct LinkSheet: View {
             } header: {
                 Text("Musiplex Online")
             } footer: {
-                Text("Have your own Musiplex server online (see Linux/cloud in the Musiplex download)? Sign in to reach your music from anywhere, without your Mac. Someone invited you? Turn on \"I have an invite code\".")
+                Text("Type your Musiplex Online address (like yourname.duckdns.org) and sign in to reach your music from anywhere, without your Mac. Someone invited you? Turn on \"I have an invite code\". No server yet? See Your Own Server below.")
             }
             .task(id: address) {
                 googleOn = false

@@ -14,6 +14,10 @@ struct PhoneSidebar: View {
     let showWalkthrough: () -> Void
     let showBrowser: () -> Void
     var showWrapped: () -> Void = {}
+    var showOnline: () -> Void = {}
+    /// Settings, at Your Own Server.
+    var showServer: () -> Void = {}
+    @AppStorage(ServerLinks.key) private var serverLinks = true
     @Namespace private var highlight
 
     var body: some View {
@@ -54,6 +58,14 @@ struct PhoneSidebar: View {
                     // December 1 – January 1 only.
                     actionRow(Wrapped.isOpen() ? "gift.fill" : "chart.bar.fill",
                               Wrapped.isOpen() ? "Wrapped \(String(Wrapped.year()))" : "Your Stats", action: showWrapped)
+                    if ServerLinks.visible(on: serverLinks, owner: model.online?.owner == true) {
+                        section("Your Own Server").padding(.top, 16)
+                        ForEach(ServerKind.allCases) { kind in
+                            actionRow(kind.title, action: showServer) {
+                                ServerIcon(kind: kind, size: 22).foregroundStyle(Theme.accent)
+                            }
+                        }
+                    }
                 }
                 .padding(.horizontal, 12)
             }
@@ -69,6 +81,16 @@ struct PhoneSidebar: View {
                     }
                     Spacer(minLength: 0)
                     Circle().fill(model.isLinked ? Color.green : Color.gray).frame(width: 8, height: 8)
+                }
+                footer(action: showOnline) {
+                    let signedIn = model.online != nil && model.link != .signIn
+                    Image(systemName: "cloud.fill").foregroundStyle(signedIn ? Theme.accent : Theme.dim).frame(width: 26)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Musiplex Online").font(.subheadline.weight(.semibold))
+                        Text(signedIn ? "Signed in as \(model.online?.user ?? "")" : "Your music from anywhere")
+                            .font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
                 }
                 footer(action: showWalkthrough) {
                     Image(systemName: "questionmark.circle").foregroundStyle(Theme.dim).frame(width: 26)
@@ -133,15 +155,20 @@ struct PhoneSidebar: View {
 
     /// A row that opens something over the app (not a page of it).
     private func actionRow(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+        actionRow(label, action: action) {
+            Image(systemName: symbol).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.accent)
+        }
+    }
+
+    private func actionRow(_ label: String, action: @escaping () -> Void, @ViewBuilder icon: () -> some View) -> some View {
         Button {
             guard settled else { return }
             close()
             action()
         } label: {
             HStack(spacing: 14) {
-                Image(systemName: symbol).font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Theme.accent).frame(width: 26)
-                Text(label).font(.body.weight(.medium))
+                icon().frame(width: 26)
+                Text(label).font(.body.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
                 Spacer(minLength: 4)
                 Image(systemName: "arrow.up.forward").font(.caption.weight(.semibold)).foregroundStyle(Theme.dim)
             }

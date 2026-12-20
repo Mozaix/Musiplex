@@ -54,7 +54,7 @@ except ImportError:  # Bonjour is optional (Tailscale / typed address still work
 
 AUDIO = {".mp3", ".m4a", ".mp4", ".aac", ".wav", ".aif", ".aiff", ".flac", ".ogg", ".opus", ".caf"}
 WINDOWS = os.name == "nt"
-VERSION = "3.0"
+VERSION = "3.2"
 RELEASES = "https://api.github.com/repos/Mozaix/Musiplex/releases/latest"
 CONFIG = (Path(os.environ.get("APPDATA", Path.home())) / "Musiplex" if WINDOWS
           else Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "musiplex")
@@ -203,8 +203,14 @@ def song_key(title: str, artist: str) -> str:
     return f"{norm(title)}|{norm(artist)}"
 
 
+# Musiplex Online with two servers: both name songs as if they were in the main server's folder.
+ID_FROM, ID_AS = os.environ.get("MUSIPLEX_ID_FROM"), os.environ.get("MUSIPLEX_ID_AS")
+
+
 def track_id(path: str) -> str:
     """Same as the Mac: first 8 bytes of SHA-256 of the NFC path, as hex."""
+    if ID_FROM and ID_AS and (path == ID_FROM or path.startswith(ID_FROM + os.sep)):
+        path = ID_AS + path[len(ID_FROM):]
     normal = unicodedata.normalize("NFC", path)
     return hashlib.sha256(normal.encode()).hexdigest()[:16]
 

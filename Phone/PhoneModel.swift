@@ -397,10 +397,11 @@ final class PhoneModel {
             probing = true
             if link != .signIn { link = .connecting }
             Task {
-                let up = await Self.ping(online.origin)
+                // The main server, or its backup when the main one doesn't answer.
+                let up = await OnlineAccount.reachable(online)
                 probing = false
                 guard self.online == online else { return }
-                if up { open(online.origin) } else { link = .offline; retryLater() }
+                if let up { open(up) } else { link = .offline; retryLater() }
             }
             return
         }
@@ -695,6 +696,11 @@ final class PhoneModel {
                 token = m.token
                 UserDefaults.standard.set(m.token, forKey: "token")
                 if !viaNearby, host != USBLink.host { UserDefaults.standard.set(host, forKey: "lastHost") }
+            }
+            if isOnline, let hosts = m.hosts, hosts.count > 1, var account = online, account.servers != hosts {
+                account.servers = hosts                     // main and backup: switch between them
+                online = account
+                OnlineAccount.save(account)
             }
             if !isOnline, let hosts = m.hosts, !hosts.isEmpty {
                 UserDefaults.standard.set(hosts, forKey: "autoHosts")

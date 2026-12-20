@@ -3,6 +3,8 @@ package com.musiplex.android;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -376,7 +378,7 @@ public class MainActivity extends Activity {
             try {
                 android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
                 return info.versionName + " (" + info.versionCode + ")";
-            } catch (Exception e) { return "3.0"; }
+            } catch (Exception e) { return "3.2"; }
         }
 
         @JavascriptInterface
@@ -439,6 +441,23 @@ public class MainActivity extends Activity {
         public void nowPlaying(String json) {
             main.post(() -> {
                 try { PlaybackService.update(MainActivity.this, new JSONObject(json)); } catch (Exception ignored) {}
+            });
+        }
+
+        /** Host Your Own Server: copy a command, or send it to another device (Messages, email…). */
+        @JavascriptInterface
+        public void copy(String text) {
+            main.post(() -> {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Musiplex", text));
+            });
+        }
+
+        @JavascriptInterface
+        public void share(String text) {
+            main.post(() -> {
+                Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text);
+                try { startActivity(Intent.createChooser(i, "Send to")); } catch (Exception ignored) {}
             });
         }
 

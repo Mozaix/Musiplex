@@ -1,7 +1,8 @@
 # Musiplex Online on an Android device at home
 
 Turn an Android phone, tablet or TV box that stays at home, plugged in and on Wi‑Fi into your
-Musiplex Online server. It costs nothing, needs no card, and you can reach it from any Wi‑Fi or
+Musiplex Online server. (A Linux computer works too: [LINUX.md](LINUX.md). Set up both and one
+covers for the other: [BACKUP.md](BACKUP.md).) It costs nothing, needs no card, and you can reach it from any Wi‑Fi or
 mobile data with your own free address, like `https://yourname.duckdns.org`.
 
 **You'll need**
@@ -107,6 +108,8 @@ If Termux asks which mirror to use, or whether to keep a file, press Enter for t
 
 The setup asks for:
 
+1. **Is this your first Musiplex server?** Type `1`. (Type `2` to make this device a backup for a
+   server you already have: see [BACKUP.md](BACKUP.md).)
 1. **Your DuckDNS name** (e.g. `yourname-music`) and **token**. The token doesn't show while you
    paste it.
 2. **Your name** for Musiplex and a **password** (8 characters or more). You become the owner,
@@ -173,6 +176,7 @@ Run these in Termux on the device.
 | Change someone's password | `musiplex-cloud passwd NAME` |
 | Let someone sign in with an email / Google | `musiplex-cloud email NAME their@email.com` |
 | Remove an account | `musiplex-cloud deluser NAME` |
+| Add a backup server | `musiplex-cloud pair` ([BACKUP.md](BACKUP.md)) |
 | Is it running? | `sv status musiplex-online musiplex-caddy musiplex-duckdns` |
 | Restart it | `sv restart musiplex-online` |
 | Its log | `tail -n 50 $PREFIX/var/log/sv/musiplex-online/current` |

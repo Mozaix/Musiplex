@@ -1,4 +1,4 @@
-# Builds the Windows and Android apps on GitHub's machines and attaches them to a release.
+# Builds the Windows and Android apps and the Linux server download on GitHub's machines and attaches them to a release.
 # Runs when a release is published, or by hand (Actions → Release builds → Run workflow).
 name: Release builds
 
@@ -154,3 +154,18 @@ jobs:
           w=$(ls Workload/Android/app/build/outputs/apk/release/*.apk 2>/dev/null | head -1)
           if [ -n "$w" ]; then cp "$w" "Workload-$v-Android.apk"; files="$files Workload-$v-Android.apk"; fi
           gh release upload "$TAG" $files --clobber -R "${{ github.repository }}"
+
+  linux-server:
+    # Musiplex-…-Linux-Server.run: one file that turns a Linux computer into a Musiplex Online server.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || env.TAG }}
+      - name: Make it
+        run: bash Linux/cloud/make-server-installer.sh "${TAG#v}"
+      - name: Attach to the release
+        if: github.event_name == 'release' || inputs.upload != 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "dist/Musiplex-${TAG#v}-Linux-Server.run" --clobber -R "${{ github.repository }}"

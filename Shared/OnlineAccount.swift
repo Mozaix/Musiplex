@@ -11,6 +11,12 @@ struct OnlineAccount: Codable, Equatable {
     var origin: String
     var user: String
     var owner: Bool
+    /// Every address this account's server is at (a main server and its backup, 3.2), so the
+    /// apps can switch to the other one when one doesn't answer.
+    var servers: [String]? = nil
+
+    /// This address first, then the others.
+    var addresses: [String] { [origin] + (servers ?? []).filter { $0 != origin } }
 
     var name: String { origin.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "") }
 
@@ -59,6 +65,36 @@ struct OnlineAccount: Codable, Equatable {
         } catch {
             return .failure(OnlineError("Couldn't reach \(origin.replacingOccurrences(of: "https://", with: "")). Check the address and your internet."))
         }
+    }
+
+    /// The first address that answers, the main one preferred (it gets a head start).
+    static func reachable(_ account: OnlineAccount) async -> String? {
+        let list = account.addresses
+        return await withTaskGroup(of: (Int, Bool).self) { group in
+            for (i, origin) in list.enumerated() {
+                group.addTask {
+                    if i > 0 { try? await Task.sleep(for: .milliseconds(700 * i)) }
+                    guard let url = URL(string: origin + "/ping") else { return (i, false) }
+                    var request = URLRequest(url: url, timeoutInterval: 6)
+                    request.cachePolicy = .reloadIgnoringLocalCacheData
+                    guard let (data, _) = try? await URLSession.shared.data(for: request) else { return (i, false) }
+                    return (i, String(decoding: data, as: UTF8.self) == "musiplex")
+                }
+            }
+            for await (i, up) in group where up {
+                group.cancelAll()
+                return list[i]
+            }
+            return nil
+        }
+    }
+
+    /// The account's addresses as its server lists them (empty if it can't be reached).
+    static func servers(origin: String) async -> [String] {
+        guard let url = URL(string: origin + "/account/options"),
+              let (data, _) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 8)),
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [] }
+        return json["servers"] as? [String] ?? []
     }
 
     /// Does this server offer Continue with Google?

@@ -38,19 +38,64 @@ final class NearbyClient: NSObject, MCSessionDelegate, MCNearbyServiceBrowserDel
     func setBrowsing(_ on: Bool) {
         guard on != browsing else { return }
         browsing = on
-        if on { browser.startBrowsingForPeers() } else { browser.stopBrowsingForPeers(); found = nil }
+        if on { browser.startBrowsingForPeers(); lastScan = Date() } else { browser.stopBrowsingForPeers(); found = nil }
+    }
+
+    // Keeps trying until it's connected (or told to stop), not just once: asks the Mac
+    // again every few seconds, and restarts the scan when the Mac hasn't been seen for
+    // a while or keeps saying no (a Mac that restarted can leave a stale entry behind).
+    private var wanted = false
+    private var retry: Timer?
+    private var lastScan = Date.distantPast
+    private var failures = 0
+
+    private func startRetrying() {
+        DispatchQueue.main.async { [self] in
+            guard retry == nil else { return }
+            retry = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.attempt() }
+        }
+    }
+
+    private func stopRetrying() {
+        DispatchQueue.main.async { [self] in
+            retry?.invalidate()
+            retry = nil
+        }
+    }
+
+    private func restartScan() {
+        guard browsing else { return }
+        browser.stopBrowsingForPeers()
+        found = nil
+        failures = 0
+        browser.startBrowsingForPeers()
+        lastScan = Date()
+    }
+
+    private func attempt() {
+        guard wanted, mac == nil, !inviting else { return }
+        guard let found else {
+            if Date().timeIntervalSince(lastScan) > 10 { restartScan() }
+            return
+        }
+        if failures >= 3 { return restartScan() }
+        inviting = true
+        browser.invitePeer(found, to: session, withContext: nil, timeout: 10)
     }
 
     var hasMacNearby: Bool { found != nil }
     var isConnected: Bool { mac != nil }
 
     func connect() {
-        guard let found, mac == nil, !inviting else { return }
-        inviting = true
-        browser.invitePeer(found, to: session, withContext: nil, timeout: 12)
+        wanted = true
+        guard mac == nil else { return }
+        startRetrying()
+        attempt()
     }
 
     func disconnect() {
+        wanted = false
+        stopRetrying()
         session.disconnect()
         mac = nil
         inviting = false
@@ -65,6 +110,7 @@ final class NearbyClient: NSObject, MCSessionDelegate, MCNearbyServiceBrowserDel
 
     func browser(_ browser: MCNearbyServiceBrowser, foundPeer peerID: MCPeerID, withDiscoveryInfo info: [String: String]?) {
         found = peerID
+        failures = 0
         DispatchQueue.main.async { MainActor.assumeIsolated { self.onFound?() } }
     }
 
@@ -79,11 +125,15 @@ final class NearbyClient: NSObject, MCSessionDelegate, MCNearbyServiceBrowserDel
         case .connected:
             mac = peerID
             inviting = false
+            failures = 0
+            stopRetrying()
             DispatchQueue.main.async { MainActor.assumeIsolated { self.onConnect?() } }
         case .notConnected:
             let wasConnected = mac == peerID
-            if wasConnected { mac = nil }
+            if wasConnected { mac = nil } else if inviting { failures += 1 }
             inviting = false
+            // Still wanted (a standby link that dropped, or an ask that failed): keep at it.
+            if wanted { startRetrying() }
             if wasConnected { DispatchQueue.main.async { MainActor.assumeIsolated { self.onDisconnect?() } } }
         default:
             break

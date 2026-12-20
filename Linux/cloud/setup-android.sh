@@ -6,6 +6,9 @@
 #   bash setup-android.sh music.example.com   your own name (point it at your home's address first)
 #
 # Run it again at any time to update Musiplex; your accounts, songs and settings stay.
+#
+# It asks whether this is your first Musiplex server or a backup for it (3.2): a backup keeps a
+# copy of everything and takes over by itself when the first one is off (musiplex_pair.py).
 set -euo pipefail
 
 say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
@@ -39,6 +42,17 @@ fi
 
 umask 077
 mkdir -p "$conf" "$data"
+if grep -q '"role": "backup"' "$data/node.json" 2>/dev/null; then role=backup
+elif [ -f "$conf/role" ]; then role="$(cat "$conf/role")"
+elif [ -f "$conf/domain" ]; then role=main
+else
+  say "Is this your first Musiplex server?"
+  echo "  1) Yes, my first (or only) server"
+  echo "  2) No, a backup for my first server: it keeps a copy and takes over when that one is off"
+  read -rp "Type 1 or 2: " pick
+  case "$pick" in 2) role=backup ;; *) role=main ;; esac
+fi
+echo "$role" > "$conf/role"
 domain="${1:-}"
 if [ -n "$domain" ]; then
   domain="$(printf %s "$domain" | tr 'A-Z' 'a-z')"
@@ -65,6 +79,31 @@ if [ -f "$conf/duckdns" ]; then
   echo "DuckDNS now points $domain at your home."
 fi
 
+if [ "$role" = backup ]; then
+  # The backup has no Caddy: Musiplex serves HTTPS itself, with a copy of the first server's
+  # certificate, on its own port. The router sends a second outside port (8444) to it.
+  free_port() {
+    "$py" - "$1" <<'PY'
+import socket, sys
+p = int(sys.argv[1])
+while p < int(sys.argv[1]) + 50:
+    s = socket.socket()
+    try:
+        s.bind(("0.0.0.0", p)); print(p); break
+    except OSError:
+        p += 1
+    finally:
+        s.close()
+PY
+  }
+  [ -d "$sv/musiplex-online" ] && SVDIR="$sv" sv down musiplex-online >/dev/null 2>&1 || true
+  [ -d "$sv/musiplex-caddy" ] && { SVDIR="$sv" sv down musiplex-caddy >/dev/null 2>&1 || true; rm -rf "$sv/musiplex-caddy"; }
+  if [ -f "$conf/ports" ]; then read -r _ https_port < "$conf/ports"; else
+    https_port="$(free_port 8443)"; echo "0 $https_port" > "$conf/ports"; fi
+  outside="$(cat "$conf/outside" 2>/dev/null || echo 8444)"
+fi
+
+if [ "$role" = main ]; then
 say "HTTPS for $domain (Caddy)"
 # Android apps can't use ports 80 and 443, so Caddy listens on 8080 and 8443 (or the next free
 # ones, if another app such as a web server already uses them) and the router forwards 80 and
@@ -114,16 +153,29 @@ $domain {
 EOF
 "$PREFIX/bin/caddy" validate --config "$conf/Caddyfile" --adapter caddyfile >/dev/null 2>&1 ||
   die "Caddy didn't like its settings: caddy validate --config $conf/Caddyfile --adapter caddyfile"
+fi
 
 say "The musiplex-cloud command"
 cat > "$PREFIX/bin/musiplex-cloud" <<EOF
 #!$PREFIX/bin/sh
 # Accounts and invites: musiplex-cloud adduser NAME | invite | passwd NAME | deluser NAME | users
-#                       | email NAME EMAIL | google (Continue with Google) | address
+#                       | email NAME EMAIL | google (Continue with Google) | address | pair (add a backup)
 exec $py $app/Linux/cloud/musiplex_cloud.py --data $data "\$@"
 EOF
 chmod 755 "$PREFIX/bin/musiplex-cloud"
-musiplex-cloud address "https://$domain" >/dev/null
+if [ "$role" = main ]; then
+  musiplex-cloud address "https://$domain" >/dev/null
+elif ! grep -q '"role": "backup"' "$data/node.json" 2>/dev/null; then
+  say "Join your first server"
+  echo "On your first server, in Termux (or a terminal on Linux), run:   musiplex-cloud pair"
+  echo "It shows a code like ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ."
+  read -rp "Type the code here: " code
+  read -rp "The router's outside port for this backup [8444]: " outside
+  outside="${outside:-8444}"
+  [[ "$outside" =~ ^[0-9]+$ ]] || die "That isn't a port number."
+  echo "$outside" > "$conf/outside"
+  musiplex-cloud join "$code" --port "$outside" --https-port "$https_port"
+fi
 
 say "Keeping it running (termux-services), and starting it when the device turns on (Termux:Boot)"
 service() {   # name, command
@@ -133,7 +185,7 @@ service() {   # name, command
   ln -sf "$PREFIX/share/termux-services/svlogger" "$sv/$1/log/run"
 }
 service musiplex-online "exec $py $app/Linux/cloud/musiplex_cloud.py --data $data serve"
-service musiplex-caddy "exec $PREFIX/bin/caddy run --config $conf/Caddyfile --adapter caddyfile"
+[ "$role" = main ] && service musiplex-caddy "exec $PREFIX/bin/caddy run --config $conf/Caddyfile --adapter caddyfile"
 if [ -f "$conf/duckdns" ]; then
   service musiplex-duckdns "while true; do $PREFIX/bin/curl -fsS --max-time 30 -K $conf/duckdns; echo; sleep 300; done"
 else
@@ -159,7 +211,7 @@ for s in musiplex-online musiplex-caddy musiplex-duckdns; do
   sv restart "$s" >/dev/null 2>&1 || true
 done
 
-if ! musiplex-cloud users | grep -qw owner; then
+if [ "$role" = main ] && ! musiplex-cloud users | grep -qw owner; then
   say "Make your own account (you'll be the owner, who can invite others)"
   read -rp "Your name (lowercase letters or numbers, e.g. sam): " owner
   musiplex-cloud adduser "$owner"
@@ -173,6 +225,21 @@ done
 lan="$("$py" -c 'import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("192.0.2.1", 9)); print(s.getsockname()[0])' 2>/dev/null || echo "this device's Wi-Fi address")"
 
 echo
+if [ "$role" = backup ]; then
+  if [ -n "$ok" ]; then echo "The backup server is running on this device. It copies everything from your first server now."; else
+    echo "It didn't answer yet. Its log: tail $PREFIX/var/log/sv/musiplex-online/current"; fi
+  cat <<EOF
+
+This backup's address:  https://$domain:$outside   (the apps find it by themselves)
+
+Set up your router:
+  - Give this device a fixed address on your network:  $lan
+  - Forward TCP port $outside → $lan port $https_port
+Then turn your first server off for a minute and check that the apps keep playing.
+  - Logs: tail $PREFIX/var/log/sv/musiplex-online/current
+EOF
+  exit 0
+fi
 if [ -n "$ok" ]; then echo "Musiplex Online is running on this device."; else
   echo "Musiplex Online didn't answer yet. Its log: tail $PREFIX/var/log/sv/musiplex-online/current"; fi
 cat <<EOF
@@ -189,5 +256,6 @@ Check it from mobile data (Wi‑Fi off): https://$domain
   - Sign in on your devices: ANDROID.md, step 7.
   - Invite someone: musiplex-cloud invite   (or Settings › Account › Invite Someone)
   - Continue with Google: GOOGLE.md
+  - Add a backup server (another Android device or a Linux computer): musiplex-cloud pair
   - Logs: tail $PREFIX/var/log/sv/musiplex-online/current   (and musiplex-caddy)
 EOF

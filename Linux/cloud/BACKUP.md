@@ -1,0 +1,48 @@
+# Two servers: one covers for the other
+
+Run Musiplex Online on two devices at home (two Android devices, two Linux computers, or one of
+each) and, if one is off, being updated or out of battery, the other takes over by itself. The
+apps switch to whichever one answers, and back again.
+
+- **Your first server** is the one you already set up ([ANDROID.md](ANDROID.md) or
+  [LINUX.md](LINUX.md)). It keeps your address, `https://yourname.duckdns.org`.
+- **The backup** has a copy of everything: accounts, passwords, invites, everyone's songs,
+  playlists and history. It answers at the same name on a second port,
+  `https://yourname.duckdns.org:8444`, with the same HTTPS certificate.
+- **They keep each other up to date** every 15 seconds: a song added, a playlist changed or a
+  password set on either one shows up on the other. Whatever changed last wins. Each keeps 2 GB
+  free and stops copying songs before that.
+
+## Add a backup
+
+1. **On your first server**, run:
+
+   - Android (in Termux): `musiplex-cloud pair`
+   - Linux: `sudo musiplex-cloud pair`
+
+   It shows a pairing code like `ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ`. It works once, for an hour.
+   Keep it to yourself, like a password.
+
+2. **On the backup**, run its setup ([ANDROID.md](ANDROID.md) step 5, or [LINUX.md](LINUX.md)
+   step 3). When it asks *Is this your first Musiplex server?*, type `2`. Use the same DuckDNS name
+   and token as your first server, then type the pairing code. It checks it's talking to your
+   first server and asks you to confirm the address before it sends anything.
+
+3. **On your router**, forward one more port: **TCP 8444 → the backup's address**, to the port its
+   setup showed (usually 8443). Reserve the backup's address too, as you did for the first one.
+
+4. **Try it.** Turn the first server off for a minute: your apps keep playing from the backup.
+   Turn it back on: anything you changed meanwhile is copied back.
+
+## Good to know
+
+- Only songs, accounts and settings are copied. Each server makes its own song lists from them,
+  so the backup can take a minute after the first copy before everything shows.
+- You never need to sign in at the backup's address: the apps learn it when you sign in on your
+  first server.
+- **Continue with Google** on the backup: add its address to Google too
+  (`https://yourname.duckdns.org:8444/account/google/back`, [GOOGLE.md](GOOGLE.md) step 3).
+- The two servers talk over your home network with a long secret they made when you paired them;
+  wrong secrets are slowed down like wrong passwords.
+- To stop using the backup, turn it off and remove its router rule. To pair a different one, run
+  `pair` again on your first server.

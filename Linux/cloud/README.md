@@ -6,8 +6,9 @@ somewhere else. No Tailscale needed.
 
 - **You and people you invite.** Each account has its own music, playlists and history. Nobody
   sees anyone else's. There's no open sign-up: people join with an invite code from you.
-- **Every device.** The iPhone/iPad app and the Mac app have a *Musiplex Online* sign-in. On
-  Android you type the address in the app; on Windows or any computer you open it in a browser.
+- **Every device.** Every Musiplex app has a *Musiplex Online* sign-in (menu or sidebar), and
+  any browser can open your address. The apps also have the set-up guides: **Settings › Your Own
+  Server**.
 - **Sign in your way.** Use your name or email with a password, or **Continue with Google**
   ([GOOGLE.md](GOOGLE.md)).
 - **Free.** HTTPS comes from Caddy with a free certificate.
@@ -22,6 +23,9 @@ Pick one:
 - **An Android device at home** (phone, tablet or TV box, plugged in on your Wi‑Fi): no account
   with a card, and a free `yourname.duckdns.org` address. Your router forwards two ports to it.
   → **[ANDROID.md](ANDROID.md)**
+- **A Linux computer at home** (a spare PC or a Raspberry Pi): the same, set up by one download,
+  `Musiplex-…-Linux-Server.run`. → **[LINUX.md](LINUX.md)**
+- **Both**, so if one is off the other takes over by itself. → **[BACKUP.md](BACKUP.md)**
 - **A Linux server on the internet**, such as Oracle Cloud's *Always Free* server (4 ARM cores,
   24 GB of memory and 200 GB of storage, but Oracle asks for a card to check it's you), or any
   Ubuntu machine with a public address. → the steps below
