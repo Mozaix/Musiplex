@@ -40,13 +40,18 @@ public IPv4 address first.
 
 1. On the Linux computer, open <https://github.com/Mozaix/Musiplex/releases/latest> and, under
    **Assets**, download **Musiplex-…-Linux-Server.run**.
-2. Open **Terminal** (Ctrl+Alt+T) and run:
+2. Don't double-click it: that only opens it as a long page of text (in Kate or another text
+   editor). Close that without saving. You run it from a terminal instead.
+3. Open **Terminal** (Ctrl+Alt+T; on CachyOS and other KDE systems it's called **Konsole**) and run:
 
    ```sh
    bash ~/Downloads/Musiplex-*-Linux-Server.run
    ```
 
-It asks for your computer's password once (to install the service), then:
+   If you saved it somewhere else, change `~/Downloads` to that folder.
+
+It asks for your computer's password once (to install the service; the letters don't show as you
+type), then:
 
 1. **Is this your first Musiplex server?** Type `1`. (Type `2` to make it a backup for a server
    you already have: see [BACKUP.md](BACKUP.md).)

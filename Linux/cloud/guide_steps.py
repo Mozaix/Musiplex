@@ -93,11 +93,11 @@ step("Get a free address",
      sc("browser", "duckdns.org", ("out", "token: a1b2c3d4-…"), ("hl", "yourname-music  .duckdns.org"), ("btn", "add domain")),
      link="https://www.duckdns.org", label="Open duckdns.org")
 step("Download the server",
-     "On the Linux computer, open Musiplex's download page and, under Assets, click the file ending in Linux-Server.run. It goes to your Downloads folder. It's the whole server in one file.",
+     "On the Linux computer, open Musiplex's download page and, under Assets, click the file ending in Linux-Server.run. It goes to your Downloads folder. It's the whole server in one file. Don't double-click it: that only opens it as a long page of text (in Kate, for example). You run it from Terminal in the next step.",
      sc("browser", "github.com/Mozaix/Musiplex/releases", ("out", "▾ Assets"), ("out", "Musiplex-…-Android.apk"), ("hl", "Musiplex-…-Linux-Server.run"), ("out", "Musiplex-…-Windows-Setup.exe")),
      link="https://github.com/Mozaix/Musiplex/releases/latest", label="Open the download page")
 step("Run it",
-     "Open Terminal (Ctrl+Alt+T), paste this line and press Enter. It asks for your computer's password once, to install the service. Then type 1 (your first server).",
+     "Open Terminal (Ctrl+Alt+T; on CachyOS and other KDE systems it's called Konsole), paste this line and press Enter. It asks for your computer's password once, to install the service: the letters don't show as you type. Then type 1 (your first server). If you saved the file somewhere else, change ~/Downloads to that folder.",
      sc("terminal", "Terminal", ("cmd", "bash ~/Downloads/Musiplex-*-Linux-Server.run"), ("out", "It needs your password once, to install the service."), ("hl", "Is this your first Musiplex server?  1")),
      command="bash ~/Downloads/Musiplex-*-Linux-Server.run")
 step("Your address and account",

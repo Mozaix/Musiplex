@@ -20,7 +20,7 @@ cat > "$out" <<'HEAD'
 # Musiplex Online server for Linux (Debian, Ubuntu, Mint, Raspberry Pi OS, Arch, CachyOS, Manjaro, Fedora).
 # Turns this computer into your own always-on Musiplex server, like an Android device at home.
 #
-#   bash Musiplex-*-Linux-Server.run
+#   bash Musiplex-*-Linux-Server.run      (in a terminal; double-clicking only opens it as text)
 #
 # It asks for your password once (to install the service), then walks you through the rest:
 # your free DuckDNS address, your account, and what to set on your router.
