@@ -61,8 +61,8 @@ the server. The window shows each step, and at the end what to set on your route
 
 Afterwards, **Musiplex Server** is in your app menu (search for it). It shows whether the server is
 running and whether the backup answers, and warns you if this computer's address changed (on
-another Wi‑Fi, for example). Its buttons restart the server, invite someone, add a backup and
-update it. The server itself runs in the background, with the window closed and after a restart.
+another Wi‑Fi, for example). Its buttons restart the server, invite someone and add a backup, and
+**Download and Install** gets a newer Musiplex straight from GitHub. The server itself runs in the background, with the window closed and after a restart.
 
 **Double-clicking only shows text?** Some desktops don't run icons from a download (GNOME, for
 example). Open a terminal in that folder (right-click › Open in Terminal) and type
@@ -120,7 +120,7 @@ in **Settings › Your Own Server**.
 
 | What | Command |
 |---|---|
-| Update Musiplex | download the new `Linux-Server.tar.gz`, extract it, double-click **Set Up Musiplex Server**, press **Update** |
+| Update Musiplex | open **Musiplex Server** › **Updates** › **Download and Install** (or run a new download's **Set Up Musiplex Server**) |
 | See how it's doing | open **Musiplex Server** from the app menu |
 | Make an invite code | `sudo musiplex-cloud invite` |
 | Accounts and space used | `sudo musiplex-cloud users` |

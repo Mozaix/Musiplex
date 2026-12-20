@@ -162,6 +162,15 @@ a{color:var(--accent)}
     <div class="row"><button class="main" id="bUpdate">Update</button></div>
   </div>
 
+  <div class="card" id="cLatest">
+    <h2>Updates</h2>
+    <p class="sub" id="latestText">Checking GitHub for a newer Musiplex…</p>
+    <div class="row">
+      <button class="main hidden" id="bDownload">Download and Install</button>
+      <button id="bCheck">Check Again</button>
+    </div>
+  </div>
+
   <div class="card mainOnly">
     <h2>People</h2>
     <div class="row">
@@ -236,6 +245,7 @@ async function refresh() {
   }
   if (mode !== "status") show("status");
   renderStatus();
+  checkLatest(false);
 }
 
 function renderStatus() {
@@ -265,7 +275,7 @@ function renderStatus() {
   if (s.awake === false && s.laptop) notes += `<div class="note">This laptop can go to sleep, and a sleeping server can't play your music.</div>`;
   $("#stNotes").innerHTML = notes;
   $("#stAwake").checked = !!s.awake;
-  if (s.canUpdate) { $("#cUpdate").classList.remove("hidden"); $("#newVer").textContent = s.sourceVersion; }
+  if (s.canUpdate && !(latest && latest.newer && latest.version === s.sourceVersion)) { $("#cUpdate").classList.remove("hidden"); $("#newVer").textContent = s.sourceVersion; }
   else $("#cUpdate").classList.add("hidden");
   let p;
   if (!s.statusAt) p = s.service ? "Checking…" : "The server is off.";
@@ -310,6 +320,36 @@ $("#bUpdate").onclick = async () => {
   catch (e) { out("Update", `<div class="err">${esc(e.message)}</div>`); }
 };
 
+let latest = null, checkedAt = 0;
+async function checkLatest(force) {
+  if (!force && Date.now() - checkedAt < 30 * 60 * 1000) return;
+  checkedAt = Date.now();
+  $("#latestText").textContent = "Checking GitHub for a newer Musiplex…";
+  $("#bDownload").classList.add("hidden");
+  try {
+    latest = await api("latest", {});
+    if (latest.newer) {
+      $("#latestText").innerHTML = `Musiplex <b>${esc(latest.version)}</b> is out (this server has ${esc(latest.mine || "an older one")}). ` +
+        `Download and Install gets it from GitHub and installs it. Your accounts, songs and settings stay.`;
+      $("#bDownload").textContent = `Download and Install ${latest.version}`;
+      $("#bDownload").classList.remove("hidden");
+    } else {
+      $("#latestText").textContent = `You have the newest Musiplex (${latest.mine || latest.version}).`;
+    }
+  } catch (e) { $("#latestText").textContent = e.message; }
+}
+$("#bCheck").onclick = () => checkLatest(true);
+$("#bDownload").onclick = async (e) => {
+  e.target.disabled = true;
+  $("#latestText").textContent = "Downloading from GitHub…";
+  try {
+    const r = await api("download", {});
+    logFrom = 0; $("#log").textContent = ""; $("#workTitle").textContent = `Installing ${r.version}…`;
+    show("working"); poll();
+  } catch (err) { $("#latestText").textContent = err.message; }
+  e.target.disabled = false;
+};
+
 $("#go").onclick = async () => {
   $("#wizErr").textContent = "";
   const v = (id) => $(id).value.trim();
@@ -351,14 +391,13 @@ async function poll() {
       $("#workDone").classList.remove("hidden");
       $("#toStatus").classList.toggle("hidden", !ok);
       $("#again").classList.toggle("hidden", ok);
-      $("#code").value = "";
       break;
     }
     await new Promise(r => setTimeout(r, 700));
   }
   polling = false;
 }
-$("#toStatus").onclick = () => { mode = ""; refresh(); };
+$("#toStatus").onclick = () => { mode = ""; checkedAt = 0; refresh(); };
 $("#again").onclick = () => { mode = ""; show("wizard"); refresh(); };
 
 setRole("main");

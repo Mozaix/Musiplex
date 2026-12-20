@@ -121,8 +121,8 @@ step("Your server's app",
      "Search for Musiplex Server in your app menu at any time. It shows whether the server is running, whether the backup answers, and warns you if this computer's address changed (another Wi‑Fi, for example). It also has buttons to restart, invite someone or add a backup. The server itself runs in the background, even with the window closed and after a restart.",
      sc("browser", "Musiplex Server", ("ok", "● Running"), ("out", "Your backup answers. Last copied: 12 s ago."), ("btn", "Invite Someone")))
 step("Keep it up to date",
-     "When there's a new Musiplex, download the new Linux-Server.tar.gz, extract it and double-click Set Up Musiplex Server again, then press Update. Your accounts, songs and settings stay.",
-     sc("browser", "Musiplex Server", ("big", "Update to the new version"), ("out", "Your accounts, songs and settings stay."), ("btn", "Update")))
+     "Open Musiplex Server: when there's a new Musiplex, it says so under Updates. Press Download and Install: it gets it from GitHub and installs it. Your accounts, songs and settings stay.",
+     sc("browser", "Musiplex Server › Updates", ("big", "Musiplex 3.4 is out"), ("out", "Your accounts, songs and settings stay."), ("btn", "Download and Install")))
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["js"]:

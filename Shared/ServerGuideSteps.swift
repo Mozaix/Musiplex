@@ -121,9 +121,9 @@ extension ServerGuide {
                   command: nil, link: nil, linkLabel: nil,
                   scene: GuideScene(kind: .browser, bar: "Musiplex Server", lines: [.init(.ok, "● Running"), .init(.out, "Your backup answers. Last copied: 12 s ago."), .init(.btn, "Invite Someone")])),
         GuideStep(title: "Keep it up to date",
-                  body: "When there's a new Musiplex, download the new Linux-Server.tar.gz, extract it and double-click Set Up Musiplex Server again, then press Update. Your accounts, songs and settings stay.",
+                  body: "Open Musiplex Server: when there's a new Musiplex, it says so under Updates. Press Download and Install: it gets it from GitHub and installs it. Your accounts, songs and settings stay.",
                   command: nil, link: nil, linkLabel: nil,
-                  scene: GuideScene(kind: .browser, bar: "Musiplex Server", lines: [.init(.big, "Update to the new version"), .init(.out, "Your accounts, songs and settings stay."), .init(.btn, "Update")])),
+                  scene: GuideScene(kind: .browser, bar: "Musiplex Server › Updates", lines: [.init(.big, "Musiplex 3.4 is out"), .init(.out, "Your accounts, songs and settings stay."), .init(.btn, "Download and Install")])),
     ]
 }
 

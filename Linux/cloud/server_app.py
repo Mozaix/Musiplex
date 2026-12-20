@@ -21,6 +21,7 @@ Vivaldi) or in the default browser.
 from __future__ import annotations
 
 import argparse
+import base64
 import glob
 import json
 import os
@@ -30,6 +31,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -46,6 +48,22 @@ SERVICE = Path("/etc/systemd/system/musiplex-cloud.service")
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 NAME_RULE = re.compile(r"^[a-z0-9][a-z0-9_.-]{1,23}$")       # the same as musiplex_cloud.py
 EMAIL_RULE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+RELEASES = "https://api.github.com/repos/Mozaix/Musiplex/releases/latest"
+DOWNLOADS = "https://github.com/Mozaix/Musiplex/releases/download/"
+
+
+def pairing_code(typed: str) -> str | None:
+    """The pairing code as typed: spaces, dashes, lower case, and 0/1/8 for O/I/B are all fine (the same
+    as musiplex_pair.read_code). None if it isn't a whole code."""
+    text = "".join(ch for ch in str(typed).upper() if ch.isalnum())
+    text = text.replace("0", "O").replace("1", "I").replace("8", "B")
+    try:
+        raw = base64.b32decode(text + "=" * (-len(text) % 8))
+    except (ValueError, base64.binascii.Error):
+        return None
+    if len(raw) != 16:
+        return None
+    return "-".join(text[i:i + 4] for i in range(0, len(text), 4))
 
 
 def version_of(root: Path) -> str | None:
@@ -225,11 +243,13 @@ class App:
                 raise ValueError("That doesn't look like an email address.")
             keep.update(owner=owner, password=password, email=email)
         if role == "backup":
-            code = str(a.get("code", "")).strip().upper()
-            if code or not a.get("resume"):
-                if not re.fullmatch(r"[A-Z2-7-]{20,60}", code):
-                    raise ValueError("Type the whole pairing code from your first server (like ABCD-EFGH-IJKL-…).")
-                keep["code"] = code
+            typed = str(a.get("code", "")).strip()
+            code = pairing_code(typed)
+            if not code:
+                raise ValueError("That pairing code isn't complete. It's 7 groups of letters and numbers, like "
+                                 "ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ, from musiplex-cloud pair on your first server."
+                                 if typed else "Type the pairing code from your first server (musiplex-cloud pair).")
+            keep["code"] = code
             outside = str(a.get("outside", "") or "8444").strip()
             if not outside.isdigit() or not 0 < int(outside) < 65536:
                 raise ValueError("The outside port is a number, like 8444.")
@@ -246,11 +266,70 @@ class App:
         cmd = as_root([shutil.which("bash") or "/bin/bash", str(script), "--answers", str(answers)])
         self.job.start(cmd, folder)
 
-    def update(self):
+    def latest(self) -> dict:
+        """The newest Musiplex on GitHub, and whether it's newer than this server's."""
+        req = urllib.request.Request(RELEASES, headers={"User-Agent": "MusiplexServer", "Accept": "application/vnd.github+json"})
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                rel = json.loads(r.read())
+        except (OSError, ValueError) as e:
+            raise ValueError(f"Couldn't reach GitHub to check for updates ({getattr(e, 'reason', e)}).")
+        version = str(rel.get("tag_name", "")).lstrip("v")
+        url = next((a.get("browser_download_url") for a in rel.get("assets", [])
+                    if re.fullmatch(r"Musiplex-[0-9.]+-Linux-Server\.run", str(a.get("name", "")))), None)
+        mine = read_json(INFO).get("version") or version_of(DEST)
+        return {"version": version, "mine": mine, "newer": bool(url) and newer(version, mine),
+                "url": url, "page": rel.get("html_url")}
+
+    def download_newest(self):
+        """Downloads the newest Linux server from GitHub and installs it (the same as the Update button)."""
+        if self.job.running:
+            raise ValueError("The setup is already running.")
+        info = self.latest()
+        url = info["url"]
+        if not url or not str(url).startswith(DOWNLOADS):
+            raise ValueError("The newest release has no Linux server download yet. Try again in a few minutes.")
+        folder = Path(tempfile.mkdtemp(prefix="musiplex-new-"))
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "MusiplexServer"})
+            with urllib.request.urlopen(req, timeout=120) as r:
+                data = r.read(64 << 20)
+            mark = data.find(b"\n__PAYLOAD__\n")
+            if mark < 0:
+                raise ValueError("That download wasn't a Musiplex server.")
+            payload = folder / "payload.tgz"
+            payload.write_bytes(data[mark + len(b"\n__PAYLOAD__\n"):])
+            with tarfile.open(payload) as tar:
+                for m in tar.getmembers():          # only Musiplex's own files, nowhere else
+                    if m.name.startswith("/") or ".." in Path(m.name).parts or not (m.isfile() or m.isdir()):
+                        raise ValueError("That download had something unexpected in it.")
+                tar.extractall(folder)
+            payload.unlink()
+            source = folder / "Musiplex"
+            if version_of(source) != info["version"]:
+                raise ValueError("That download wasn't the version GitHub listed.")
+            for path in [folder, *folder.rglob("*")]:
+                os.chmod(path, 0o755 if path.is_dir() else 0o644)
+        except OSError as e:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise ValueError(f"The download didn't finish ({getattr(e, 'reason', e)}). Try again.")
+        except (ValueError, tarfile.TarError) as e:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise ValueError(str(e))
+        previous, self.source = self.source, source
+        try:
+            self.update(cleanup_extra=folder)
+        except Exception:
+            self.source = previous
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
+        return info["version"]
+
+    def update(self, cleanup_extra: Path | None = None):
         """The same setup from a newer download: it keeps every answer from the first time."""
         if not self.source:
             raise ValueError("Open the new Musiplex download (Set Up Musiplex Server) to update.")
-        folder = Path(tempfile.mkdtemp(prefix="musiplex-setup-"))
+        folder = cleanup_extra or Path(tempfile.mkdtemp(prefix="musiplex-setup-"))
         (folder / "answers").write_text("")
         os.chmod(folder / "answers", 0o600)
         cmd = as_root([shutil.which("bash") or "/bin/bash", str(self.source / "Linux" / "cloud" / "setup-linux.sh"),
@@ -367,6 +446,10 @@ def handler_for(app: App, port_holder: list[int]):
                 if path == "api/update":
                     app.update()
                     return self.json({"ok": True})
+                if path == "api/latest":
+                    return self.json(app.latest())
+                if path == "api/download":
+                    return self.json({"version": app.download_newest()})
                 if path == "api/action":
                     return self.json({"text": app.action(str(body.get("do", "")))})
                 if path == "api/quit":
