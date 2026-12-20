@@ -132,7 +132,9 @@ jobs:
           sudo mkdir -p /tmp/c
           ! sudo MUSIPLEX_PAIR_CA=/tmp/ca.crt $py /opt/musiplex/Linux/cloud/musiplex_cloud.py --data /tmp/c \
             join "$code2" --port 8445 --https-port 9444 --domain someone-else.duckdns.org 2>&1 | tee /tmp/join2.txt | grep -q Joined
-          grep -q "set up for someone-else.duckdns.org" /tmp/join2.txt
+          cat /tmp/join2.txt
+          grep -q "someone-else.duckdns.org" /tmp/join2.txt
+          ! sudo test -f /tmp/c/node.json
           # The backup runs, gets the certificate and copies the accounts: owner1 signs in there.
           sudo MUSIPLEX_PAIR_CA=/tmp/ca.crt nohup $py /opt/musiplex/Linux/cloud/musiplex_cloud.py --data /tmp/b --port 8790 serve > /tmp/backup.log 2>&1 &
           for i in $(seq 1 60); do
