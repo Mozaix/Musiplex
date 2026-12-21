@@ -113,6 +113,20 @@ final class OnlineSync {
 
     func stop() { stopAsked = true }
 
+    /// A playlist changed here or on your phone (3.3.9): sends what's new about 20 seconds later,
+    /// so your playlists match on every device without waiting half an hour.
+    func soon() {
+        guard keepSending, account != nil else { return }
+        pending?.cancel()
+        pending = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(20))
+            guard !Task.isCancelled, let self else { return }
+            if self.running { self.soon(); return }
+            await self.send()
+        }
+    }
+    @ObservationIgnored private var pending: Task<Void, Never>?
+
     /// Sends every song the server doesn't have yet, one at a time.
     func send() async {
         guard let account, let token, !running else { return }

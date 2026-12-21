@@ -6,7 +6,7 @@
 Keep the examples made up: no real addresses, names or codes.
 """
 import json, sys
-GUIDES = {"android": [], "linux": []}
+GUIDES = {"android": [], "linux": [], "windows": []}
 S = GUIDES["android"]
 def step(title, body, scene, command=None, link=None, label=None):
     S.append(dict(title=title, body=body, command=command, link=link, label=label, scene=scene))
@@ -122,6 +122,45 @@ step("Your server's app",
      sc("browser", "Musiplex Server", ("ok", "● Running"), ("out", "Your backup answers. Last copied: 12 s ago."), ("btn", "Invite Someone")))
 step("Keep it up to date",
      "Open Musiplex Server: when there's a new Musiplex, it says so under Updates. Press Download and Install: it gets it from GitHub and installs it. Your accounts, songs and settings stay.",
+     sc("browser", "Musiplex Server › Updates", ("big", "Musiplex 3.4 is out"), ("out", "Your accounts, songs and settings stay."), ("btn", "Download and Install")))
+
+# ---- a Windows PC at home (Musiplex Server, in the Windows download)
+S = GUIDES["windows"]
+step("What you need",
+     "A Windows 10 or 11 PC that can stay on at home: a desktop or a laptop that stays plugged in. A cable to the router is best. Your router's password, usually on its sticker. About 15 minutes. It's free, and nothing asks for a card.",
+     sc("browser", "Your Windows PC", ("ok", "✓ Stays on, plugged in"), ("ok", "✓ On your home network"), ("ok", "✓ Windows 10 or 11"), ("ok", "✓ Free space for music")))
+step("Check your internet allows it",
+     "On your home network, open api.ipify.org and note the number. Then open your router's page (often 192.168.1.1 or 192.168.0.1) and find its WAN or Internet IP. The same number means you're fine. A different one means your provider shares one address between homes (CGNAT): ask them for a public IPv4 address first.",
+     sc("browser", "api.ipify.org", ("big", "203.0.113.7"), ("out", "Router › WAN IP: 203.0.113.7"), ("ok", "Same number ✓")),
+     link="https://api.ipify.org", label="Open api.ipify.org")
+step("Get a free address",
+     "On any device, open duckdns.org and sign in (Google is fine). Type a name such as yourname-music and click add domain. Keep the page open: the setup asks for the name and the token at the top. The token is like a password, so don't share it.",
+     sc("browser", "duckdns.org", ("out", "token: a1b2c3d4-…"), ("hl", "yourname-music  .duckdns.org"), ("btn", "add domain")),
+     link="https://www.duckdns.org", label="Open duckdns.org")
+step("Download and install",
+     "On the PC, open Musiplex's download page and, under Assets, click the file ending in Windows-Setup.exe. Open it. If Windows says it protected your PC, click More info, then Run anyway. Choose Musiplex and Musiplex Server, and at the end leave Set up Musiplex Server ticked.",
+     sc("browser", "Musiplex Setup", ("out", "○ Musiplex and Workload"), ("out", "○ Musiplex only"), ("hl", "◉ Musiplex and Musiplex Server"), ("btn", "Install")),
+     link="https://github.com/Mozaix/Musiplex/releases/latest", label="Open the download page")
+step("Your address and account",
+     "The Musiplex Server window opens. Paste the DuckDNS name and token, then pick a name and password for you. You'll be the owner, who can invite people. Your email is optional, for Continue with Google. On a laptop, leave Keep this laptop awake on. Press Set It Up. No administrator password is needed.",
+     sc("browser", "Musiplex Server", ("field", "yourname-music"), ("field", "Your DuckDNS token"), ("field", "sam"), ("btn", "Set It Up")))
+step("Let it through the firewall",
+     "When Windows asks whether to let Caddy (the part that does HTTPS) and Musiplex through its firewall, tick both Private and Public networks and click Allow. Without it, nobody outside your home can reach your server.",
+     sc("browser", "Windows Security", ("big", "Allow Caddy on these networks?"), ("ok", "☑ Private networks"), ("ok", "☑ Public networks"), ("btn", "Allow")))
+step("Set up the router",
+     "At the end the window shows this PC's address and two ports. On the router's page: reserve that address for this PC (DHCP reservation or Static IP), then forward TCP 80 and TCP 443 to it, to the ports shown (usually 80 and 443). Don't use DMZ or UPnP.",
+     sc("router", "Router › Forward Rules › Port Mapping", ("field", "Internal host: 192.168.1.40"), ("hl", "TCP  80 → 80"), ("hl", "TCP  443 → 443"), ("btn", "Apply")))
+step("Check it from outside",
+     "On your phone, turn Wi‑Fi off and open https://yourname-music.duckdns.org (with your name). You should see the Musiplex sign-in with a padlock. The first time can take a minute while it gets its certificate. If not, open Musiplex Server and press Restart.",
+     sc("browser", "🔒 yourname-music.duckdns.org", ("big", "Musiplex"), ("field", "Name or email"), ("field", "Password"), ("btn", "Sign In")))
+step("Sign in everywhere",
+     "iPhone and iPad: menu › Musiplex Online. Mac: Settings › Musiplex Online, then Send My Library (songs and playlists). Windows and Linux: menu › Musiplex Online, then Settings › Send My Library. Android: menu › Musiplex Online. Any browser: open your address. To add someone: Settings › Account › Invite Someone.",
+     sc("phone", "Musiplex › Musiplex Online", ("field", "yourname-music.duckdns.org"), ("field", "Name or email"), ("field", "Password"), ("btn", "Sign In")))
+step("Your server's app",
+     "Open Musiplex Server from the Start menu at any time. It shows whether the server is running, and has buttons to restart it and to invite someone. The server itself runs in the background whenever you're signed in to Windows, even with the window closed. For a backup that takes over when this PC is off, set up an Android device or a Linux computer.",
+     sc("browser", "Musiplex Server", ("ok", "● Running"), ("out", "Address: https://yourname-music.duckdns.org"), ("btn", "Invite Someone")))
+step("Keep it up to date",
+     "Open Musiplex Server: when there's a new Musiplex, it says so under Updates. Press Download and Install: it gets the newest installer from GitHub and opens it. Your accounts, songs and settings stay.",
      sc("browser", "Musiplex Server › Updates", ("big", "Musiplex 3.4 is out"), ("out", "Your accounts, songs and settings stay."), ("btn", "Download and Install")))
 
 if __name__ == "__main__":

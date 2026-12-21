@@ -377,6 +377,7 @@ final class HTTPServer: @unchecked Sendable {
             // The time now, so the page can move the progress bar on its own.
             var obj = (try? JSONSerialization.jsonObject(with: state)) as? [String: Any] ?? [:]
             obj["clock"] = Date().timeIntervalSince1970
+            obj["audio"] = true                        // friends can listen along (3.3.9)
             json(conn, obj)
         case "/jam/search":
             let words = q.split(separator: " ").map(String.init)
@@ -416,6 +417,13 @@ final class HTTPServer: @unchecked Sendable {
             guard spaced(\.lastAdd, 4) else { return respond(conn, 429, "Too Many Requests") }
             run(Command(action: "enqueue", ids: [id]))
             json(conn, ["ok": true])
+        case let p where p.hasPrefix("/jam/file/"):
+            // The song itself (3.3.9), so a friend can listen along on their own phone.
+            let id = String(p.dropFirst(10)).filter { $0.isHexDigit }
+            lock.lock(); let file = paths[id]; lock.unlock()
+            guard let file, byID[id] != nil else { return respond(conn, 404, "Not Found") }
+            let range = lines.dropFirst().first { $0.lowercased().hasPrefix("range:") }.map { $0.dropFirst(6).trimmingCharacters(in: .whitespaces) }
+            sendFile(conn, file, type: Self.mime((file as NSString).pathExtension), range: range, headOnly: method == "HEAD")
         case let p where p.hasPrefix("/jam/art/"):
             let id = String(p.dropFirst(9)).filter { $0.isHexDigit }
             sendFile(conn, artDir.appendingPathComponent("\(id).jpg").path, type: "image/jpeg", range: nil, headOnly: false)

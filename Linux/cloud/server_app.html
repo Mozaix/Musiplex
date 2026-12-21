@@ -131,7 +131,7 @@ a{color:var(--accent)}
 
   <div class="card">
     <button class="main" id="go">Set It Up</button>
-    <p class="sub">Your computer asks for your password once, in its own box, to install the server. Musiplex never sees it.</p>
+    <p class="sub" id="goNote">Your computer asks for your password once, in its own box, to install the server. Musiplex never sees it.</p>
     <div class="err" id="wizErr"></div>
   </div>
 </section>
@@ -210,7 +210,7 @@ a{color:var(--accent)}
     <h2 id="outTitle"></h2>
     <div id="outBody"></div>
   </div>
-  <p class="sub">The server runs in the background whether this window is open or not, and starts when this computer turns on.</p>
+  <p class="sub" id="footNote">The server runs in the background whether this window is open or not, and starts when this computer turns on.</p>
 </section>
 </main>
 
@@ -245,6 +245,7 @@ function ago(t, now) {
 async function refresh() {
   try { state = await api("state"); } catch (e) { return; }
   $$(".laptopOnly").forEach(e => e.classList.toggle("hidden", !state.laptop));
+  if (state.platform === "windows") windowsWords();
   $("#ver").textContent = state.version ? `Musiplex ${state.version}` : (state.sourceVersion ? `Musiplex ${state.sourceVersion}` : "Your own Musiplex Online, on this computer");
   if (state.job.running && mode !== "working") { show("working"); poll(); return; }
   if (mode === "working") return;
@@ -258,6 +259,16 @@ async function refresh() {
   if (mode !== "status") show("status");
   renderStatus();
   checkLatest(false);
+}
+
+// Musiplex Server for Windows (3.3.9): the same window, with what's different there.
+function windowsWords() {
+  const backup = $(".choice[data-role=backup]");
+  if (backup) backup.classList.add("hidden");
+  if (role !== "main") setRole("main");
+  $("#goNote").textContent = "If Windows asks whether to let Musiplex or Caddy through its firewall, choose Allow. No administrator password is needed.";
+  $("#footNote").textContent = "The server runs in the background whether this window is open or not, and starts whenever you sign in to Windows.";
+  $("#cPair").classList.add("hidden");
 }
 
 function renderStatus() {

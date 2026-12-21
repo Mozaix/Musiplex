@@ -127,7 +127,10 @@ final class AppModel {
         server.http.onBlendExport = { [weak self] in self?.blendExport() ?? Data() }
         server.http.onBlendImport = { [weak self] data in self?.blendImport(data) }
         server.onEditTrack = { id, edit in library.edit(id, edit) }
-        library.onChange = { server.libraryChanged() }
+        library.onChange = { [weak self] in
+            server.libraryChanged()
+            self?.online.soon()                          // your playlists online match within a minute
+        }
         server.onExport = { [weak self] id in
             guard let self, let list = self.library.playlists.first(where: { $0.id == id }) else { return }
             self.sendToAppleMusic(list)
@@ -201,6 +204,7 @@ final class AppModel {
                 return self?.library.tracks.first { $0.title.lowercased() == title && $0.artist.lowercased() == artist }?.id
             }
             self.online.live.localFile = { [weak self] id in self?.library.url(for: id) }
+            self.online.live.onLibrary = { [weak self] in self?.online.soon() }
             self.online.live.onAudible = { [weak self] in
                 if self?.session.state.isPlaying == true { self?.session.perform(Command(action: "pause")) }
             }
@@ -469,7 +473,8 @@ final class AppModel {
             "name": Host.current().localizedName ?? "Musiplex", "playing": s.isPlaying,
             "now": now.map { ["id": $0.id, "title": $0.title, "artist": $0.artist, "duration": $0.duration] } as Any,
             "position": session.livePosition, "stamp": Date().timeIntervalSince1970,
-            "next": next.map { ["title": $0.title, "artist": $0.artist] },
+            "next": next.map { ["id": $0.id, "title": $0.title, "artist": $0.artist] },
+            "rate": s.rate ?? 1,
         ]
         server.http.setJam(code: code, state: (try? JSONSerialization.data(withJSONObject: obj)) ?? Data("{}".utf8))
     }

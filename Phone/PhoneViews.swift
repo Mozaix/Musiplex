@@ -460,7 +460,7 @@ struct PhoneRoot: View {
                 }
                 .accessibilityLabel("Musiplex Online")
                 if ServerLinks.visible(on: serverLinks, owner: model.online?.owner == true) {
-                    ForEach(ServerKind.allCases) { kind in
+                    ForEach(ServerKind.allCases.filter { $0 != .windows }) { kind in     // room for two; both open the same list
                         Button { showServer = true } label: {
                             ServerIcon(kind: kind, size: 24).foregroundStyle(Theme.dim)
                         }
@@ -603,6 +603,8 @@ struct HistoryList: View {
     @Environment(PhoneModel.self) private var model
     @State private var open: Set<Int> = []
     @State private var reverting: PlaylistVersion?
+    /// Only the newest few show until you ask for the rest (3.3.9), so the page stays short.
+    @State private var showAll = false
 
     var body: some View {
         if model.history.isEmpty {
@@ -623,7 +625,7 @@ struct HistoryList: View {
             } message: {
                 Text("Undoes exactly what changed in that version, on your Mac and all your devices. It's saved as a new version, so you can undo the revert too.")
             }
-        ForEach(model.history) { version in
+        ForEach(showAll ? model.history : Array(model.history.prefix(5))) { version in
             let isOpen = open.contains(version.number)
             VStack(alignment: .leading, spacing: 10) {
                 Button {
@@ -670,6 +672,21 @@ struct HistoryList: View {
             }
             .padding(14)
             .background(Theme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.horizontal, 16).padding(.bottom, 8)
+        }
+        if model.history.count > 5 {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { showAll.toggle() }
+            } label: {
+                Label(showAll ? "Show fewer" : "Show \(model.history.count - 5) older version\(model.history.count == 6 ? "" : "s")",
+                      systemImage: showAll ? "chevron.up" : "chevron.down")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(Theme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .foregroundStyle(Theme.accent)
+            }
+            .buttonStyle(.plain)
             .padding(.horizontal, 16).padding(.bottom, 8)
         }
     }
@@ -1722,7 +1739,7 @@ struct LinkSheet: View {
             }
     }
 
-    /// Settings › Your Own Server: the Android and Linux guides, and the menu shortcuts' switch.
+    /// Settings › Your Own Server: the Android, Linux and Windows guides, and the menu shortcuts' switch.
     private var serverSection: some View {
         Section {
             ForEach(ServerKind.allCases) { kind in
@@ -1740,7 +1757,7 @@ struct LinkSheet: View {
         } header: {
             Text("Your Own Server")
         } footer: {
-            Text("Make a device at home your always-on Musiplex server, for you and people you invite: step-by-step guides that play like a video. Use both, and if one is off the other takes over. The shortcuts go away once you've signed in as your server's owner.")
+            Text("Make a device at home your always-on Musiplex server, for you and people you invite: step-by-step guides that play like a video, with a voice that reads each step. Set up two, and if one is off the other takes over. The shortcuts go away once you've signed in as your server's owner.")
         }
         .id("server")
     }

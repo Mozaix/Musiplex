@@ -26,6 +26,8 @@ final class OnlineLive {
     /// Your own copy of a song (its ID in this Mac's library), found by title and artist.
     @ObservationIgnored var localID: (Song) -> String? = { _ in nil }
     @ObservationIgnored var localFile: (String) -> URL? = { _ in nil }
+    /// Your library or playlists changed on another device.
+    @ObservationIgnored var onLibrary: () -> Void = {}
     /// The song's cover from this Mac's library, when it's yours (nothing downloaded).
     var localArtID: String? { nowPlaying.flatMap { localID($0.song) } }
     /// This Mac just became the speaker: the Mac's own music pauses.
@@ -231,6 +233,7 @@ final class OnlineLive {
                 devices = m.devices ?? []
             case "library":
                 await loadSongs()
+                onLibrary()                              // a playlist changed on your phone: sync it here
             case "split":
                 leave()                                  // your phone split from this Mac
                 return true

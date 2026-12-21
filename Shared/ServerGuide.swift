@@ -1,13 +1,14 @@
 import SwiftUI
+import AVFoundation
 #if os(iOS)
 import UIKit
 #else
 import AppKit
 #endif
 
-/// "Host Your Own Server": the whole Musiplex Online set-up on an Android device or a Linux
-/// computer at home, one step at a time, played like a video (each screen draws itself, then it
-/// moves on) or stepped through by hand. Every command has Copy and Share, so it can be sent to
+/// "Host Your Own Server": the whole Musiplex Online set-up on an Android device, a Linux computer
+/// or a Windows PC at home, one step at a time, played like a video (each screen draws itself, a
+/// hand shows what to tap, a voice reads the step, then it moves on) or stepped through by hand. Every command has Copy and Share, so it can be sent to
 /// that device. The steps are made by Linux/cloud/guide_steps.py (ServerGuideSteps.swift); the
 /// web page (Android, Windows, Linux) has the same.
 struct GuideStep: Identifiable {
@@ -38,7 +39,7 @@ enum ServerGuide {
     /// Every command in order, to send to the server device in one go.
     static func allCommands(_ kind: ServerKind) -> String {
         (kind == .android ? "Musiplex: commands for Termux, one at a time (press Enter after each):\n\n"
-                          : "Musiplex: commands for the Linux computer's Terminal, one at a time (press Enter after each):\n\n")
+                          : "Musiplex: commands for the computer's Terminal, one at a time (press Enter after each):\n\n")
             + kind.steps.compactMap(\.command)
                 .filter { !$0.hasPrefix("sv ") && !$0.hasPrefix("sudo systemctl") }
                 .reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
@@ -55,18 +56,86 @@ enum ServerGuide {
     }
 }
 
+/// Reads each step out loud while the guide plays (3.3.9), so it's a video you can follow with
+/// your eyes on the other device. Uses the system's voice, offline.
+@MainActor
+final class GuideNarrator: NSObject, AVSpeechSynthesizerDelegate {
+    private let synth = AVSpeechSynthesizer()
+    private var done: CheckedContinuation<Void, Never>?
+    private var current: ObjectIdentifier?
+    private var length = 1
+    /// How far through the step's words it is, 0…1.
+    var onProgress: (Double) -> Void = { _ in }
+
+    override init() {
+        super.init()
+        synth.delegate = self
+    }
+
+    /// Says it and returns when it's said (or stopped).
+    func say(_ text: String) async {
+        stop()
+        let spoken = text.replacingOccurrences(of: " › ", with: ", ")
+            .replacingOccurrences(of: "→", with: " to ")
+            .replacingOccurrences(of: "…", with: "")
+            .replacingOccurrences(of: "(", with: ", ").replacingOccurrences(of: ")", with: ",")
+        let u = AVSpeechUtterance(string: spoken)
+        u.voice = AVSpeechSynthesisVoice(language: AVSpeechSynthesisVoice.currentLanguageCode())
+        u.postUtteranceDelay = 0.6
+        length = max(1, (spoken as NSString).length)
+        current = ObjectIdentifier(u)
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { c in
+                done = c
+                synth.speak(u)
+            }
+        } onCancel: {
+            Task { @MainActor in self.stop() }
+        }
+    }
+
+    func stop() {
+        current = nil
+        if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
+        finish()
+    }
+
+    private func finish() {
+        done?.resume()
+        done = nil
+    }
+
+    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) {
+        let id = ObjectIdentifier(u)
+        Task { @MainActor in if id == self.current { self.onProgress(1); self.finish() } }
+    }
+
+    nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, willSpeakRangeOfSpeechString range: NSRange, utterance u: AVSpeechUtterance) {
+        let id = ObjectIdentifier(u), at = range.location + range.length
+        Task { @MainActor in if id == self.current { self.onProgress(Double(at) / Double(self.length)) } }
+    }
+}
+
 struct ServerGuideView: View {
     var kind: ServerKind = .android
+    /// Starts playing when it opens, like a video.
+    var autoplay = true
     var close: () -> Void
+    @AppStorage("guideVoice") private var voice = true
     @State private var index = 0
     @State private var playing = false
     @State private var shown = 0          // lines of the screen drawn so far
     @State private var typed = 0          // letters of the command being typed
     @State private var drawn: Int?        // the step whose screen is finished
     @State private var copied: String?
+    @State private var progress = 0.0     // through this step, for the timeline
+    @State private var pointing = false   // the hand that shows what to tap
+    @State private var tapping = false
+    @State private var narrator = GuideNarrator()
 
     private var steps: [GuideStep] { kind.steps }
     private var step: GuideStep { steps[index] }
+    private var hasCommands: Bool { steps.contains { $0.command != nil } }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -97,7 +166,12 @@ struct ServerGuideView: View {
         #if os(macOS)
         .frame(minWidth: 560, idealWidth: 640, minHeight: 680, idealHeight: 760)
         #endif
-        .task(id: "\(index)-\(playing)") { await run() }
+        .task(id: "\(index)-\(playing)-\(voice)") { await run() }
+        .onAppear {
+            narrator.onProgress = { p in withAnimation(.linear(duration: 0.25)) { progress = max(progress, p) } }
+            if autoplay { playing = true }
+        }
+        .onDisappear { narrator.stop() }
     }
 
     // MARK: Parts
@@ -109,33 +183,27 @@ struct ServerGuideView: View {
                 .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             VStack(alignment: .leading, spacing: 1) {
                 Text(kind.title).font(.headline)
-                Text(kind == .android ? "Musiplex Online on an Android device at home" : "Musiplex Online on a Linux computer at home")
-                    .font(.caption).foregroundStyle(Theme.dim)
+                Text(kind.place).font(.caption).foregroundStyle(Theme.dim)
             }
             Spacer()
-            ShareLink(item: ServerGuide.allCommands(kind)) {
-                Image(systemName: "square.and.arrow.up").font(.body.weight(.semibold))
+            if hasCommands {
+                ShareLink(item: ServerGuide.allCommands(kind)) {
+                    Image(systemName: "square.and.arrow.up").font(.body.weight(.semibold))
+                }
+                .help(kind == .android ? "Send all the commands to your Android device" : "Send all the commands to your computer")
+                .accessibilityLabel("Share all commands")
             }
-            .help(kind == .android ? "Send all the commands to your Android device" : "Send all the commands to your Linux computer")
-            .accessibilityLabel("Share all commands")
-            Button("Done", action: close).fontWeight(.semibold)
+            Button("Done") { narrator.stop(); close() }.fontWeight(.semibold)
         }
         .tint(Theme.accent)
         .padding(.horizontal, 20).padding(.vertical, 12)
-        .overlay(alignment: .bottom) {
-            GeometryReader { g in
-                Rectangle().fill(Theme.gradient)
-                    .frame(width: g.size.width * CGFloat(index + 1) / CGFloat(steps.count), height: 3)
-                    .animation(.easeInOut, value: index)
-            }
-            .frame(height: 3)
-        }
     }
 
     /// The drawn screen: Termux, a browser, Android's settings or a router page.
     private var screen: some View {
         let scene = step.scene
         let terminal = scene.kind == .terminal
+        let target = pointAt(scene)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 if scene.kind == .browser || scene.kind == .router {
@@ -152,6 +220,9 @@ struct ServerGuideView: View {
                 ForEach(Array(scene.lines.enumerated()), id: \.offset) { i, line in
                     if i < shown || (i == shown && line.style == .cmd && typed > 0) {
                         lineView(line, current: i == shown, terminal: terminal)
+                            .overlay(alignment: .bottomTrailing) {
+                                if i == target, pointing { pointer }
+                            }
                             .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
                 }
@@ -165,6 +236,33 @@ struct ServerGuideView: View {
         .shadow(color: Theme.accent.opacity(0.18), radius: 18, y: 6)
         .animation(.easeOut(duration: 0.25), value: shown)
         .accessibilityElement(children: .combine)
+    }
+
+    /// A hand that moves to what you'd tap or look at, and taps it.
+    private var pointer: some View {
+        ZStack {
+            Circle().strokeBorder(Theme.accent, lineWidth: 2)
+                .frame(width: 30, height: 30)
+                .scaleEffect(tapping ? 1.6 : 0.4)
+                .opacity(tapping ? 0 : 0.9)
+                .offset(x: -14, y: -14)
+            Image(systemName: "hand.point.up.left.fill")
+                .font(.system(size: 24))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.6), radius: 4, y: 2)
+                .scaleEffect(tapping ? 0.85 : 1)
+        }
+        .offset(x: 18, y: 22)
+        .transition(.offset(x: 60, y: 60).combined(with: .opacity))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    /// What the hand points at: the button to press, else the line to look for. Not in a terminal,
+    /// where the typing shows what to do.
+    private func pointAt(_ scene: GuideScene) -> Int? {
+        guard scene.kind != .terminal else { return nil }
+        return scene.lines.lastIndex { $0.style == .btn } ?? scene.lines.firstIndex { $0.style == .hl }
     }
 
     @ViewBuilder private func lineView(_ line: GuideLine, current: Bool, terminal: Bool) -> some View {
@@ -191,6 +289,7 @@ struct ServerGuideView: View {
             Text(line.text).font(.callout.weight(.semibold))
                 .padding(.horizontal, 14).padding(.vertical, 6)
                 .background(Theme.accent, in: Capsule())
+                .scaleEffect(tapping && pointing ? 0.94 : 1)
         case .field:
             Text(line.text).font(.callout).foregroundStyle(.white.opacity(0.75))
                 .frame(maxWidth: 320, alignment: .leading)
@@ -222,27 +321,70 @@ struct ServerGuideView: View {
         }
     }
 
-    private var controls: some View {
-        HStack(spacing: 14) {
-            Button { go(index - 1) } label: { Image(systemName: "backward.fill").frame(width: 44, height: 36) }
-                .disabled(index == 0)
-                .accessibilityLabel("Previous step")
-            Button {
-                if !playing, index == steps.count - 1 { go(0) }
-                playing.toggle()
-            } label: {
-                Label(playing ? "Pause" : (index == 0 && drawn == nil ? "Play" : "Play from here"),
-                      systemImage: playing ? "pause.fill" : "play.fill")
-                    .frame(minWidth: 150, minHeight: 36)
+    /// One bar per step, like a video's: tap one to jump there.
+    private var timeline: some View {
+        HStack(spacing: 4) {
+            ForEach(steps.indices, id: \.self) { i in
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.white.opacity(0.15))
+                        Capsule().fill(Theme.gradient)
+                            .frame(width: g.size.width * (i < index ? 1 : i > index ? 0 : progress))
+                    }
+                }
+                .frame(height: i == index ? 6 : 4)
+                .frame(height: 22)
+                .contentShape(Rectangle())
+                .onTapGesture { go(i) }
+                #if os(macOS)
+                .help(steps[i].title)
+                #endif
             }
-            .buttonStyle(.borderedProminent)
-            Button { go(index + 1) } label: { Image(systemName: "forward.fill").frame(width: 44, height: 36) }
-                .disabled(index == steps.count - 1)
-                .accessibilityLabel("Next step")
         }
-        .buttonStyle(.bordered)
-        .tint(Theme.accent)
-        .padding(.vertical, 12)
+        .animation(.easeOut(duration: 0.2), value: index)
+        .padding(.horizontal, 20)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Step \(index + 1) of \(steps.count): \(step.title)")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: go(index + 1)
+            case .decrement: go(index - 1)
+            default: break
+            }
+        }
+    }
+
+    private var controls: some View {
+        VStack(spacing: 4) {
+            timeline.padding(.top, 6)
+            HStack(spacing: 10) {
+                Button { go(index - 1) } label: { Image(systemName: "backward.fill").frame(width: 36, height: 36) }
+                    .disabled(index == 0)
+                    .accessibilityLabel("Previous step")
+                Button {
+                    if !playing, index == steps.count - 1 { go(0) }
+                    playing.toggle()
+                } label: {
+                    Label(playing ? "Pause" : (index == 0 && drawn == nil ? "Play" : "Play from here"),
+                          systemImage: playing ? "pause.fill" : "play.fill")
+                        .frame(minWidth: 120, minHeight: 36)
+                }
+                .buttonStyle(.borderedProminent)
+                Button { go(index + 1) } label: { Image(systemName: "forward.fill").frame(width: 36, height: 36) }
+                    .disabled(index == steps.count - 1)
+                    .accessibilityLabel("Next step")
+                Button { voice.toggle() } label: {
+                    Image(systemName: voice ? "speaker.wave.2.fill" : "speaker.slash.fill").frame(width: 30, height: 36)
+                }
+                .accessibilityLabel(voice ? "Turn the voice off" : "Turn the voice on")
+                #if os(macOS)
+                .help(voice ? "Turn the voice off" : "Read each step out loud")
+                #endif
+            }
+            .buttonStyle(.bordered)
+            .tint(Theme.accent)
+            .padding(.bottom, 12)
+        }
         .frame(maxWidth: .infinity)
         .background(Theme.panel)
     }
@@ -259,17 +401,23 @@ struct ServerGuideView: View {
     }
 
     private func go(_ i: Int) {
-        guard steps.indices.contains(i) else { return }
+        guard steps.indices.contains(i), i != index else { return }
+        narrator.stop()
+        pointing = false
+        tapping = false
+        progress = 0
         index = i
     }
 
-    /// Draws this step's screen (unless it already is), then, while playing, waits long enough
-    /// to read it and moves on.
+    /// Draws this step's screen (unless it already is), shows what to tap, then, while playing,
+    /// reads it out (or waits long enough to read it) and moves on.
     private func run() async {
         let lines = step.scene.lines
         if drawn != index {
             shown = 0
             typed = 0
+            pointing = false
+            progress = 0
             try? await Task.sleep(for: .milliseconds(350))
             for line in lines {
                 if Task.isCancelled { return }
@@ -288,11 +436,30 @@ struct ServerGuideView: View {
                 shown += 1
             }
             drawn = index
+            if pointAt(step.scene) != nil {
+                withAnimation(.spring(duration: 0.6)) { pointing = true }
+                try? await Task.sleep(for: .milliseconds(700))
+                if Task.isCancelled { return }
+                withAnimation(.easeOut(duration: 0.35)) { tapping = true }
+                try? await Task.sleep(for: .milliseconds(450))
+                tapping = false
+            }
         }
-        guard playing else { return }
-        let words = step.body.split(separator: " ").count
-        try? await Task.sleep(for: .seconds(max(5, Double(words) * 0.3)))
+        guard playing else { narrator.stop(); return }
+        let reading = max(5, Double(step.body.split(separator: " ").count) * 0.3), began = Date.now
+        if voice { await narrator.say("\(step.title). \(step.body)") }
+        if Task.isCancelled { return }
+        let spoke = Date.now.timeIntervalSince(began)
+        if spoke < reading * 0.4 {                    // no voice, or it couldn't speak: time to read it
+            let from = progress, ticks = max(1, Int((reading - spoke) * 4))
+            for tick in 1...ticks {
+                try? await Task.sleep(for: .milliseconds(250))
+                if Task.isCancelled { return }
+                withAnimation(.linear(duration: 0.25)) { progress = from + (1 - from) * Double(tick) / Double(ticks) }
+            }
+        }
         guard !Task.isCancelled, playing else { return }
-        if index < steps.count - 1 { index += 1 } else { playing = false }
+        progress = 1
+        if index < steps.count - 1 { go(index + 1) } else { playing = false }
     }
 }

@@ -146,6 +146,24 @@ class Job:
             self.lines, self.running, self.code = [], True, None
         threading.Thread(target=self._run, args=(cmd, cleanup, env), daemon=True).start()
 
+    def start_fn(self, fn):
+        """A setup done in Python (Windows): fn(say) prints its steps with say(line)."""
+        with self.lock:
+            if self.running:
+                raise RuntimeError("The setup is already running.")
+            self.lines, self.running, self.code = [], True, None
+
+        def go():
+            try:
+                fn(lambda line: self.lines.append(str(line)))
+                self.code = 0
+            except Exception as e:                            # noqa: BLE001 (shown in the window)
+                self.lines.append(str(e))
+                self.code = 1
+            finally:
+                self.running = False
+        threading.Thread(target=go, daemon=True).start()
+
     def _run(self, cmd, cleanup, env):
         try:
             p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,

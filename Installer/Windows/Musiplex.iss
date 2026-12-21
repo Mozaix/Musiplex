@@ -38,12 +38,19 @@ Name: "musiplex"; Description: "Musiplex only"
 #ifexist "..\..\dist\Workload.exe"
 Name: "workload"; Description: "Workload only"
 #endif
+#ifexist "..\..\dist\MusiplexServer.exe"
+Name: "server"; Description: "Musiplex and Musiplex Server (this PC is your Musiplex Online)"
+#endif
 Name: "custom"; Description: "Choose"; Flags: iscustom
 
 [Components]
-Name: "musiplex"; Description: "Musiplex — your music: library, player, notch, mini player and the server for your phones (with Workload, the notch also shows your tasks)"; Types: full musiplex
+Name: "musiplex"; Description: "Musiplex — your music: library, player, notch, mini player and the server for your phones (with Workload, the notch also shows your tasks)"; Types: full musiplex server
 #ifexist "..\..\dist\Workload.exe"
 Name: "workload"; Description: "Workload — school tasks and deadlines; works best with Musiplex (synced tasks, notch Calendar, now playing in its tray)"; Types: full workload
+#endif
+
+#ifexist "..\..\dist\MusiplexServer.exe"
+Name: "server"; Description: "Musiplex Server — make this PC your own Musiplex Online, so you can sign in from anywhere (a free DuckDNS address, HTTPS and accounts for people you invite). For a PC that stays on at home."; Types: server
 #endif
 
 [Tasks]
@@ -55,10 +62,19 @@ Source: "{#Dist}\Musiplex.exe"; DestDir: "{localappdata}\Musiplex"; Components: 
 Source: "{#Dist}\Workload.exe"; DestDir: "{localappdata}\Workload"; Components: workload; Flags: ignoreversion
 #endif
 
+#ifexist "..\..\dist\MusiplexServer.exe"
+Source: "{#Dist}\MusiplexServer.exe"; DestDir: "{localappdata}\Musiplex Server"; Components: server; Flags: ignoreversion
+Source: "{#Dist}\caddy.exe"; DestDir: "{localappdata}\Musiplex Server"; Components: server; Flags: ignoreversion
+#endif
+
 [Icons]
 Name: "{userprograms}\Musiplex"; Filename: "{localappdata}\Musiplex\Musiplex.exe"; Components: musiplex
 #ifexist "..\..\dist\Workload.exe"
 Name: "{userprograms}\Workload"; Filename: "{localappdata}\Workload\Workload.exe"; Components: workload
+#endif
+
+#ifexist "..\..\dist\MusiplexServer.exe"
+Name: "{userprograms}\Musiplex Server"; Filename: "{localappdata}\Musiplex Server\MusiplexServer.exe"; Components: server
 #endif
 
 [Registry]
@@ -70,12 +86,21 @@ Filename: "{localappdata}\Musiplex\Musiplex.exe"; Description: "Open Musiplex"; 
 Filename: "{localappdata}\Workload\Workload.exe"; Description: "Open Workload"; Components: workload; Flags: postinstall nowait skipifsilent unchecked
 #endif
 
+#ifexist "..\..\dist\MusiplexServer.exe"
+Filename: "{localappdata}\Musiplex Server\MusiplexServer.exe"; Description: "Set up Musiplex Server"; Components: server; Flags: postinstall nowait skipifsilent
+#endif
+
 [UninstallRun]
 Filename: "{localappdata}\Musiplex\Musiplex.exe"; Parameters: "--uninstall"; Components: musiplex; RunOnceId: "MusiplexUninstall"; Flags: runhidden waituntilterminated
 #ifexist "..\..\dist\Workload.exe"
 Filename: "{localappdata}\Workload\Workload.exe"; Parameters: "--uninstall"; Components: workload; RunOnceId: "WorkloadUninstall"; Flags: runhidden waituntilterminated
 #endif
 
+#ifexist "..\..\dist\MusiplexServer.exe"
+Filename: "{localappdata}\Musiplex Server\MusiplexServer.exe"; Parameters: "--uninstall"; Components: server; RunOnceId: "MusiplexServerUninstall"; Flags: runhidden waituntilterminated
+#endif
+
 [UninstallDelete]
 Type: files; Name: "{userprograms}\Musiplex.lnk"
 Type: files; Name: "{userprograms}\Workload.lnk"
+Type: files; Name: "{userprograms}\Musiplex Server.lnk"

@@ -335,8 +335,10 @@ class Backend:
             if root and Path(root) != self.accounts.data:
                 env.update(MUSIPLEX_ID_FROM=str(self.music), MUSIPLEX_ID_AS=str(Path(root) / "users" / self.name / "Music"))
             log = open(self.home / "server.log", "ab")
+            # Windows (3.3.9): Musiplex Server is one .exe, which runs an account's server with --backend.
+            program = [sys.executable, "--backend"] if getattr(sys, "frozen", False) else [sys.executable, str(SERVER)]
             self.proc = await asyncio.create_subprocess_exec(
-                sys.executable, str(SERVER), "--cloud", "--music", str(self.music), "--name", "Musiplex Online",
+                *program, "--cloud", "--music", str(self.music), "--name", "Musiplex Online",
                 "--port-offset", str(self.offset), env=env, stdout=log, stderr=log, stdin=asyncio.subprocess.DEVNULL)
             log.close()
             await self.proc.wait()
@@ -990,7 +992,10 @@ class Cloud:
         print(f"Musiplex Online on 127.0.0.1:{self.port} · {len(self.accounts.users)} account(s) · data in {self.accounts.data}", flush=True)
         done = asyncio.Event()
         for sig in (signal.SIGTERM, signal.SIGINT):     # stop everyone's servers with this one
-            asyncio.get_running_loop().add_signal_handler(sig, done.set)
+            try:
+                asyncio.get_running_loop().add_signal_handler(sig, done.set)
+            except (NotImplementedError, AttributeError):   # Windows: it's stopped with its process tree
+                pass
         try:
             await done.wait()
         finally:

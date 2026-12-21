@@ -284,6 +284,19 @@ jobs:
           & $ps -NoProfile -ExecutionPolicy Bypass -File Windows\focus_blocker.ps1 -Remove
           if ((Blocked) -or @(Rules).Count -or @(Nrpt).Count -or (Test-Path "$env:ProgramFiles\Musiplex Focus") -or (Get-ScheduledTask 'Musiplex Focus' -ErrorAction SilentlyContinue)) { throw 'not removed' }
           Write-Host 'removed cleanly'
+      - name: Musiplex Server for Windows (from source, with Caddy)
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -m pip install --quiet aiohttp mutagen zeroconf
+          pwsh Windows/get-caddy.ps1 -Dest .
+          $env:MUSIPLEX_ONLINE_HOME = Join-Path $env:RUNNER_TEMP "musiplex-online"
+          python Windows/musiplex_online_windows.py --selftest
+          $code = $LASTEXITCODE
+          Get-Process caddy -ErrorAction SilentlyContinue | Stop-Process -Force
+          if ($code -ne 0) { Get-Content "$env:MUSIPLEX_ONLINE_HOME/server.log" -Tail 60 -ErrorAction SilentlyContinue; throw "Musiplex Server selftest failed" }
       - name: Closing apps
         if: ${{ !cancelled() }}
         shell: pwsh

@@ -21,10 +21,11 @@ button{border:0;border-radius:999px;padding:8px 14px;font-weight:600;font-size:1
 button.soft{background:var(--line);color:#fff}button.done{background:var(--line);color:var(--dim)}
 .row.go{cursor:pointer}.head{display:flex;align-items:center;gap:12px;margin-bottom:10px}.back{background:none;color:var(--dim);padding:4px 0}
 .next{font-size:14px;margin:8px 0 0}.msg{text-align:center;padding:40px 0}
+.listen{display:block;width:100%;margin-top:12px;padding:11px}.listen.on{background:var(--line);color:#fff}
 </style></head><body>
 <h1>Listen Together</h1><div class="dim" id="host">Join what's playing.</div>
 <div class="card">
-  <div class="now"><img class="art" id="art" alt=""><div class="t"><b id="title">—</b><span class="dim" id="artist"></span></div></div>
+  <div class="now"><img class="art" id="art" alt="" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" onerror="this.src='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'"><div class="t"><b id="title">—</b><span class="dim" id="artist"></span></div></div>
   <div class="bar"><i id="bar"></i></div><div class="times dim"><span id="pos">0:00</span><span id="dur"></span></div>
   <div class="ctl">
     <button data-a="prev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
@@ -32,6 +33,8 @@ button.soft{background:var(--line);color:#fff}button.done{background:var(--line)
     <button data-a="next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
   </div>
   <div id="next"></div>
+  <button class="listen" id="listen" hidden>Listen on this phone</button>
+  <audio id="ear" preload="auto" playsinline></audio>
 </div>
 <div class="tabs"><button data-tab="songs" class="on">Songs</button><button data-tab="albums">Albums</button><button data-tab="playlists">Playlists</button></div>
 <div id="view"></div>
@@ -41,7 +44,8 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const api = (p, opt) => fetch(`/jam/${p}${p.includes("?") ? "&" : "?"}c=${encodeURIComponent(code)}`, { cache: "no-store", ...opt }).then(r => { if (!r.ok) throw r.status; return r.json(); });
 const artURL = id => `/jam/art/${encodeURIComponent(id)}?c=${encodeURIComponent(code)}`;
-const img = id => `<img class="art" loading="lazy" alt=""${id ? ` src="${artURL(id)}"` : ""} onerror="this.removeAttribute('src')">`;
+const BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+const img = id => `<img class="art" loading="lazy" alt="" src="${id ? artURL(id) : BLANK}" onerror="this.onerror=null;this.src=BLANK">`;
 const time = s => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const PLAY = `<svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg>`, PAUSE = `<svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>`;
 let over = false;
@@ -59,27 +63,84 @@ async function state() {
     $("title").textContent = s.now ? s.now.title : "Nothing playing";
     $("artist").textContent = s.now ? s.now.artist : "";
     const id = s.now ? s.now.id : "";
-    if (id !== lastID) { lastID = id; if (id) $("art").src = artURL(id); else $("art").removeAttribute("src"); }
+    if (id !== lastID) { lastID = id; $("art").src = id ? artURL(id) : BLANK; }
     $("tog").innerHTML = s.playing ? PAUSE : PLAY;
     $("dur").textContent = s.now && s.now.duration ? time(s.now.duration) : "";
     $("next").innerHTML = (s.next || []).length ? `<div class="dim next">Up next: ${s.next.slice(0, 3).map(n => esc(n.title)).join(" · ")}</div>` : "";
-    tick();
+    $("listen").hidden = !s.audio;          // only servers that can send the songs (3.3.9 and later)
+    tick(); follow();
   } catch (e) { fail(e); }
+}
+// Where the host is in the song right now.
+function hostAt() {
+  if (!now || !now.now) return 0;
+  let p = now.position || 0;
+  if (now.playing && now.stamp) p += (Date.now() / 1000 + now.skew - now.stamp) * (now.rate || 1);
+  return now.now.duration ? Math.min(p, now.now.duration) : p;
 }
 function tick() {
   if (!now || !now.now) { $("bar").style.width = "0"; $("pos").textContent = "0:00"; return; }
-  const dur = now.now.duration || 0;
-  let p = now.position || 0;
-  if (now.playing && now.stamp) p += Date.now() / 1000 + now.skew - now.stamp;
-  if (dur) p = Math.min(p, dur);
+  const dur = now.now.duration || 0, p = hostAt();
   $("pos").textContent = time(p);
   $("bar").style.width = dur ? `${(100 * p / dur).toFixed(2)}%` : "0";
 }
 let poll;
 function live() {
   clearInterval(poll);
-  if (document.hidden || over) return;
+  if (over || (document.hidden && !listening)) return;   // while you listen it keeps up with the screen off
   state(); poll = setInterval(state, 2000);
+}
+
+// ---- Listen on this phone (3.3.9): the same song, in step with the host, also with the screen off
+const ear = $("ear");
+let listening = false;
+const fileURL = id => `/jam/file/${encodeURIComponent(id)}?c=${encodeURIComponent(code)}`;
+function load(id, at) {
+  ear.dataset.id = id;
+  ear.src = fileURL(id);
+  const seek = () => { try { ear.currentTime = at(); } catch {} };
+  ear.addEventListener("loadedmetadata", seek, { once: true });
+}
+function follow() {
+  if (!listening || !now) return;
+  const id = now.now && now.now.id;
+  if (!id) { ear.pause(); return; }
+  if (ear.dataset.id !== id) load(id, hostAt);
+  ear.playbackRate = now.rate || 1;
+  if (now.playing) {
+    if (ear.readyState >= 1 && Math.abs(ear.currentTime - hostAt()) > 1.5) ear.currentTime = hostAt();
+    if (ear.paused) ear.play().catch(() => {});
+  } else if (!ear.paused) ear.pause();
+  if ("mediaSession" in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: now.now.title, artist: now.now.artist, album: `Listening with ${now.name}`,
+      artwork: [{ src: new URL(artURL(id), location.href).href, sizes: "512x512", type: "image/jpeg" }] });
+    navigator.mediaSession.playbackState = now.playing ? "playing" : "paused";
+  }
+}
+// A song ended: go straight to the next one (the page may be asleep until the next check).
+ear.addEventListener("ended", () => {
+  const n = now && (now.next || [])[0];
+  if (listening && n && n.id) { load(n.id, () => 0); ear.play().catch(() => {}); }
+  setTimeout(state, 300);
+});
+function setListening(on) {
+  listening = on;
+  $("listen").textContent = on ? "Stop listening here" : "Listen on this phone";
+  $("listen").classList.toggle("on", on);
+  if (on) {
+    const id = now && now.now && now.now.id;
+    if (id) { load(id, hostAt); ear.play().catch(() => {}); }   // started by your tap, so the phone allows it
+    follow();
+  } else { ear.pause(); ear.removeAttribute("src"); ear.dataset.id = ""; ear.load(); }
+  live();
+}
+$("listen").onclick = () => setListening(!listening);
+if ("mediaSession" in navigator) {
+  const set = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch {} };
+  set("play", () => setListening(true));
+  set("pause", () => setListening(false));
+  set("nexttrack", () => post("control?a=next").catch(() => {}));
+  set("previoustrack", () => post("control?a=prev").catch(() => {}));
 }
 document.addEventListener("visibilitychange", live);
 addEventListener("pageshow", live);

@@ -44,6 +44,27 @@ jobs:
             --collect-all webview --hidden-import clr --hidden-import pystray._win32 `
             --add-data "Client/musiplex.html;." --add-data "Client/jam.html;." --add-data "Linux/musiplex.png;." --add-data "Windows/focus_blocker.ps1;." `
             Windows/musiplex_windows.py
+      - name: Build MusiplexServer.exe (Musiplex Online on a Windows PC) and get Caddy
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pyinstaller --onefile --noconsole --name MusiplexServer --icon Linux/musiplex.png `
+            --paths Linux --paths Linux/cloud --hidden-import musiplex_server --hidden-import musiplex_cloud `
+            --hidden-import server_app --hidden-import pair_code --hidden-import musiplex_pair `
+            --hidden-import workload_tasks --hidden-import focus_mode --collect-submodules zeroconf `
+            --add-data "Linux/cloud/server_app.html;." --add-data "Linux/cloud/musiplex-server.svg;." `
+            --add-data "Client/musiplex.html;." --add-data "Client/jam.html;." --add-data "Linux/musiplex.png;." `
+            Windows/musiplex_online_windows.py
+          pwsh Windows/get-caddy.ps1 -Dest dist
+      - name: Check that Musiplex Server sets up and answers (selftest)
+        shell: pwsh
+        run: |
+          $env:MUSIPLEX_ONLINE_HOME = Join-Path $env:RUNNER_TEMP "musiplex-online"
+          $p = Start-Process dist/MusiplexServer.exe -ArgumentList "--selftest" -Wait -PassThru
+          Get-Content "$env:MUSIPLEX_ONLINE_HOME/selftest.log" -ErrorAction SilentlyContinue
+          Get-Process MusiplexServer, caddy -ErrorAction SilentlyContinue | Stop-Process -Force
+          if ($p.ExitCode -ne 0) { Get-Content "$env:MUSIPLEX_ONLINE_HOME/server.log" -Tail 60 -ErrorAction SilentlyContinue; throw "Musiplex Server selftest failed" }
       - name: Build Workload.exe (when the Workload sources are in the repo)
         if: hashFiles('Workload/Windows/workload_windows.py') != ''
         shell: pwsh

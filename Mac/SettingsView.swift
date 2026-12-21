@@ -102,6 +102,9 @@ struct LastFMCard: View {
 struct VersionHistoryCard: View {
     let history: [PlaylistVersion]
     @State private var open: Set<Int> = []
+    /// Only the newest few show until you ask for the rest (3.3.9), so the page stays short.
+    @State private var showAll = false
+    private var shown: [PlaylistVersion] { showAll ? history : Array(history.prefix(5)) }
 
     var body: some View {
         SettingsCard(title: "Playlist Versions", symbol: "clock.arrow.circlepath") {
@@ -110,13 +113,28 @@ struct VersionHistoryCard: View {
                     .font(.callout).foregroundStyle(Theme.dim)
             } else {
                 VStack(spacing: 0) {
-                    ForEach(history) { version in
+                    ForEach(shown) { version in
                         VersionRow(version: version, open: open.contains(version.number)) {
                             withAnimation(.easeInOut(duration: 0.2)) {
                                 if open.contains(version.number) { open.remove(version.number) } else { open.insert(version.number) }
                             }
                         }
-                        if version.number != history.last?.number { Divider().overlay(Color.white.opacity(0.06)) }
+                        if version.number != shown.last?.number { Divider().overlay(Color.white.opacity(0.06)) }
+                    }
+                    if history.count > 5 {
+                        Divider().overlay(Color.white.opacity(0.06))
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) { showAll.toggle() }
+                        } label: {
+                            Label(showAll ? "Show fewer" : "Show \(history.count - 5) older version\(history.count == 6 ? "" : "s")",
+                                  systemImage: showAll ? "chevron.up" : "chevron.down")
+                                .font(.callout.weight(.semibold))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 10)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Theme.accent)
                     }
                 }
             }
@@ -621,14 +639,14 @@ struct OnlineCard: View {
     }
 }
 
-/// Your Own Server (3.2): the Android and Linux guides, and the sidebar shortcuts' switch.
+/// Your Own Server (3.2): the Android, Linux and Windows guides, and the sidebar shortcuts' switch.
 struct ServerCard: View {
     @Environment(AppModel.self) private var model
     @AppStorage(ServerLinks.key) private var serverLinks = true
 
     var body: some View {
         SettingsCard(title: "Your Own Server", symbol: "server.rack") {
-            Text("Make a device at home your always-on Musiplex server, for you and people you invite. Set up both and, if one is off, the other takes over by itself.")
+            Text("Make a device at home your always-on Musiplex server, for you and people you invite. Each guide plays like a video, with a voice that reads each step. Set up two and, if one is off, the other takes over by itself.")
                 .font(.callout).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
             ForEach(ServerKind.allCases) { kind in
                 HStack(spacing: 12) {
@@ -638,10 +656,9 @@ struct ServerCard: View {
                         Text(kind.detail).font(.caption).foregroundStyle(Theme.dim)
                     }
                     Spacer()
-                    if kind == .linux, let url = URL(string: "https://github.com/Mozaix/Musiplex/releases/latest") {
-                        Link("Download", destination: url)
-                    }
-                    Button("Show Me How…") { model.serverGuide = kind }
+                    if let url = kind.download { Link("Download", destination: url) }
+                    Button { model.serverGuide = kind } label: { Label("Watch How", systemImage: "play.rectangle.fill") }
+                        .help("A step-by-step video that talks you through it")
                 }
             }
             Toggle("Show in the sidebar", isOn: $serverLinks)

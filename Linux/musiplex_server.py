@@ -1290,7 +1290,8 @@ class Server:
                                       "now": {"id": cur["id"], "title": cur["title"], "artist": cur["artist"],
                                               "duration": cur.get("duration") or 0} if cur else None,
                                       "position": self.session.position(), "stamp": t, "clock": t,
-                                      "next": [{"title": t["title"], "artist": t["artist"]} for t in nxt]},
+                                      "rate": s.get("rate") or 1, "audio": True,
+                                      "next": [{"id": t["id"], "title": t["title"], "artist": t["artist"]} for t in nxt]},
                                      headers={"Cache-Control": "no-store"})
         song = lambda t: {"id": t["id"], "title": t["title"], "artist": t["artist"]}
         if path == "/jam/search":
@@ -1348,6 +1349,11 @@ class Server:
             self.jam_adds[who] = now()
             self.session.perform({"action": "enqueue", "ids": [tid]})
             return web.json_response({"ok": True})
+        if path.startswith("/jam/file/"):
+            # The song itself (3.3.9), so a friend can listen along on their own phone.
+            tid = "".join(ch for ch in path[10:] if ch in "0123456789abcdef")
+            f = lib.paths.get(tid)
+            return web.FileResponse(f) if tid in lib.by_id and f and os.path.exists(f) else web.Response(status=404)
         if path.startswith("/jam/art/"):
             tid = "".join(ch for ch in path[9:] if ch in "0123456789abcdef")
             art = lib.art_dir / f"{tid}.jpg"

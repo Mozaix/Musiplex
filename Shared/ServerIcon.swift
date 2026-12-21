@@ -4,16 +4,40 @@ import SwiftUI
 /// corner) or a Linux computer (a penguin with a small server in its corner). The web page
 /// (Android, Windows, Linux) draws the same icons (i-phonesrv and i-penguinsrv).
 enum ServerKind: String, CaseIterable, Identifiable {
-    case android, linux
+    case android, linux, windows
     var id: String { rawValue }
 
-    var title: String { self == .android ? "Android Server" : "Linux Server" }
-    var detail: String {
-        self == .android
-            ? "An Android phone, tablet or TV box at home, set up with a few commands."
-            : "A Linux computer at home (a spare PC or a Raspberry Pi): one download that sets it all up."
+    var title: String {
+        switch self {
+        case .android: "Android Server"
+        case .linux: "Linux Server"
+        case .windows: "Windows Server"
+        }
     }
-    var steps: [GuideStep] { self == .android ? ServerGuide.android : ServerGuide.linux }
+    var detail: String {
+        switch self {
+        case .android: "An Android phone, tablet or TV box at home, set up with a few commands."
+        case .linux: "A Linux computer at home (a spare PC or a Raspberry Pi): one download that sets it all up."
+        case .windows: "A Windows PC at home: the Musiplex installer, then a window that sets it all up."
+        }
+    }
+    /// Under the guide's title.
+    var place: String {
+        switch self {
+        case .android: "Musiplex Online on an Android device at home"
+        case .linux: "Musiplex Online on a Linux computer at home"
+        case .windows: "Musiplex Online on a Windows PC at home"
+        }
+    }
+    var steps: [GuideStep] {
+        switch self {
+        case .android: ServerGuide.android
+        case .linux: ServerGuide.linux
+        case .windows: ServerGuide.windows
+        }
+    }
+    /// A download from Musiplex's releases (Android's is set up with commands instead).
+    var download: URL? { self == .android ? nil : URL(string: "https://github.com/Mozaix/Musiplex/releases/latest") }
 }
 
 /// Where the server shortcuts in the sidebar go, and when they show.
@@ -51,6 +75,11 @@ struct ServerIconShape: Shape {
             p.closeSubpath()
             p.addEllipse(in: CGRect(x: 4.6, y: 21.1, width: 3, height: 1.6))            // feet
             p.addEllipse(in: CGRect(x: 8.4, y: 21.1, width: 3, height: 1.6))
+        } else if kind == .windows {
+            p.addRoundedRect(in: CGRect(x: 1, y: 3, width: 13, height: 10), cornerSize: .init(width: 1.4, height: 1.4))   // a PC's screen
+            p.addRect(CGRect(x: 2.6, y: 4.6, width: 9.8, height: 6.8))
+            p.addRect(CGRect(x: 6.6, y: 13, width: 1.8, height: 3.5))                                                   // its stand
+            p.addRoundedRect(in: CGRect(x: 4, y: 16.5, width: 7, height: 1.6), cornerSize: .init(width: 0.8, height: 0.8))
         } else {
             p.addRoundedRect(in: CGRect(x: 3, y: 2, width: 10, height: 20), cornerSize: .init(width: 2, height: 2))
             p.addRect(CGRect(x: 4.6, y: 4.2, width: 6.8, height: 14))                    // screen
