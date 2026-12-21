@@ -468,10 +468,9 @@ def selftest() -> int:
     out = []
     log = HOME / "selftest.log"
     HOME.mkdir(parents=True, exist_ok=True)
-    real_print = print
 
-    def print(*a):                                          # noqa: A001 — no console in the .exe: kept in a file too
-        real_print(*a)
+    def show(*a):                                           # no console in the .exe: kept in a file too
+        print(*a, flush=True)
         with open(log, "a", encoding="utf-8") as f:
             f.write(" ".join(str(x) for x in a) + "\n")
     try:
@@ -482,14 +481,14 @@ def selftest() -> int:
         with urllib.request.urlopen(req, timeout=20) as r:
             ok = b"token" in r.read()
         https = listening(int(read_json(INFO)["https_port"]))
-        print("\n".join(out))
-        print("sign-in:", ok, "· HTTPS port answers:", https)
+        show("\n".join(out))
+        show("sign-in:", ok, "· HTTPS port answers:", https)
         return 0 if ok and https else 1
     except Exception as e:                                  # noqa: BLE001
-        print("\n".join(out))
-        print("selftest failed:", e)
+        show("\n".join(out))
+        show("selftest failed:", e)
         try:
-            print(LOG.read_text(errors="replace")[-3000:])
+            show(LOG.read_text(errors="replace")[-3000:])
         except OSError:
             pass
         return 1
