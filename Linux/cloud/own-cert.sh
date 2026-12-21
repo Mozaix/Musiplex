@@ -37,7 +37,12 @@ fi
 say "Installing acme.sh (gets certificates from Let's Encrypt)"
 acme="$(command -v acme.sh || true)"
 if [[ -z "$acme" ]]; then
-  if command -v pacman >/dev/null; then pacman -S --needed --noconfirm acme.sh >/dev/null
+  if command -v pacman >/dev/null; then
+    # Arch installs new packages only on an up-to-date system (an old package list asks the mirrors
+    # for files they no longer have): if that fails, bring the system up to date first.
+    pacman -S --needed --noconfirm acme.sh </dev/null >/dev/null 2>&1 || {
+      echo "Updating the system first (Arch and CachyOS need that before they install something new)…"
+      pacman -Syu --needed --noconfirm acme.sh </dev/null; }
   elif command -v apt-get >/dev/null; then apt-get install -y -qq acme.sh </dev/null >/dev/null
   elif command -v dnf >/dev/null; then dnf install -y -q acme.sh </dev/null >/dev/null
   fi
