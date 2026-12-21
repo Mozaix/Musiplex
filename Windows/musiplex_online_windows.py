@@ -502,6 +502,9 @@ VERSION = "?"
 
 def main():
     global VERSION
+    for stream in (sys.stdout, sys.stderr):    # a Windows console may not take "→" (none in the .exe)
+        if stream is not None and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     import musiplex_server
     VERSION = musiplex_server.VERSION
     if len(sys.argv) > 1 and sys.argv[1] == "--backend":
