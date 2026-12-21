@@ -1380,6 +1380,9 @@ struct NowPlayingView: View {
                     .accessibilityLabel(showLyrics ? "Hide lyrics" : "Show lyrics")
                     .padding(.trailing, 6)
                     Menu {
+                        if let track {                                  // 3.3.8
+                            PhoneAddToPlaylistMenu(ids: [track.id])
+                        }
                         PlayerMenuItems(state: state, track: track,
                                         send: { a, v, t in model.send(Command(action: a, value: v, text: t)) },
                                         radio: { if let track { model.startRadio(song: track.id) } },
@@ -1393,6 +1396,14 @@ struct NowPlayingView: View {
                     }
                     .accessibilityLabel("More")
                     .padding(.trailing, 6)
+                    if model.isOnline, let mac = model.devices.first(where: { $0.kind == "mac" }) {
+                        // Split (3.3.8): your Mac leaves, so it and this phone each play their own music.
+                        Button { model.splitFromMac() } label: {
+                            Image(systemName: "rectangle.split.2x1").font(.title2).foregroundStyle(.white)
+                        }
+                        .accessibilityLabel("Split from \(mac.name)")
+                        .padding(.trailing, 6)
+                    }
                     if let track {
                         if model.isDownloaded(track.id) {
                             Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(Theme.accent)

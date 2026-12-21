@@ -906,6 +906,12 @@ final class PhoneModel {
         }
     }
 
+    /// Split (3.3.8): your Mac leaves your online session, so it and this phone each play their own
+    /// music. The Mac joins again from its speaker button.
+    func splitFromMac() {
+        transmit(Message(type: "split"))
+    }
+
     /// Signs this device out of Musiplex Online and goes back to looking for your Mac.
     func signOut() {
         if let online, let onlineToken {
@@ -1200,9 +1206,9 @@ final class PhoneModel {
 
     @ObservationIgnored private var coverRun: Task<Void, Never>?
 
-    /// Keeps a cover on this device for every downloaded song and every song in your playlists, so
-    /// they show with no connection and after the app is closed. Downloaded songs use the cover in
-    /// their file; others are fetched once, on Wi‑Fi.
+    /// Keeps a cover on this device for every downloaded song, so it shows with no connection and
+    /// after the app is closed: the cover in the song's file, fetched only if the file has none
+    /// (3.3.8: no more fetching covers for songs that aren't downloaded; the ones you see are kept).
     func keepCoversOffline() {
         guard coverRun == nil else { return }
         let ids = Array(Set(downloads.ids + rawCatalog.playlists.filter { $0.subtitle?.hasPrefix("auto") != true }.flatMap(\.trackIDs)))
@@ -1213,8 +1219,7 @@ final class PhoneModel {
             }.value
             for id in missing {
                 guard let self, !Task.isCancelled else { break }
-                let online = self.link == .wifi && LyricsStore.shared.onWiFi
-                guard online || self.isDownloaded(id) else { continue }
+                guard self.isDownloaded(id) else { continue }
                 _ = await ArtCache.shared.image(id)
             }
             self?.coverRun = nil

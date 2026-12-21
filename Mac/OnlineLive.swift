@@ -1,0 +1,280 @@
+import Foundation
+import Observation
+
+/// Your other devices' music through Musiplex Online (3.3.8). While this Mac is signed in, it keeps
+/// a live link to your online server and is listed under Play on, on standby: it never takes the
+/// sound by itself. What your phone plays shows in a strip above the player bar; click it and the
+/// player bar shows that song, with a choice of where it plays (this Mac or your phone). Split
+/// leaves, so the Mac and your phone each play their own music again, until you join again.
+@MainActor @Observable
+final class OnlineLive {
+    struct Song: Equatable { let id, title, artist, album, ext: String; let duration: Double }
+
+    private(set) var state: SessionState?
+    private(set) var devices: [DeviceInfo] = []
+    /// The server lists this Mac under Play on (servers from 3.3.8; older ones only show the song).
+    private(set) var canPlay = false
+    /// The player bar shows this session instead of the Mac's own (the strip was clicked, or it plays here).
+    var attached = false
+    /// Split from your other devices: no live link until you join again.
+    private(set) var split = UserDefaults.standard.bool(forKey: "onlineSplit") {
+        didSet { UserDefaults.standard.set(split, forKey: "onlineSplit") }
+    }
+    /// Plays the session's songs on this Mac when it's picked (your own copy of the song when it's
+    /// in your library, else streamed from the server).
+    let player: SessionController
+    /// Your own copy of a song (its ID in this Mac's library), found by title and artist.
+    @ObservationIgnored var localID: (Song) -> String? = { _ in nil }
+    @ObservationIgnored var localFile: (String) -> URL? = { _ in nil }
+    /// The song's cover from this Mac's library, when it's yours (nothing downloaded).
+    var localArtID: String? { nowPlaying.flatMap { localID($0.song) } }
+    /// This Mac just became the speaker: the Mac's own music pauses.
+    @ObservationIgnored var onAudible: () -> Void = {}
+
+    @ObservationIgnored private var position: Double = 0
+    @ObservationIgnored private var positionAt = Date()
+    @ObservationIgnored private var songs: [String: Song] = [:]
+    private(set) var address: String?
+    @ObservationIgnored private var token: String?
+    @ObservationIgnored private var account: OnlineAccount?
+    @ObservationIgnored private var task: URLSessionWebSocketTask?
+    @ObservationIgnored private var loop: Task<Void, Never>?
+    @ObservationIgnored private var seq = 0
+    let deviceID: String
+
+    init() {
+        let id = UserDefaults.standard.string(forKey: "onlinePanelID") ?? "mac-" + UUID().uuidString
+        UserDefaults.standard.set(id, forKey: "onlinePanelID")
+        deviceID = id
+        player = SessionController(device: id)
+        player.follow(SessionState(activeDevice: ""))
+        player.resolveURL = { [unowned self] id in
+            guard let song = songs[id] else { return nil }
+            return localID(song).flatMap(localFile) ?? fileURL(song)
+        }
+        player.durationOf = { [unowned self] id in songs[id]?.duration ?? 0 }
+    }
+
+    /// The song another device is playing (or paused on) through Musiplex Online, with where.
+    var nowPlaying: (song: Song, device: String)? {
+        guard let state, let id = state.currentID, let song = songs[id] else { return nil }
+        if state.activeDevice == deviceID { return (song, "this Mac") }
+        guard let speaker = devices.first(where: { $0.id == state.activeDevice }) else { return nil }
+        return (song, speaker.name)
+    }
+
+    var isPlaying: Bool { state?.isPlaying ?? false }
+    var isAudibleHere: Bool { state?.activeDevice == deviceID }
+    /// The other devices the music can move to.
+    var others: [DeviceInfo] { devices.filter { $0.id != deviceID } }
+
+    var livePosition: Double {
+        if isAudibleHere { return player.livePosition }
+        guard isPlaying else { return position }
+        return position + Date().timeIntervalSince(positionAt) * (state?.rate ?? 1)
+    }
+
+    var artURL: URL? {
+        guard let id = state?.currentID else { return nil }
+        return url("/art/" + id)
+    }
+
+    /// Keeps the link up while signed in (again after sleep, a dropped connection or a server switch).
+    func connect(_ account: OnlineAccount?, token: String?) {
+        guard account != self.account || token != self.token || (loop == nil && !split) else { return }
+        stop()
+        self.account = account
+        self.token = token
+        start()
+    }
+
+    func disconnect() {
+        stop()
+        account = nil
+        token = nil
+    }
+
+    /// Split: this Mac leaves, so it and your phone each play their own music.
+    func leave() {
+        split = true
+        stop()
+    }
+
+    /// Join your other devices again after a split.
+    func join() {
+        split = false
+        start()
+    }
+
+    /// play / pause / toggle / next / prev / seek / device, for the whole session.
+    func send(_ action: String, value: Double? = nil, text: String? = nil) {
+        if action == "toggle", var s = state {          // shows at once; the server's answer follows
+            position = livePosition
+            positionAt = Date()
+            s.isPlaying.toggle()
+            state = s
+        }
+        transmit(Message(type: "command", command: Command(action: action, value: value, text: text)))
+    }
+
+    /// The session's volume (shows at once; sent at most every 0.15 s while dragging).
+    func setVolume(_ v: Double) {
+        guard var s = state else { return }
+        s.volume = v
+        state = s
+        if isAudibleHere { player.follow(s) }
+        volumeSend?.cancel()
+        volumeSend = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            self?.send("volume", value: v)
+        }
+    }
+    @ObservationIgnored private var volumeSend: Task<Void, Never>?
+
+    /// Play it here, or on one of your other devices.
+    func play(on device: String) { send("device", text: device) }
+
+    /// The Mac's own music just started: the session pauses if it was playing here, and the player
+    /// bar goes back to the Mac's own music.
+    func localStarted() {
+        if isAudibleHere, isPlaying { send("pause") }
+        if attached { attached = false }
+    }
+
+    private func start() {
+        guard loop == nil, !split, account != nil, token != nil else { return }
+        loop = Task { [weak self] in
+            var wait: Double = 3
+            while !Task.isCancelled {
+                guard let self else { return }
+                if await self.runOnce() { wait = 3 } else { wait = min(wait * 2, 60) }
+                self.clear()
+                if self.split { return }
+                try? await Task.sleep(for: .seconds(wait))
+            }
+        }
+    }
+
+    private func stop() {
+        loop?.cancel()
+        loop = nil
+        task?.cancel(with: .goingAway, reason: nil)
+        task = nil
+        address = nil
+        clear()
+    }
+
+    private func clear() {
+        state = nil
+        devices = []
+        canPlay = false
+        attached = false
+        player.follow(SessionState(activeDevice: ""))     // stops anything playing here
+    }
+
+    private func transmit(_ message: Message) {
+        guard let task, let data = try? JSONEncoder().encode(message), let text = String(data: data, encoding: .utf8) else { return }
+        seq += 1
+        task.send(.string(text)) { _ in }
+    }
+
+    private func url(_ path: String) -> URL? {
+        guard let address, let token,
+              var c = URLComponents(string: address + (path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path)) else { return nil }
+        c.queryItems = [URLQueryItem(name: "t", value: token)]
+        return c.url
+    }
+
+    private func fileURL(_ song: Song) -> URL? { url("/file/\(song.id).\(song.ext.isEmpty ? "m4a" : song.ext)") }
+
+    /// One connection, until it ends. True if it got in (so the next try comes soon).
+    private func runOnce() async -> Bool {
+        guard let account, let token, let at = await OnlineAccount.reachable(account),
+              let url = URL(string: at.replacingOccurrences(of: "https://", with: "wss://")
+                  .replacingOccurrences(of: "http://", with: "ws://") + "/ws") else { return false }
+        address = at
+        let task = URLSession.shared.webSocketTask(with: url)
+        task.maximumMessageSize = 16 << 20
+        self.task = task
+        task.resume()
+        // A panel first (older servers: never the speaker), then standby (newer: listed under Play on).
+        transmit(Message(type: "hello", token: token, name: Host.current().localizedName ?? "Mac", deviceID: deviceID, kind: "panel"))
+        var welcomed = false
+        while !Task.isCancelled {
+            guard let incoming = try? await task.receive() else { break }
+            let raw: Data
+            switch incoming {
+            case .string(let s): raw = Data(s.utf8)
+            case .data(let d): raw = d
+            @unknown default: continue
+            }
+            guard let m = try? JSONDecoder().decode(Message.self, from: raw) else { continue }
+            switch m.type {
+            case "welcome":
+                welcomed = true
+                if let d = m.devices { devices = d }
+                await loadSongs()
+                if let s = m.state { take(s) }
+                transmit(Message(type: "standby"))
+            case "standby":
+                canPlay = true
+            case "state", "promoted":
+                if let id = m.state?.currentID, songs[id] == nil { await loadSongs() }
+                if let s = m.state { take(s) }
+            case "tick":
+                position = m.position ?? position
+                positionAt = Date()
+                if let playing = m.isPlaying, var s = state, s.isPlaying != playing { s.isPlaying = playing; state = s }
+                if isAudibleHere { player.tick(position: m.position ?? 0, isPlaying: m.isPlaying ?? false) }
+            case "devices":
+                devices = m.devices ?? []
+            case "library":
+                await loadSongs()
+            case "split":
+                leave()                                  // your phone split from this Mac
+                return true
+            case "denied":
+                task.cancel(with: .normalClosure, reason: nil)
+                if self.task === task { self.task = nil }
+                return false
+            default:
+                break
+            }
+        }
+        task.cancel(with: .goingAway, reason: nil)
+        if self.task === task { self.task = nil }
+        return welcomed
+    }
+
+    private func take(_ s: SessionState) {
+        let wasHere = isAudibleHere
+        state = s
+        position = s.position
+        positionAt = Date()
+        if s.activeDevice == deviceID {
+            player.follow(s)
+            if !wasHere {
+                attached = true
+                onAudible()
+            }
+        } else if player.core.loadedID != nil {
+            player.follow(SessionState(activeDevice: ""))
+        }
+    }
+
+    /// Titles and artists of the songs on your online server, to show what's playing.
+    private func loadSongs() async {
+        guard let url = url("/catalog"), let (data, _) = try? await URLSession.shared.data(from: url),
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let tracks = json["tracks"] as? [[String: Any]] else { return }
+        var out: [String: Song] = [:]
+        for t in tracks {
+            guard let id = t["id"] as? String else { continue }
+            out[id] = Song(id: id, title: t["title"] as? String ?? "Unknown", artist: t["artist"] as? String ?? "",
+                           album: t["album"] as? String ?? "", ext: t["ext"] as? String ?? "m4a",
+                           duration: (t["duration"] as? NSNumber)?.doubleValue ?? 0)
+        }
+        songs = out
+    }
+}

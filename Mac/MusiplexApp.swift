@@ -121,6 +121,7 @@ final class AppModel {
             if let a = session.state.autoplay { UserDefaults.standard.set(a, forKey: "autoplay") }
             self?.publishJam()
             self?.lastfm.observe(library.track(session.state.currentID), playing: session.state.isPlaying)
+            if session.state.isPlaying { self?.online.live.localStarted() }   // one sound at a time
         }
         server.http.onJamAdd = { id in session.perform(Command(action: "enqueue", ids: [id])) }
         server.http.onBlendExport = { [weak self] in self?.blendExport() ?? Data() }
@@ -194,6 +195,15 @@ final class AppModel {
             self.online.songs = { [weak self] in self?.library.onlineSongs() ?? [] }
             self.online.playlists = { [weak self] in self?.library.onlinePlaylists() ?? [] }
             self.online.applyChanges = { [weak self] in self?.library.applyOnline($0) ?? 0 }
+            // Your phone's music on this Mac (3.3.8): your own copy of a song when it's here.
+            self.online.live.localID = { [weak self] song in
+                let title = song.title.lowercased(), artist = song.artist.lowercased()
+                return self?.library.tracks.first { $0.title.lowercased() == title && $0.artist.lowercased() == artist }?.id
+            }
+            self.online.live.localFile = { [weak self] id in self?.library.url(for: id) }
+            self.online.live.onAudible = { [weak self] in
+                if self?.session.state.isPlaying == true { self?.session.perform(Command(action: "pause")) }
+            }
             self.online.start()
             // Workload: this Mac keeps tasks (and checks Toddle) when it's the hub; Workload on
             // this Mac asks /local/workload where to sync. Refreshed as the link changes.

@@ -1256,7 +1256,9 @@ class Server:
         path = self.library.art_dir / f"{tid}.jpg"
         if not path.exists():
             return web.Response(status=404)
-        return web.FileResponse(path, headers={"Content-Type": "image/jpeg"})
+        # Kept on the device (3.3.8): a cover is fetched once, not again every time it's shown.
+        return web.FileResponse(path, headers={"Content-Type": "image/jpeg",
+                                               "Cache-Control": "private, max-age=31536000, immutable"})
 
     async def file(self, request):
         if not self.authorized(request):
@@ -2138,10 +2140,12 @@ class Server:
         """A device went away. If it was playing the music, or it left the network (you walked
         out with your phone), pause: nothing should keep playing by itself."""
         self.broadcast({"type": "devices", "devices": self.devices()})
+        if client.get("kind") in PANEL_KINDS:
+            return              # a Mac or mini player that only watches (3.3.8): never pauses anything
         s = self.session.state
         speaker = s["activeDevice"] == client["deviceID"]
         if speaker:
-            others = self.phones()
+            others = sorted(self.phones(), key=lambda c: bool(c.get("standby")))   # a phone before a Mac on standby
             if others:
                 s["activeDevice"] = others[0]["deviceID"]
         if (speaker or lost) and s["isPlaying"]:
@@ -2165,8 +2169,10 @@ class Server:
                     asyncio.ensure_future(other.close())
             client.update(authed=True, deviceID=device, name=m.get("name") or "iPhone", kind=m.get("kind") or "iphone")
             s = self.session.state
-            if client["kind"] not in PANEL_KINDS and s["activeDevice"] not in {c["deviceID"] for c in self.phones()}:
-                s["activeDevice"] = device          # no speakers here: a device plays the sound
+            speakers = {c["deviceID"]: c for c in self.phones()}
+            idle_mac = s["activeDevice"] in speakers and speakers[s["activeDevice"]].get("standby") and not s["isPlaying"]
+            if client["kind"] not in PANEL_KINDS and (s["activeDevice"] not in speakers or idle_mac):
+                s["activeDevice"] = device          # no speakers here (or only a Mac on standby, silent): this device plays
             hosts = [] if self.cloud else [h for h in [self.tailscale_ip()] if h]
             await self.send(ws, {"type": "welcome", "token": self.token, "name": self.name, "noSpeaker": True,
                                  "state": self.session.snapshot(), "devices": self.devices(), "hosts": hosts})
@@ -2176,6 +2182,19 @@ class Server:
         if not client["authed"]:
             return
         source = m.get("source") or client["name"]
+        if kind == "standby":
+            # A Mac signed in to Musiplex Online (3.3.8): listed under Play on, but it only plays the
+            # sound when someone picks it. Answered, so the Mac knows this server can do it.
+            client.update(kind="mac", standby=True)
+            await self.send(ws, {"type": "standby"})
+            self.broadcast({"type": "devices", "devices": self.devices()})
+            return
+        if kind == "split":
+            # Split (3.3.8): the Macs on standby leave, so this device and the Mac each play their own music.
+            for other, c in list(self.clients.items()):
+                if other is not ws and c.get("standby"):
+                    await self.send(other, {"type": "split", "name": client["name"]})
+            return
         if kind == "command":
             seq = m.get("seq")
             if seq is not None:

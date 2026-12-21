@@ -416,7 +416,9 @@ final class SessionController {
     private func sync(position: Double) {
         anchorPos = position
         anchorAt = Date()
-        core.volume = isAudibleHere ? 1 : 0
+        // The session's volume, so the Mac's slider sets it on the phone that's playing too (3.3.8),
+        // like the Android app. Under the phone's own volume, which no app can change.
+        core.volume = isAudibleHere ? Float(min(max(state.volume, 0), 1)) : 0
         defer { onApplied?() }
         guard let id = state.currentID, let url = resolveURL(id) else {
             core.unload()

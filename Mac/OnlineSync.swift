@@ -27,6 +27,8 @@ final class OnlineSync {
     @ObservationIgnored var applyChanges: ([[String: Any]]) -> Int = { _ in 0 }
     /// Settings › Your Devices: your servers and devices, and which are on.
     private(set) var devices: [DeviceStatus] = []
+    /// What your other devices are playing through Musiplex Online, shown above the player bar.
+    let live = OnlineLive()
     @ObservationIgnored private var heartbeat: Timer?
     /// This Mac, to the server (so it knows what this Mac sent last time).
     @ObservationIgnored private let computer: String = {
@@ -47,6 +49,7 @@ final class OnlineSync {
 
     func start() {
         guard timer == nil else { return }
+        live.connect(account, token: token)
         timer = Timer.scheduledTimer(withTimeInterval: 1800, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.keepSending, self.account != nil, !self.running else { return }
@@ -89,6 +92,7 @@ final class OnlineSync {
             self.account = account
             OnlineAccount.save(account)
             status = ""
+            live.connect(account, token: key)
             Task { await refreshDevices() }
             if keepSending { Task { await send() } }
             return nil
@@ -102,6 +106,7 @@ final class OnlineSync {
         OnlineKey.write(nil)
         account = nil
         OnlineAccount.save(nil)
+        live.disconnect()
         status = ""
         devices = []
     }
