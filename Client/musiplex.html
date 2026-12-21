@@ -1264,7 +1264,33 @@ function soundMeters() {
 
 // Native lock-screen player, widgets and notification (Android).
 let npAt = 0;
+// Windows, Linux and browsers (3.3.8): the song, cover and play/pause/next/previous on the lock screen,
+// media keys, the Windows media overlay and the Linux desktop's player controls (Media Session).
+let msKey = "";
+function pushMediaSession() {
+  const ms = navigator.mediaSession;
+  if (!ms || (bridge && ANDROID) || PANEL || typeof MediaMetadata === "undefined") return;
+  if (!pushMediaSession.ready) {
+    pushMediaSession.ready = true;
+    const on = (a, f) => { try { ms.setActionHandler(a, f); } catch {} };
+    on("play", () => window.remote("toggle"));
+    on("pause", () => window.remote("toggle"));
+    on("nexttrack", () => window.remote("next"));
+    on("previoustrack", () => window.remote("prev"));
+    on("seekto", d => window.remote("seek", d.seekTime));
+  }
+  const id = cur(), t = id && byId[id];
+  const key = t ? `${id}|${t.title}` : "";
+  if (key !== msKey) {
+    msKey = key;
+    const art = t ? artURL(id) : "";
+    ms.metadata = t ? new MediaMetadata({ title: t.title || "", artist: t.artist || "", album: t.album || "", artwork: art ? [{ src: art, sizes: "512x512" }] : [] }) : null;
+  }
+  ms.playbackState = !t ? "none" : state && state.isPlaying ? "playing" : "paused";
+  try { if (t && t.duration && ms.setPositionState) ms.setPositionState({ duration: t.duration, position: Math.min(position(), t.duration), playbackRate: (state && state.rate) || 1 }); } catch {}
+}
 function pushNowPlaying(force) {
+  pushMediaSession();
   if (!bridge || PANEL) return;
   if (!force && Date.now() - npAt < 4000) return;
   npAt = Date.now();
@@ -1530,9 +1556,18 @@ function blendSheet() {
 const quality = t => { const k = t.duration > 0 ? Math.round(t.size * 8 / t.duration / 1000) : 0, x = (t.ext || "").toUpperCase(), kind = x === "M4A" ? (k > 500 ? "ALAC" : "AAC") : x; return ["FLAC", "ALAC", "WAV", "AIF", "AIFF"].includes(kind) ? `${kind} · Lossless` : k ? `${kind} · ${k} kbps` : kind; };
 const sleepText = () => state.sleepAt < 0 ? "Sleep: end of song" : `Sleep: ${Math.max(0, Math.ceil((state.sleepAt - Date.now() / 1000) / 60))} min`;
 // The player's ⋯ menu: song radio, sleep timer, speed, visualizer, share, Listen Together.
+// Add to Playlist from the player (3.3.8): a new playlist, or one you made.
+function playlistPicker(ids, x, y) {
+  const items = myLists().slice(0, 20).map(p => ({ icon: "plus", label: p.name, fn: () => { addTo(p.id, ids); toast(`Added to ${p.name}`); } }));
+  items.push({ icon: "plus", label: "New Playlist…", fn: async () => { const n = await ask("New playlist", "New Playlist"); if (n) newPlaylist(n, ids); } });
+  showMenu(items, "Add to Playlist", x, y);
+}
 function moreMenu(x, y) {
   const t = byId[cur()];
+  // A Mac on standby in your online session (3.3.8): Split makes it leave, so each plays its own music.
+  const mac = isOnline(wsHost) && devices.find(d => d.kind === "mac" && d.id !== "mac");
   showMenu([
+    ...(t && linked() ? [{ icon: "plus", label: "Add to Playlist…", fn: () => setTimeout(() => playlistPicker([t.id], x, y), 50) }] : []),
     ...(t ? [{ icon: "sparkles", label: "Start Song Radio", fn: () => command("radio", { text: "song:" + t.id }) },
              { icon: "mic", label: "Artist Radio", fn: () => command("radio", { text: "artist:" + t.artist }) }] : []),
     { icon: "clock", label: state && state.sleepAt ? sleepText() : "Sleep Timer…", fn: () => setTimeout(() => showMenu([15, 30, 45, 60, 90].map(m => ({ icon: "clock", label: `${m} minutes`, fn: () => command("sleep", { value: m }) }))
@@ -1542,6 +1577,7 @@ function moreMenu(x, y) {
     { sep: true },
     ...(t ? [{ icon: "link", label: "Share Song Card…", fn: () => shareCard(t) }] : []),
     ...(linked() ? [{ icon: "head", label: state && state.jam ? "Listening Together…" : "Listen Together…", fn: togetherSheet }] : []),
+    ...(mac ? [{ sep: true }, { icon: "laptop", label: `Split from ${mac.name}`, fn: () => { send({ type: "split" }); toast(`${mac.name} and this ${myWord} each play their own music now`); } }] : []),
   ], t ? t.title : "Player", x, y);
 }
 function togetherSheet() {
@@ -2108,13 +2144,19 @@ function onlineAddress(typed) {
   if (/^[\d.]+(:\d+)?$/.test(name) || /^\[?[0-9a-f:]+\]?$/i.test(name) || /\.local$/i.test(name) || !/[a-z]/i.test(name) || !name.includes(".")) return "";
   try { return new URL("https://" + name).origin; } catch { return ""; }
 }
+// A backup server's usual address (3.3.8): the same name on port 8444, for signing in on a device
+// that hasn't seen the account's servers yet while its main server is off.
+const backupGuess = origin => /^https:\/\/[^/:]+$/.test(origin) ? [origin + ":8444"] : [];
 function onlineFetch(origin, path, body, method, tried) {
   return fetch((tried ? tried[tried.length - 1] : origin) + path, body === undefined && method !== "POST" ? { cache: "no-store" } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) })
     .catch(e => {
       // Can't reach it at all (not an error answer): try the account's other server, if it has one.
-      const others = (alts[origin] || []).filter(x => !(tried || []).includes(x));
+      const others = [...(alts[origin] || []), ...backupGuess(origin)].filter((x, i, a) => x !== origin && a.indexOf(x) === i && !(tried || []).includes(x));
       if (!others.length) throw e;
-      return onlineFetch(origin, path, body, method, [...(tried || []), others[0]]).then(j => ({ ok: true, json: async () => j, status: 200, _done: true }));
+      return onlineFetch(origin, path, body, method, [...(tried || []), others[0]]).then(j => {
+        if (!(alts[origin] || []).includes(others[0])) { alts[origin] = [...(alts[origin] || []), others[0]]; store.set("alts", alts); }
+        return { ok: true, json: async () => j, status: 200, _done: true };
+      });
     })
     .then(async r => { if (r._done) return r.json(); let j = {}; try { j = await r.json(); } catch {} if (!r.ok) throw new Error(j.error || (r.status === 401 ? "Signed out" : `The server answered ${r.status}`)); return j; });
 }
