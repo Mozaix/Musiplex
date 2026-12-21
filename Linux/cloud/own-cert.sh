@@ -58,7 +58,7 @@ if [[ -n "$test" ]]; then
   say "Dry run: asking Let's Encrypt's TEST server for a certificate for $domain"
   t="$(mktemp -d)"
   trap 'rm -rf "$t"' EXIT
-  "$acme" --home "$t" --issue --server letsencrypt_test --dns dns_duckdns -d "$domain" --keylength ec-256 ||
+  "$acme" --home "$t" --issue --server letsencrypt_test --dns dns_duckdns -d "$domain" --keylength ec-384 ||
     die "The test didn't get a certificate (see the lines above). Nothing was changed."
   echo
   echo "It works: Let's Encrypt checked DuckDNS and gave a (test) certificate. Nothing on this server"
@@ -68,7 +68,7 @@ fi
 
 say "Asking Let's Encrypt for a certificate for $domain (a minute or two)"
 rc=0
-"$acme" --home "$home" --issue --server letsencrypt --dns dns_duckdns -d "$domain" --keylength ec-256 || rc=$?
+"$acme" --home "$home" --issue --server letsencrypt --dns dns_duckdns -d "$domain" --keylength ec-384 || rc=$?
 case "$rc" in
   0) echo "Got it." ;;
   2) echo "This server already has a certificate that's still good." ;;
