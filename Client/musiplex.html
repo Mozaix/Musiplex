@@ -2122,7 +2122,17 @@ function onlineFetch(origin, path, body, method, tried) {
 // server, which checks the Google account; the one-time code that comes back only works with the
 // secret kept here (PKCE), so nobody else can use it.
 const googleHere = () => ONLINE_PAGE || !!(bridge && bridge.openUrl);
-const myDevice = () => ANDROID ? deviceName : (navigator.userAgent.match(/\((?:Windows|Macintosh|X11|Linux|iPhone|iPad)[^;)]*/) || ["A browser"])[0].replace("(", "");
+// What this device is called in Your Devices: the computer's own name in the desktop apps, else
+// "iPhone", "Mac", "Windows PC", "Linux computer" (3.3.7: no more "X11" or "Windows NT 10.0").
+const myDevice = () => {
+  if (ANDROID || (local && !PANEL && deviceName !== "This computer")) return deviceName;
+  const ua = navigator.userAgent;
+  const os = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android" : /Windows/.test(ua) ? "Windows PC"
+    : /Macintosh/.test(ua) ? "Mac" : /X11|Linux|CrOS/.test(ua) ? "Linux computer" : "";
+  if (local) return os || "This computer";
+  const app = /Edg\//.test(ua) ? "Edge" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "";
+  return app && os ? `${app} on ${os.replace(" computer", "").replace(" PC", "")}` : os || app || "A browser";
+};
 const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 async function googleStart(origin, invite, link) {
   if (!(window.crypto && crypto.subtle)) throw new Error("This browser can't do Google sign-in. Use your password.");

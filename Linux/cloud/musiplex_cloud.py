@@ -148,6 +148,19 @@ def folder_size(path: Path) -> int:
 
 # ---------------------------------------------------------------- accounts file
 
+
+def readable_device(name: str) -> tuple[str, str | None]:
+    """Before 3.3.7 a browser, or the Linux and Windows apps, named itself from its user-agent
+    string ("X11", "Windows NT 10.0", "Macintosh"): answers a name people read, and its kind."""
+    n = name.strip()
+    if n == "X11" or n.startswith("X11;") or n.startswith("Linux"):
+        return "Linux computer", "linux"
+    if n.startswith("Windows NT") or n == "Windows":
+        return "Windows PC", "windows"
+    if n == "Macintosh":
+        return "Mac", "mac"
+    return name, None
+
 class Accounts:
     """accounts.json: people, signed-in devices (only a fingerprint of each key) and invites."""
 
@@ -530,7 +543,7 @@ class Cloud:
         user = self.accounts.users[name]
         b = self.backend(name)
         used = await asyncio.get_running_loop().run_in_executor(None, b.used)
-        devices = [{"device": x["device"], "seen": x.get("seen"), "here": k == key}
+        devices = [{"device": readable_device(x["device"])[0], "seen": x.get("seen"), "here": k == key}
                    for k, x in self.accounts.db["sessions"].items() if x["user"] == name]
         free = shutil.disk_usage(self.accounts.data).free
         return web.json_response({"user": name, "owner": bool(user.get("owner")), "quota": user.get("quota"),
@@ -557,10 +570,10 @@ class Cloud:
                 continue
             last = max(self.seen_at.get(k, 0), x.get("seen", 0))
             on = bool(self.sockets.get(k)) or now() - self.seen_at.get(k, 0) < ONLINE_WINDOW
-            label = x.get("device") or "A device"
+            label, guessed = readable_device(x.get("device") or "A device")
             d = found.get(label.lower())
             if d is None:
-                found[label.lower()] = {"name": label, "kind": x.get("kind"), "online": on, "seen": last, "here": k == key}
+                found[label.lower()] = {"name": label, "kind": x.get("kind") or guessed, "online": on, "seen": last, "here": k == key}
             else:
                 d["online"] = d["online"] or on
                 d["seen"] = max(d["seen"], last)
