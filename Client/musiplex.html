@@ -1802,7 +1802,7 @@ function crossfadePills(container) {
   [0, 2, 4, 6, 8, 12].forEach(v => { const b = h(`<button class="${(state && state.crossfade || 0) === v ? "on" : ""}">${v ? v + "s" : "Off"}</button>`); b.onclick = () => { command("crossfade", { value: v }); setTimeout(render, 300); }; p.appendChild(b); });
   container.appendChild(p);
 }
-const APP_VERSION = "3.3.6";
+const APP_VERSION = "3.3.7";
 function appVersion() { try { if (bridge && bridge.appVersion) return bridge.appVersion(); } catch {} return APP_VERSION; }
 function viewSettings(c) {
   if (!wide()) backButton(c, "Back");
