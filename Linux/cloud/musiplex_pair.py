@@ -190,9 +190,16 @@ def find_cert(domain: str) -> tuple[str, str] | None:
     if os.environ.get("MUSIPLEX_CERT_DIR"):
         d = Path(os.environ["MUSIPLEX_CERT_DIR"])
         places.append((d / "cert.pem", d / "key.pem"))
-    share = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
-    for d in sorted(glob.glob(str(share / "caddy" / "certificates" / "*" / domain))):
-        places.append((Path(d) / f"{domain}.crt", Path(d) / f"{domain}.key"))
+    # Where Caddy keeps its data: $XDG_DATA_HOME/caddy, else ~/.local/share/caddy on Linux but
+    # ~/caddy on Android (Termux) (3.3.7: before, an Android main server never found its certificate,
+    # so its backup could never serve).
+    roots = []
+    if os.environ.get("XDG_DATA_HOME"):
+        roots.append(Path(os.environ["XDG_DATA_HOME"]) / "caddy")
+    roots += [Path.home() / ".local" / "share" / "caddy", Path.home() / "caddy"]
+    for root in roots:
+        for d in sorted(glob.glob(str(root / "certificates" / "*" / domain))):
+            places.append((Path(d) / f"{domain}.crt", Path(d) / f"{domain}.key"))
     for cert, key in places:
         try:
             return cert.read_text(), key.read_text()
