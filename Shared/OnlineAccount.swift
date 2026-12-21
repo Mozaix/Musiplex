@@ -28,6 +28,12 @@ struct OnlineAccount: Codable, Equatable {
     static func save(_ account: OnlineAccount?) {
         if let account, let data = try? JSONEncoder().encode(account) {
             UserDefaults.standard.set(data, forKey: "online")
+            // Kept after signing out, so signing in again can find the backup when the main one is off (3.3.7).
+            if let servers = account.servers, servers.count > 1 {
+                var known = UserDefaults.standard.dictionary(forKey: "onlineServers") as? [String: [String]] ?? [:]
+                known[account.origin] = servers
+                UserDefaults.standard.set(known, forKey: "onlineServers")
+            }
         } else {
             UserDefaults.standard.removeObject(forKey: "online")
         }
@@ -46,9 +52,35 @@ struct OnlineAccount: Codable, Equatable {
         return "\(scheme)://\(host)\(url.port.map { ":\($0)" } ?? "")"
     }
 
+    /// Where this server may also be when the typed address doesn't answer (its main server is off):
+    /// the addresses it listed the last time this device was signed in, then the backup's usual
+    /// port (8444) on the same name.
+    static func alternatives(_ origin: String) -> [String] {
+        var list = (UserDefaults.standard.dictionary(forKey: "onlineServers") as? [String: [String]])?[origin] ?? []
+        if let url = URL(string: origin), url.scheme == "https", url.port == nil, let host = url.host {
+            list.append("https://\(host):8444")
+        }
+        var seen: Set<String> = [origin]
+        return list.filter { seen.insert($0).inserted }
+    }
+
+    /// The typed address if it answers, else the first of its alternatives that does, else the
+    /// typed address (so the error names what was typed).
+    static func answering(_ origin: String) async -> String {
+        await reachable(OnlineAccount(origin: origin, user: "", owner: false, servers: alternatives(origin))) ?? origin
+    }
+
+    /// An account for the typed address that was signed in at `at` (its backup when that isn't the
+    /// typed one), so the apps use the backup now and the main server again once it's back.
+    private static func account(_ origin: String, at: String, user: String, owner: Bool) -> OnlineAccount {
+        OnlineAccount(origin: origin, user: user, owner: owner, servers: at == origin ? nil : [origin, at])
+    }
+
     /// Sign in (or, with an invite code, make an account). Answers the key, or an error to show.
+    /// When the typed address doesn't answer, signs in at its backup.
     static func signIn(origin: String, user: String, password: String, invite: String?, device: String) async -> Result<(String, OnlineAccount), OnlineError> {
-        guard let url = URL(string: origin + (invite == nil ? "/account/login" : "/account/signup")) else { return .failure(OnlineError("That address doesn't look right.")) }
+        let at = await answering(origin)
+        guard let url = URL(string: at + (invite == nil ? "/account/login" : "/account/signup")) else { return .failure(OnlineError("That address doesn't look right.")) }
         var request = URLRequest(url: url, timeoutInterval: 20)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -61,7 +93,7 @@ struct OnlineAccount: Codable, Equatable {
             guard (response as? HTTPURLResponse)?.statusCode == 200, let token = json["token"] as? String else {
                 return .failure(OnlineError(json["error"] as? String ?? "That didn't work (the server answered \((response as? HTTPURLResponse)?.statusCode ?? 0))."))
             }
-            return .success((token, OnlineAccount(origin: origin, user: json["user"] as? String ?? user, owner: json["owner"] as? Bool ?? false)))
+            return .success((token, account(origin, at: at, user: json["user"] as? String ?? user, owner: json["owner"] as? Bool ?? false)))
         } catch {
             return .failure(OnlineError("Couldn't reach \(origin.replacingOccurrences(of: "https://", with: "")). Check the address and your internet."))
         }
@@ -99,7 +131,8 @@ struct OnlineAccount: Codable, Equatable {
 
     /// Does this server offer Continue with Google?
     static func googleOn(origin: String) async -> Bool {
-        guard let url = URL(string: origin + "/account/options"),
+        let at = await answering(origin)
+        guard let url = URL(string: at + "/account/options"),
               let (data, _) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 8)),
               let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
         return json["google"] as? Bool ?? false
@@ -117,7 +150,8 @@ struct OnlineAccount: Codable, Equatable {
         let verifier = base64url(Data(bytes))
         var body: [String: Any] = ["app": "apple", "cc": base64url(Data(SHA256.hash(data: Data(verifier.utf8)))), "device": device]
         if let invite, !invite.isEmpty { body["invite"] = invite }
-        let begun = await post(origin, "/account/google/begin", body)
+        let at = await answering(origin)
+        let begun = await post(at, "/account/google/begin", body)
         guard case .success(let json) = begun, let start = (json["url"] as? String).flatMap(URL.init(string:)) else {
             if case .failure(let e) = begun { return .failure(e) }
             return .failure(OnlineError("This server's Google sign-in isn't set up right."))
@@ -132,12 +166,12 @@ struct OnlineAccount: Codable, Equatable {
         let items = URLComponents(url: back, resolvingAgainstBaseURL: false)?.queryItems ?? []
         if let error = items.first(where: { $0.name == "error" })?.value { return .failure(OnlineError(error)) }
         guard let code = items.first(where: { $0.name == "code" })?.value else { return .failure(OnlineError("Google sign-in didn't finish. Try again.")) }
-        switch await post(origin, "/account/exchange", ["code": code, "verifier": verifier]) {
+        switch await post(at, "/account/exchange", ["code": code, "verifier": verifier]) {
         case .failure(let e):
             return .failure(e)
         case .success(let json):
             guard let token = json["token"] as? String, let user = json["user"] as? String else { return .failure(OnlineError("Try again.")) }
-            return .success((token, OnlineAccount(origin: origin, user: user, owner: json["owner"] as? Bool ?? false)))
+            return .success((token, account(origin, at: at, user: user, owner: json["owner"] as? Bool ?? false)))
         }
     }
 
