@@ -294,7 +294,8 @@ function renderStatus() {
   else if (!s.paired) p = main ? "No backup yet. A backup (an Android device or another computer at home) keeps a copy of everything and takes over when this one is off." : "Not joined yet.";
   else {
     const other = main ? "Your backup" : "Your first server";
-    p = s.problem ? `${other} (${esc(s.other)}) isn't answering. Last copied: ${ago(s.lastSync, s.now)}. ${main ? "" : "If your first server is off, this one is serving everyone."}`
+    if (!main && s.serving === false) p = `<b>This backup isn't serving yet.</b> ${esc(s.problem || "")} Last copied: ${ago(s.lastSync, s.now)}.`;
+    else p = s.problem ? `${other} (${esc(s.other)}) isn't answering. Last copied: ${ago(s.lastSync, s.now)}. ${main ? "" : "If your first server is off, this one is serving everyone."}`
                   : `${other} (${esc(s.other)}) answers. Last copied: ${ago(s.lastSync, s.now)}.`;
   }
   $("#pairText").innerHTML = p;

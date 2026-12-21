@@ -188,7 +188,15 @@ service() {   # name, command
 service musiplex-online "exec $py $app/Linux/cloud/musiplex_cloud.py --data $data serve"
 [ "$role" = main ] && service musiplex-caddy "exec $PREFIX/bin/caddy run --config $conf/Caddyfile --adapter caddyfile"
 if [ -f "$conf/duckdns" ]; then
-  service musiplex-duckdns "while true; do $PREFIX/bin/curl -fsS --max-time 30 -K $conf/duckdns; echo; sleep 300; done"
+  # Your home network (like 192.168.1): the address is only updated from there (3.3.6).
+  net="$("$py" -c 'import ipaddress,socket
+s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+try:
+    s.connect(("192.0.2.1",9)); ip=s.getsockname()[0]
+    print(".".join(ip.split(".")[:3]) if ipaddress.IPv4Address(ip).is_private else "")
+except OSError: print("")' 2>/dev/null)"
+  [ -n "$net" ] && echo "$net" > "$conf/home-net"
+  service musiplex-duckdns "while true; do $PREFIX/bin/sh $app/Linux/cloud/duckdns-home.sh $conf $py; sleep 300; done"
 else
   rm -rf "$sv/musiplex-duckdns"
 fi

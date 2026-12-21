@@ -213,6 +213,8 @@ class Pair:
         self.index: dict = self._read_index()
         self.http: ClientSession | None = None
         self.server_ctx: ssl.SSLContext | None = None
+        self.runner: web.AppRunner | None = None
+        self.https_open = False
         self.cert_seen = ""
         self.last_ok = 0.0
         self.last_error = ""
@@ -515,6 +517,10 @@ class Pair:
         status = {"role": "backup" if self.node.backup else "main", "paired": bool(peer),
                   "other": peer.get("public") if peer else None, "otherHome": peer.get("url") if peer else None,
                   "lastSync": self.last_ok or None, "problem": self.last_error or None, "at": time.time()}
+        if self.node.backup and peer and self.node.db.get("https_port") and not self.https_open:
+            status["serving"] = False
+            status["problem"] = ("Not taking over yet: it needs a copy of the main server's certificate, which it "
+                                 "gets as soon as the main server is reachable. " + (self.last_error or "")).strip()
         try:
             tmp = Path(folder) / "pair.json.tmp"
             tmp.write_text(json.dumps(status))
@@ -560,17 +566,39 @@ class Pair:
 
     async def start(self, runner: web.AppRunner):
         self.http = ClientSession(timeout=ClientTimeout(total=None, sock_connect=8, sock_read=120))
-        port = self.node.db.get("https_port")
-        if self.node.backup and port:
-            for _ in range(120):                       # just joined: wait for the certificate
-                if (ctx := self.https_context()):
-                    break
-                await self.get_cert()
-                await asyncio.sleep(5)
-            if self.server_ctx:
-                await web.TCPSite(runner, "0.0.0.0", int(port), ssl_context=self.server_ctx).start()
-                print(f"Backup server: HTTPS on port {port}", flush=True)
+        self.runner = runner
+        if self.node.backup and self.node.db.get("https_port"):
+            if not await self.open_https():
+                # No copy of the main server's certificate yet (just joined, or it was away): keep
+                # asking in the background (3.3.6). Before, it gave up after 10 minutes until restarted.
+                print("Backup server: waiting for the main server's certificate before opening HTTPS", flush=True)
+                asyncio.ensure_future(self.wait_for_cert())
         asyncio.ensure_future(self.loop())
+
+    async def open_https(self) -> bool:
+        """The backup's own HTTPS port, once it has the main server's certificate. Safe to call again."""
+        if self.https_open:
+            return True
+        port = self.node.db.get("https_port")
+        if not (self.node.backup and port and self.runner) or not self.https_context():
+            return False
+        try:
+            await web.TCPSite(self.runner, "0.0.0.0", int(port), ssl_context=self.server_ctx).start()
+        except OSError as e:                           # the port is busy: try again later
+            self.last_error = f"Can't open port {port} ({e.strerror or e})."
+            return False
+        self.https_open = True
+        print(f"Backup server: HTTPS on port {port}", flush=True)
+        return True
+
+    async def wait_for_cert(self):
+        delay = 5
+        while not self.https_open:
+            await self.get_cert()
+            if await self.open_https():
+                return
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 60)                  # every minute while the main server is away
 
     async def close(self):
         if self.http:

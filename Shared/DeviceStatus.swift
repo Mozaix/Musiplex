@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings › Your Devices (3.3.6): which of your servers and devices are on right now: Musiplex
+/// Settings › Your Devices (3.3.5): which of your servers and devices are on right now: Musiplex
 /// Online's main server and its backup, the Mac, phones, iPads, computers and browsers signed in.
 struct DeviceStatus: Identifiable, Equatable {
     enum Kind: String { case server, mac, iphone, ipad, android, windows, linux, web, other }

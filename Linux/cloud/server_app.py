@@ -205,6 +205,7 @@ class App:
             "otherHome": status.get("otherHome"),
             "lastSync": status.get("lastSync"),
             "problem": status.get("problem"),
+            "serving": status.get("serving", True),
             "statusAt": status.get("at"),
             "now": time.time(),
             "job": {"running": self.job.running, "code": self.job.code, "lines": len(self.job.lines)},

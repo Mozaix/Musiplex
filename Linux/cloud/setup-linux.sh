@@ -83,6 +83,8 @@ if [[ "$src" != "$dest" ]]; then
   rm -rf "$dest/Linux" "$dest/Client"
   cp -r "$src/Linux" "$src/Client" "$dest/"
 fi
+# A Python upgrade (Arch, CachyOS) breaks the old copy: start it again if it doesn't run.
+"$py" -c "import sys" >/dev/null 2>&1 || rm -rf "$dest/venv"
 [[ -x "$py" ]] || python3 -m venv "$dest/venv"
 "$py" -m pip install --quiet --upgrade pip </dev/null
 "$py" -m pip install --quiet --upgrade aiohttp mutagen </dev/null
@@ -144,6 +146,14 @@ TXT
   echo "DuckDNS now points $domain at your home."
 fi
 if [[ -f "$conf/duckdns" ]]; then
+  # Your home network (like 192.168.1): the address is only updated from there (3.3.6).
+  net="$("$py" -c 'import ipaddress,socket
+s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+try:
+    s.connect(("192.0.2.1",9)); ip=s.getsockname()[0]
+    print(".".join(ip.split(".")[:3]) if ipaddress.IPv4Address(ip).is_private else "")
+except OSError: print("")' 2>/dev/null)"
+  [[ -n "$net" ]] && echo "$net" > "$conf/home-net"
   cat > /etc/systemd/system/musiplex-duckdns.service <<EOF
 [Unit]
 Description=Musiplex Online: keep DuckDNS pointing at this home
@@ -152,7 +162,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/curl -fsS --max-time 30 -K $conf/duckdns
+ExecStart=/bin/sh $dest/Linux/cloud/duckdns-home.sh $conf $py
 EOF
   cat > /etc/systemd/system/musiplex-duckdns.timer <<'EOF'
 [Unit]
@@ -202,7 +212,9 @@ Wants=network-online.target
 [Service]
 User=musiplex
 Environment=MUSIPLEX_CLOUD_DATA=$data XDG_DATA_HOME=$tls MUSIPLEX_STATUS_DIR=/run/musiplex-cloud
+ExecStartPre=+/bin/bash $dest/Linux/cloud/venv-check.sh $dest
 ExecStart=$py $dest/Linux/cloud/musiplex_cloud.py --data $data --port 8780 serve
+TimeoutStartSec=300
 RuntimeDirectory=musiplex-cloud
 RuntimeDirectoryMode=0755
 Restart=always

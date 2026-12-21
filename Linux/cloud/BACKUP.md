@@ -4,6 +4,11 @@ Run Musiplex Online on two devices at home (two Android devices, two Linux compu
 each) and, if one is off, being updated or out of battery, the other takes over by itself. The
 apps switch to whichever one answers, and back again.
 
+A server taken out of the house (a phone server on mobile data) stops counting as home: it no
+longer moves your address to wherever it is, so the one still at home keeps serving everyone.
+The backup needs one copy of the first server's HTTPS certificate, which it gets while both are
+at home; until then its Musiplex Server app says "This backup isn't serving yet".
+
 - **Your first server** is the one you already set up ([ANDROID.md](ANDROID.md) or
   [LINUX.md](LINUX.md)). It keeps your address, `https://yourname.duckdns.org`.
 - **The backup** has a copy of everything: accounts, passwords, invites, everyone's songs,
