@@ -66,6 +66,7 @@ APPS = ("web", "apple", "android")   # where a Google sign-in goes back to
 GOOGLE_AUTH = os.environ.get("MUSIPLEX_GOOGLE_AUTH_URL", "https://accounts.google.com/o/oauth2/v2/auth")
 GOOGLE_TOKEN = os.environ.get("MUSIPLEX_GOOGLE_TOKEN_URL", "https://oauth2.googleapis.com/token")
 GOOGLE_ISSUERS = ("accounts.google.com", "https://accounts.google.com")
+ONLINE_WINDOW = 150     # seconds: a device that asked anything this recently counts as on
 PASSED = ("/catalog", "/art/", "/file/", "/floaters/add", "/library/files", "/library/add", "/library/playlists")
 CORS = {"Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Headers": "Content-Type, Authorization, Range, X-Musiplex",
@@ -369,6 +370,7 @@ class Cloud:
         self.jam_adds: dict[str, float] = {}        # guest address -> last song added
         self.http: ClientSession | None = None
         self.live: dict[str, int] = {}              # name -> open live links
+        self.seen_at: dict[str, float] = {}         # session fingerprint -> last request (for Devices)
         self.pair = Pair(self)
         page = page_file()
         self.page = page.read_text() if page else "<h1>Musiplex Online</h1><p>The player page is missing.</p>"
@@ -448,7 +450,10 @@ class Cloud:
         return request.query.get("t")
 
     def who(self, request) -> tuple[str, dict] | None:
-        return self.accounts.session(self.token_of(request))
+        s = self.accounts.session(self.token_of(request))
+        if s:
+            self.seen_at[s[0]] = now()
+        return s
 
     @staticmethod
     async def body(request) -> dict:
@@ -532,6 +537,37 @@ class Cloud:
                                   "used": used, "free": free, "devices": devices, "email": user.get("email"),
                                   "password": bool(user.get("password")), "google": bool(self.accounts.google()),
                                   "servers": self.servers()})
+
+    async def devices(self, request):
+        """Settings › Devices: which of your devices are on now (asked in the last few minutes, or
+        connected), and whether each server (main and backup) is up. ?kind=mac|iphone|ipad|android|
+        windows|linux|web says what the asking device is."""
+        s = self.who(request)
+        if not s:
+            return web.json_response({"error": "signed out"}, status=401)
+        key, sess = s
+        kind = request.query.get("kind", "")[:20]
+        if kind and sess.get("kind") != kind:
+            sess["kind"] = kind
+            self.accounts.save()
+        name = sess["user"]
+        found: dict[str, dict] = {}
+        for k, x in self.accounts.db["sessions"].items():
+            if x["user"] != name:
+                continue
+            last = max(self.seen_at.get(k, 0), x.get("seen", 0))
+            on = bool(self.sockets.get(k)) or now() - self.seen_at.get(k, 0) < ONLINE_WINDOW
+            label = x.get("device") or "A device"
+            d = found.get(label.lower())
+            if d is None:
+                found[label.lower()] = {"name": label, "kind": x.get("kind"), "online": on, "seen": last, "here": k == key}
+            else:
+                d["online"] = d["online"] or on
+                d["seen"] = max(d["seen"], last)
+                d["here"] = d["here"] or k == key
+                d["kind"] = d["kind"] or x.get("kind")
+        devices = sorted(found.values(), key=lambda d: (not d["here"], not d["online"], -d["seen"]))
+        return web.json_response({"devices": devices, "servers": self.pair.servers_now()})
 
     async def options(self, request):
         """What this server offers on its sign-in screen."""
@@ -925,6 +961,7 @@ class Cloud:
         r.add_post("/account/password", self.password)
         r.add_post("/account/signout-others", self.signout_others)
         r.add_get("/account/options", self.options)
+        r.add_get("/account/devices", self.devices)
         r.add_post("/account/google/begin", self.google_begin)
         r.add_get("/account/google/go", self.google_go)
         r.add_get("/account/google/back", self.google_back)

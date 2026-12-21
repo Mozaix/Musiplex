@@ -534,7 +534,7 @@ class Library:
             changes.append({"playlist": name.strip(), "kind": "renamed", "songs": [], "detail": p["name"], "playlistID": p["id"]})
             p["name"] = name.strip()
         added = [i for i in (add or []) if i not in p["trackIDs"]]
-        p["trackIDs"] += added
+        p["trackIDs"] = p["trackIDs"] + added
         if added:
             changes.append({"playlist": p["name"], "kind": "added", "songs": [self._label(i) for i in added],
                             "playlistID": p["id"], "ids": added})
@@ -546,33 +546,49 @@ class Library:
         self._save(self.playlists_file, self.playlists)
         self._record(changes, source)
 
-    def from_computer(self, key: str, name: str, ids: list[str], source: str) -> bool:
-        """A playlist sent from a computer's library (the Mac's Send My Library). It keeps what the
-        computer sent last time, so the computer's changes since then are made here, and changes made
-        on a phone in the meantime stay. True if anything changed."""
-        pid = "my-mac-" + hashlib.sha256(key.encode()).hexdigest()[:16]
+    def from_computer(self, key: str, name: str, ids: list[str], source: str, pid: str | None = None,
+                      who: str | None = None) -> bool:
+        """A playlist sent from a computer's library (Send My Library). It keeps what each computer sent
+        last time, so that computer's changes since then are made here, and changes made on a phone or
+        another computer in the meantime stay. `pid`: a playlist that came from here (the computer made
+        its own copy of it). True if anything changed."""
+        own = pid is None
+        if own:
+            pid = "my-mac-" + hashlib.sha256(key.encode()).hexdigest()[:16]
+        who = (who or source or "computer")[:80]
         name = (name or "Playlist").strip()[:200] or "Playlist"
         ids = list(dict.fromkeys(ids))
         p = self._find(pid)
         changes = []
         if p is None:
-            p = {"id": pid, "name": name, "trackIDs": ids, "fromMac": ids, "macName": name}
+            p = {"id": pid, "name": name, "trackIDs": list(ids), "sent": {who: list(ids)}, "names": {who: name}}
+            if own:
+                p["keys"] = {who: key}
             self.playlists.append(p)
             changes.append({"playlist": name, "kind": "created", "songs": [], "playlistID": pid})
             if ids:
                 changes.append({"playlist": name, "kind": "added", "songs": [self._label(i) for i in ids[:200]],
                                 "playlistID": pid, "ids": ids})
         else:
-            before = p.get("fromMac") or []
-            if name != p.get("macName"):
-                if name != p["name"]:
-                    changes.append({"playlist": name, "kind": "renamed", "songs": [], "detail": p["name"], "playlistID": pid})
-                    p["name"] = name
-                p["macName"] = name
-            if p["trackIDs"] == before:          # not changed here since: the computer's order too
+            sent = p.setdefault("sent", {})
+            names = p.setdefault("names", {})
+            if own:
+                p.setdefault("keys", {})[who] = key
+            legacy = own and who not in sent and "fromMac" in p and len(sent) == 0
+            before = p.pop("fromMac") if legacy else sent.get(who)
+            prev_name = p.pop("macName", None) if legacy else names.get(who)
+            if prev_name is not None and name != prev_name and name != p["name"]:
+                changes.append({"playlist": name, "kind": "renamed", "songs": [], "detail": p["name"], "playlistID": pid})
+                p["name"] = name
+            names[who] = name
+            if before is None:                   # this computer's first time with it: only what it adds
+                added = [i for i in ids if i not in p["trackIDs"]]
+                gone = []
+                p["trackIDs"] = p["trackIDs"] + added
+            elif p["trackIDs"] == before:        # not changed here since: the computer's order too
                 added = [i for i in ids if i not in before]
                 gone = [i for i in before if i not in ids]
-                p["trackIDs"] = ids
+                p["trackIDs"] = list(ids)
             else:
                 added = [i for i in ids if i not in before and i not in p["trackIDs"]]
                 gone = [i for i in before if i not in ids and i in p["trackIDs"]]
@@ -583,12 +599,37 @@ class Library:
             if gone:
                 changes.append({"playlist": p["name"], "kind": "removed", "songs": [self._label(i) for i in gone[:200]],
                                 "playlistID": pid, "ids": gone})
-            p["fromMac"] = ids
-        if not changes and p.get("fromMac") == ids:
-            return False
+            same = sent.get(who) == ids
+            sent[who] = list(ids)
+            if not changes and same:
+                return False
         self._save(self.playlists_file, self.playlists)
         self._record(changes, source)
         return True
+
+    def for_computer(self, who: str, rel) -> list[dict]:
+        """What changed in each playlist since a computer last sent it (on a phone, the web, or
+        another computer), for it to make the same changes in its own library. Songs by where they
+        are in the music folder (`rel`: song ID → path, or None)."""
+        out = []
+        for p in self.playlists:
+            sent = (p.get("sent") or {}).get(who)
+            item = {"id": p["id"], "name": p["name"]}
+            key = (p.get("keys") or {}).get(who)
+            if key is not None:
+                item["key"] = key
+            if sent is None:
+                item["new"] = True
+                item["paths"] = [r for r in map(rel, p["trackIDs"]) if r]
+            else:
+                there = set(p["trackIDs"])
+                was = set(sent)
+                item["add"] = [r for r in (rel(i) for i in p["trackIDs"] if i not in was) if r]
+                item["remove"] = [r for r in (rel(i) for i in sent if i not in there) if r]
+                if not item["add"] and not item["remove"] and (p.get("names") or {}).get(who) == p["name"]:
+                    continue
+            out.append(item)
+        return out
 
     def delete_playlist(self, pid, source):
         p = self._find(pid)
@@ -1579,20 +1620,41 @@ class Server:
             return web.json_response({"error": "That wasn't a list of playlists."}, status=400)
         root = self.library.roots[0]
         source = str(body.get("source") or "Mac")[:60]
+        # Which computer this is (3.3.6): its own name for what it sent last time.
+        who = str(body.get("computer") or source)[:80]
         changed = 0
         for item in lists:
-            if not isinstance(item, dict) or not isinstance(item.get("paths"), list) or not str(item.get("key") or ""):
+            if not isinstance(item, dict) or not isinstance(item.get("paths"), list):
+                continue
+            key = str(item.get("key") or "")[:200]
+            pid = str(item.get("id") or "")[:80] or None
+            if pid is not None and not pid.startswith("my-"):
+                pid = None
+            if not key and pid is None:
                 continue
             ids = []
             for raw in item["paths"][:20000]:
                 rel = self.library_path(str(raw))
                 if rel is not None:
                     ids.append(track_id(str(root / rel)))
-            if self.library.from_computer(str(item["key"])[:200], str(item.get("name") or ""), ids, source):
+            if self.library.from_computer(key or pid, str(item.get("name") or ""), ids, source, pid=pid, who=who):
                 changed += 1
         if changed:
             self.broadcast({"type": "library"})
-        return web.json_response({"playlists": len(lists), "changed": changed})
+        answer = {"playlists": len(lists), "changed": changed}
+        if body.get("computer"):
+            answer["changes"] = self.library.for_computer(who, self.rel_path)
+        return web.json_response(answer)
+
+    def rel_path(self, tid: str) -> str | None:
+        """A song's place in the first music folder (Artist/Album/Song.m4a), if it's there."""
+        path = self.library.paths.get(tid)
+        if not path or not self.library.roots:
+            return None
+        try:
+            return Path(path).relative_to(self.library.roots[0]).as_posix()
+        except ValueError:
+            return None
 
     async def local_floating(self, request):
         """Floaters you've already put in a playlist leave the Floating list."""
@@ -2251,15 +2313,7 @@ class Server:
                                     failed += 1
                     except (OSError, ClientError, asyncio.TimeoutError):
                         failed += 1
-                lists = [{"key": p["id"], "name": p["name"],
-                          "paths": [r for r in (self.online_rel(self.library.paths[i]) for i in p["trackIDs"]
-                                                if i in self.library.paths) if r]}
-                         for p in self.library.playlists]
-                sent_lists = None
-                if lists:
-                    async with http.post(f"{origin}/library/playlists", params={"t": token},
-                                         json={"source": socket.gethostname().split(".")[0] or self.name, "playlists": lists}) as r:
-                        sent_lists = len(lists) if r.status == 200 else None
+                sent_lists = await self.send_playlists(http, origin, token)
                 also = f" and your {sent_lists} playlist{'s' if sent_lists != 1 else ''}" if sent_lists else ""
                 if not missing:
                     st["status"] = f"Everything's there{', with your ' + str(sent_lists) + ' playlist' + ('s' if sent_lists != 1 else '') if sent_lists else ''}."
@@ -2273,6 +2327,75 @@ class Server:
             st["status"] = "Couldn't reach Musiplex Online. Check your internet."
         finally:
             st["running"] = False
+
+    def playlists_for_online(self) -> list[dict]:
+        links = (self.cfg.get("online") or {}).get("links") or {}
+        out = []
+        for p in self.library.playlists:
+            item = {"name": p["name"],
+                    "paths": [r for r in (self.online_rel(self.library.paths[i]) for i in p["trackIDs"]
+                                          if i in self.library.paths) if r]}
+            link = links.get(p["id"], "")
+            if link.startswith("id:"):
+                item["id"] = link[3:]
+            else:
+                item["key"] = link[4:] if link.startswith("key:") else p["id"]
+            out.append(item)
+        return out
+
+    async def send_playlists(self, http, origin, token, again=True):
+        """Your playlists to Musiplex Online; the changes made on your other devices come back and
+        are made here too (3.3.6). How many were sent, or None if it didn't work."""
+        o = self.cfg.setdefault("online", {})
+        o.setdefault("computer", str(uuid.uuid4()))
+        lists = self.playlists_for_online()
+        body = {"source": socket.gethostname().split(".")[0] or self.name, "computer": o["computer"], "playlists": lists}
+        async with http.post(f"{origin}/library/playlists", params={"t": token}, json=body) as r:
+            if r.status != 200:
+                return None
+            answer = await r.json(content_type=None)
+        if again and self.apply_online(answer.get("changes") or []):
+            await self.send_playlists(http, origin, token, again=False)
+        return len(lists)
+
+    def apply_online(self, changes: list) -> int:
+        """Changes from your other devices: songs added and removed, new playlists, new names."""
+        if not changes:
+            return 0
+        o = self.cfg.setdefault("online", {})
+        links = o.setdefault("links", {})
+        by_rel = {}
+        for tid, path in self.library.paths.items():
+            rel = self.online_rel(path)
+            if rel:
+                by_rel.setdefault(rel, tid)
+        ids = lambda paths: [by_rel[x] for x in (unicodedata.normalize("NFC", str(y)) for y in paths or []) if x in by_rel]
+        count = 0
+        for item in changes:
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            oid, name, key = str(item["id"]), str(item.get("name") or "Playlist"), item.get("key")
+            mine = next((k for k, v in links.items() if v == "id:" + oid), None)
+            if mine is None and key:
+                mine = next((k for k, v in links.items() if v == "key:" + key), None) or \
+                       (key if self.library._find(key) else None)
+            if item.get("new"):
+                if mine is None:
+                    mine = oid if oid.startswith("my-") and not self.library._find(oid) else f"my-{uuid.uuid4()}"
+                    links[mine] = "id:" + oid
+                self.library.edit_playlist(mine, name, ids(item.get("paths")), [], "Musiplex Online")
+                count += 1
+                continue
+            if mine is None or not self.library._find(mine):
+                continue
+            current = self.library._find(mine)["name"]
+            self.library.edit_playlist(mine, name if name != current else None, ids(item.get("add")),
+                                       ids(item.get("remove")), "Musiplex Online")
+            count += 1
+        Library._save(self.cfg_file, self.cfg)
+        if count:
+            self.broadcast({"type": "library"})
+        return count
 
     async def online_keeper(self):
         """With "Keep sending new songs and playlists" on: every 30 minutes."""

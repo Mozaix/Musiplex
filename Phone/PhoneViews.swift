@@ -20,7 +20,7 @@ struct MusiplexPhoneApp: App {
 
 enum PhoneTab: String, CaseIterable, Identifiable {
     case songs = "Songs", albums = "Albums", playlists = "Playlists", downloaded = "Downloaded", floaters = "Floaters",
-         history = "History", focus = "Focus", sound = "Sound"
+         history = "History", focus = "Focus", sound = "Sound", settings = "Settings"
     var id: String { rawValue }
 
     /// The iPhone's pages are in the sidebar; the iPad shows them as tabs.
@@ -44,11 +44,12 @@ enum PhoneTab: String, CaseIterable, Identifiable {
         case .history: "clock.arrow.circlepath"
         case .focus: "scope"
         case .sound: "slider.vertical.3"
+        case .settings: "gearshape.fill"
         }
     }
 
     /// Tabs without the search field and the download banner.
-    var isTool: Bool { self == .history || self == .focus || self == .sound || self == .floaters }
+    var isTool: Bool { self == .history || self == .focus || self == .sound || self == .floaters || self == .settings }
 }
 
 enum PhoneRoute: Hashable {
@@ -71,6 +72,7 @@ struct PhoneRoot: View {
     @State private var reordering = false
     @State private var showWalkthrough = Walkthrough.isDue
     @State private var menuOpen = false
+    @AppStorage("sidebarRail") private var railOn = false
     @State private var showBrowser = false
     @State private var showWrapped = false
     @State private var showOnline = false
@@ -95,15 +97,43 @@ struct PhoneRoot: View {
             .onEnded { g in
                 guard swipesMenu(g) else { return }
                 let end = g.predictedEndTranslation.width
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-                    menuOpen = menuOpen ? end > -PhoneSidebar.width / 3 : end > PhoneSidebar.width / 3
+                let w = PhoneSidebar.width
+                // Three sizes: hidden, a narrow strip beside the page, or all the way out.
+                if menuOpen {
+                    setMenu(end < -w * 0.75 ? .hidden : end < -w / 4 ? .rail : .full)
+                } else if railShown {
+                    setMenu(end > w / 4 ? .full : end < -PhoneRail.width / 2 ? .hidden : .rail)
+                } else {
+                    setMenu(end > w * 0.6 ? .full : end > 30 ? .rail : .hidden)
                 }
             }
     }
 
     private func swipesMenu(_ g: DragGesture.Value) -> Bool {
         guard PhoneTab.usesSidebar, path.isEmpty, abs(g.translation.width) > abs(g.translation.height) else { return false }
-        return menuOpen || (g.startLocation.x < 26 && g.translation.width > 0)
+        let edge: CGFloat = railShown ? PhoneRail.width + 26 : 26
+        return menuOpen || (g.startLocation.x < edge && (g.translation.width > 0 || railShown))
+    }
+
+    /// The sidebar's three sizes (3.3.6).
+    enum MenuSize { case hidden, rail, full }
+
+    /// The narrow strip shows beside the page (the full menu covers it).
+    private var railShown: Bool { PhoneTab.usesSidebar && railOn && !menuOpen }
+
+    private func setMenu(_ size: MenuSize) {
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+            menuOpen = size == .full
+            if size != .full { railOn = size == .rail }
+        }
+    }
+
+    private func openPlaylist(_ id: String) {
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+            if menuOpen { menuOpen = false }
+            tab = .playlists
+        }
+        path = [.playlist(id)]
     }
 
     private var syncTitle: String {
@@ -123,12 +153,17 @@ struct PhoneRoot: View {
     var body: some View {
         @Bindable var model = model
         NavigationStack(path: $path) {
+            Group {
+            if tab == .settings {
+                // Settings is a page of its own on iPhone (3.3.6), like on the Mac.
+                LinkSheet(asPage: true)
+            } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if !PhoneTab.usesSidebar {
                         header
                         Picker("", selection: $tab) {
-                            ForEach(PhoneTab.allCases) { Text($0.label).tag($0) }
+                            ForEach(PhoneTab.allCases.filter { $0 != .settings }) { Text($0.label).tag($0) }
                         }
                         .pickerStyle(.segmented)
                         .padding(.horizontal, 16).padding(.bottom, 12)
@@ -152,6 +187,8 @@ struct PhoneRoot: View {
             }
             .id(PhoneTab.usesSidebar ? tab : .songs)   // a page picked in the sidebar starts at its top
             .scrollDismissesKeyboard(.immediately)
+            }
+            }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if PhoneTab.usesSidebar { header.background(Theme.bg) }   // stays while scrolling
             }
@@ -175,15 +212,25 @@ struct PhoneRoot: View {
                 MiniPlayer(space: playerSpace).onTapGesture { model.showPlayer = true }
             }
         }
+        .padding(.leading, railShown ? PhoneRail.width : 0)
         .offset(x: 46 * menuProgress)
         .simultaneousGesture(menuSwipe, including: menuOpen ? .subviews : .all)
         .accessibilityHidden(menuOpen)
+        .overlay(alignment: .leading) {
+            if railShown {
+                PhoneRail(tab: $tab, expand: { setMenu(.full) }, hide: { setMenu(.hidden) },
+                          openPlaylist: openPlaylist)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+                    .simultaneousGesture(menuSwipe)
+            }
+        }
         .overlay {
             if PhoneTab.usesSidebar {
                 PhoneSidebar(tab: $tab, isOpen: $menuOpen, progress: menuProgress,
-                             showLink: { showLink = true }, showWalkthrough: { showWalkthrough = true },
+                             showLink: { tab = .settings }, showWalkthrough: { showWalkthrough = true },
                              showBrowser: { showBrowser = true }, showWrapped: { showWrapped = true },
-                             showOnline: { showOnline = true }, showServer: { showServer = true })
+                             showOnline: { showOnline = true }, showServer: { showServer = true },
+                             openPlaylist: openPlaylist, shrink: { setMenu(.rail) }, hide: { setMenu(.hidden) })
                     .simultaneousGesture(menuSwipe, including: menuOpen ? .all : .subviews)
             }
         }
@@ -214,7 +261,8 @@ struct PhoneRoot: View {
             }
             Button("Cancel", role: .cancel) { newPlaylistName = "" }
         } message: {
-            Text("It's saved on your Mac and shows up on all your devices.")
+            Text(model.isLinked ? "It's saved on your server and shows up on all your devices."
+                 : "It's saved on this \(model.deviceWord), and goes to your other devices when you're connected again.")
         }
         .sheet(isPresented: $showWalkthrough) {
             WalkthroughView(pages: Walkthrough.pages(device: model.deviceWord)) { showWalkthrough = false }
@@ -302,7 +350,7 @@ struct PhoneRoot: View {
         case .playlists:
             ForYouCards()
             MadeForYouRow()
-            if model.isLinked {
+            if model.isLinked || !model.playlists.isEmpty {
                 HStack(spacing: 10) {
                     Button { model.newPlaylistIDs = [] } label: {
                         Label("New Playlist", systemImage: "plus")
@@ -318,7 +366,7 @@ struct PhoneRoot: View {
                             .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .foregroundStyle(.white)
                     }
-                    .disabled(model.playlists.count < 2)
+                    .disabled(model.playlists.count < 2 || !model.isLinked)
                 }
                 .padding(.horizontal, 16).padding(.bottom, 10)
             }
@@ -379,6 +427,8 @@ struct PhoneRoot: View {
             FocusPanel()
         case .sound:
             SoundView(showsTitle: false).padding(.horizontal, 16)
+        case .settings:
+            EmptyView()
         }
     }
 
@@ -874,14 +924,14 @@ struct CollectionScreen: View {
                     }
                     .font(.subheadline.weight(.semibold))
 
-                    if model.isLinked {
+                    do {
                         HStack(spacing: 18) {
                             Menu {
                                 PhoneAddToPlaylistMenu(ids: list.trackIDs, title: "Add All to Playlist")
                             } label: {
                                 Label("Add to Playlist", systemImage: "text.badge.plus")
                             }
-                            if kind == "Playlist", !list.id.hasPrefix("am-"), !list.trackIDs.isEmpty {
+                            if model.isLinked, kind == "Playlist", !list.id.hasPrefix("am-"), !list.trackIDs.isEmpty {
                                 Button {
                                     model.sendToAppleMusic(list.id)
                                     sentToMusic = true
@@ -907,7 +957,7 @@ struct CollectionScreen: View {
         )
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if editable, model.isLinked {
+            if editable {
                 Menu {
                     Button("Rename", systemImage: "pencil") { newName = list.name; renaming = true }
                     Button("Delete Playlist", systemImage: "trash", role: .destructive) { confirmDelete = true }
@@ -994,12 +1044,14 @@ struct PhoneRow: View {
                 Button("Add to Queue", systemImage: "text.append") { model.send(Command(action: "enqueue", ids: [track.id])) }
                 Button("Start Song Radio", systemImage: "dot.radiowaves.left.and.right") { model.startRadio(song: track.id) }
                 Button("Artist Radio", systemImage: "music.mic") { model.startRadio(artist: track.artist) }
-                PhoneAddToPlaylistMenu(ids: [track.id])
-                if let playlistID {
-                    Button("Remove from Playlist", systemImage: "minus.circle", role: .destructive) {
-                        model.removeFromPlaylist([track.id], playlistID: playlistID)
-                    }
+            }
+            PhoneAddToPlaylistMenu(ids: [track.id])
+            if let playlistID {
+                Button("Remove from Playlist", systemImage: "minus.circle", role: .destructive) {
+                    model.removeFromPlaylist([track.id], playlistID: playlistID)
                 }
+            }
+            if model.isLinked {
                 Button("Edit Info…", systemImage: "pencil") { model.editing = track }
             }
             Button("Share Song Card…", systemImage: "square.and.arrow.up") { model.sharing = track }
@@ -1474,10 +1526,24 @@ struct LinkSheet: View {
     var onlineOnly = false
     /// Opened from a server shortcut: scrolled to Your Own Server.
     var focusServer = false
+    /// The Settings page in the iPhone's menu (3.3.6), rather than a sheet.
+    var asPage = false
 
     var body: some View {
+        if asPage {
+            form.scrollContentBackground(.hidden).background(Theme.bg.ignoresSafeArea())
+        } else {
+            NavigationStack {
+                form
+                    .navigationTitle(onlineOnly ? "Musiplex Online" : "Settings")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button("Done") { dismiss() } }
+            }
+        }
+    }
+
+    @ViewBuilder private var form: some View {
         @Bindable var model = model
-        NavigationStack {
             ScrollViewReader { proxy in
             Form {
                 Section("Status") {
@@ -1602,7 +1668,26 @@ struct LinkSheet: View {
                 } header: {
                     Text("Other ways to connect")
                 } footer: {
-                    Text("Over Bluetooth you can control playback and download songs (keep the devices close — it's slower than Wi‑Fi). Songs that aren't downloaded can only stream over Wi‑Fi or Tailscale.")
+                    Text("Over Bluetooth you can control playback and download songs (keep the devices close — it's slower than Wi‑Fi). Songs that aren't downloaded can only stream over Wi‑Fi or Tailscale. Signed in to Musiplex Online with no internet? Musiplex uses your Mac instead (Wi‑Fi, USB cable or Bluetooth), and goes back online by itself.")
+                }
+                Section {
+                    DeviceStatusRows(items: model.deviceStatus)
+                    if model.pendingEditCount > 0 {
+                        Label("\(model.pendingEditCount) playlist change\(model.pendingEditCount == 1 ? "" : "s") waiting to be sent", systemImage: "clock.arrow.2.circlepath")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Your Devices")
+                } footer: {
+                    Text(model.online == nil
+                         ? "Your Mac shows as online when it's on the same Wi‑Fi, plugged in or connected. Sign in to Musiplex Online to see your servers and all your devices."
+                         : "Updated every minute. Server 1 is your main server and Server 2 its backup. A device is online when it's used Musiplex in the last few minutes.")
+                }
+                .task {
+                    while !Task.isCancelled {
+                        model.refreshDevices(force: true)
+                        try? await Task.sleep(for: .seconds(60))
+                    }
                 }
                 }
             }
@@ -1617,16 +1702,13 @@ struct LinkSheet: View {
             }
             .safeAreaInset(edge: .bottom) {
                 if !onlineOnly {
-                    Text(AppVersion.line).font(.caption).foregroundStyle(Theme.dim).padding(.bottom, 6)
+                    Text(AppVersion.line).font(.caption).foregroundStyle(Theme.dim).padding(.vertical, 6)
+                        .frame(maxWidth: .infinity).background(asPage ? Theme.bg : Color.clear)
                 }
             }
-            .navigationTitle(onlineOnly ? "Musiplex Online" : "Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Done") { dismiss() } }
             .onChange(of: model.link) { _, link in
-                if model.isLinked, !pin.isEmpty { dismiss() }
+                if model.isLinked, !pin.isEmpty, !asPage { dismiss() }
             }
-        }
     }
 
     /// Settings › Your Own Server: the Android and Linux guides, and the menu shortcuts' switch.
@@ -1748,8 +1830,9 @@ struct PhoneAddToPlaylistMenu: View {
     let ids: [String]
     var title = "Add to Playlist"
 
+    // Works offline too (3.3.6): the change is kept and sent when it connects.
     var body: some View {
-        if model.isLinked {
+        do {
             Menu {
                 Button("New Playlist…", systemImage: "plus") { model.newPlaylistIDs = ids }
                 ForEach(model.editablePlaylists) { list in

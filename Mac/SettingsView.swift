@@ -32,6 +32,7 @@ struct SettingsView: View {
             RemoteAccessCard()
             VersionHistoryCard(history: model.library.history)
             SpotifyCard()
+            YourDevicesCard()
             Text(AppVersion.line).font(.caption).foregroundStyle(Theme.dim).textSelection(.enabled)
                 .frame(maxWidth: 760, alignment: .center).padding(.top, 4)
         }
@@ -785,17 +786,81 @@ struct UpdatesCard: View {
     private func install() {
         guard let pkg else { return }
         busy = true
-        status = "Downloading the installer…"
+        status = "Downloading the update…"
         Task {
             defer { busy = false }
             guard let (file, _) = try? await URLSession.shared.download(from: pkg) else { status = "Download failed."; return }
             let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
             let target = downloads.appendingPathComponent(pkg.lastPathComponent)
             try? FileManager.default.removeItem(at: target)
-            guard (try? FileManager.default.moveItem(at: file, to: target)) != nil else { status = "Couldn't save the installer."; return }
-            status = "The installer is open: pick Musiplex and Workload, then reopen Musiplex. (Saved in Downloads.)"
+            guard (try? FileManager.default.moveItem(at: file, to: target)) != nil else { status = "Couldn't save the update."; return }
+            // The installer puts Musiplex in Applications. Running from anywhere else, this copy is
+            // updated where it is instead, so there's never a second Musiplex.
+            let running = Bundle.main.bundleURL.resolvingSymlinksInPath()
+            if running.path != "/Applications/Musiplex.app" {
+                status = "Updating this copy of Musiplex…"
+                if let message = await Self.replaceInPlace(running, from: target) {
+                    status = message
+                } else {
+                    try? FileManager.default.removeItem(at: target)
+                    status = "Updated. Musiplex is reopening…"
+                    Self.relaunch(running)
+                }
+                return
+            }
+            status = "The installer is open: it replaces Musiplex in Applications (and Workload, if you tick it). Then reopen Musiplex."
             NSWorkspace.shared.open(target)
         }
+    }
+
+    /// Unpacks Musiplex from the installer and puts it where `app` is. Answers what went wrong, or nil.
+    nonisolated static func replaceInPlace(_ app: URL, from pkg: URL) async -> String? {
+        await Task.detached { () -> String? in
+            let fm = FileManager.default
+            let work = fm.temporaryDirectory.appendingPathComponent("musiplex-update-\(UUID().uuidString)")
+            defer { try? fm.removeItem(at: work) }
+            let unpacked = work.appendingPathComponent("pkg")
+            guard run("/usr/sbin/pkgutil", ["--expand-full", pkg.path, unpacked.path]) else { return "Couldn't open the update." }
+            let fresh = unpacked.appendingPathComponent("musiplex.pkg/Payload/Musiplex.app")
+            guard fm.fileExists(atPath: fresh.appendingPathComponent("Contents/MacOS/Musiplex").path) else { return "The update has no Musiplex in it." }
+            let staged = app.deletingLastPathComponent().appendingPathComponent(".Musiplex-update.app")
+            let old = work.appendingPathComponent("old.app")
+            try? fm.removeItem(at: staged)
+            guard run("/usr/bin/ditto", [fresh.path, staged.path]) else { return "Couldn't write the update next to Musiplex." }
+            do {
+                try fm.moveItem(at: app, to: old)
+            } catch {
+                try? fm.removeItem(at: staged)
+                return "Couldn't replace Musiplex where it is (\(app.deletingLastPathComponent().path)). Use the installer in Downloads instead."
+            }
+            do {
+                try fm.moveItem(at: staged, to: app)
+            } catch {
+                try? fm.moveItem(at: old, to: app)      // put the old one back
+                return "Couldn't finish the update. Musiplex is unchanged."
+            }
+            return nil
+        }.value
+    }
+
+    nonisolated private static func run(_ tool: String, _ args: [String]) -> Bool {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: tool)
+        p.arguments = args
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return false }
+        p.waitUntilExit()
+        return p.terminationStatus == 0
+    }
+
+    /// Quits, and opens the updated copy a moment later.
+    private static func relaunch(_ app: URL) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "sleep 1.5; /usr/bin/open \"$0\"", app.path]
+        try? p.run()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { NSApp.terminate(nil) }
     }
 }
 
@@ -956,6 +1021,34 @@ struct LyricsCard: View {
                 Text("The words scroll line by line beside the cover while a song plays. They come free from LRCLIB (lrclib.net): only the song's name, artist, album and length are sent, and only on Wi-Fi or a cable. Lyrics found are kept on this Mac.")
                     .font(.caption).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+}
+
+/// Your Devices (3.3.6), at the very bottom: Musiplex Online's servers and every device of yours,
+/// each online or offline. Phones linked to this Mac (Wi‑Fi, USB or Bluetooth) count as online
+/// even without the internet.
+struct YourDevicesCard: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let here = DeviceStatus(id: "here", name: Host.current().localizedName ?? "This Mac", kind: .mac, online: true,
+                                detail: "This Mac · running the Musiplex server", here: true)
+        let linked = model.server.listeners.map { phone in
+            DeviceStatus(id: "local-" + phone.deviceID, name: phone.name,
+                         kind: DeviceStatus.kind(phone.info.kind, name: phone.name), online: true,
+                         detail: phone.nearby ? "Connected to this Mac by Bluetooth" : "Connected to this Mac")
+        }
+        let items = YourDevices.merge(model.online.devices, local: [here] + linked)
+        SettingsCard(title: "Your Devices", symbol: "point.3.connected.trianglepath.dotted") {
+            VStack(alignment: .leading, spacing: 10) {
+                DeviceStatusRows(items: items)
+                Text(model.online.account == nil
+                     ? "Sign in to Musiplex Online (above) to see your servers and every device signed in to it."
+                     : "Updated every minute. A device is online when it's used Musiplex in the last few minutes.")
+                    .font(.caption).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+            }
+            .task { await model.online.refreshDevices() }
         }
     }
 }

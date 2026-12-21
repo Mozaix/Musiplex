@@ -22,7 +22,19 @@ final class OnlineSync {
     /// The songs to send: where each is, and where it goes on the server.
     @ObservationIgnored var songs: () -> [(url: URL, path: String)] = { [] }
     /// Your playlists, sent after the songs (3.3.2): each song by where it goes on the server.
-    @ObservationIgnored var playlists: () -> [(key: String, name: String, paths: [String])] = { [] }
+    @ObservationIgnored var playlists: () -> [(key: String, id: String?, name: String, paths: [String])] = { [] }
+    /// Makes the changes your other devices made to your playlists here too (3.3.6); answers how many changed.
+    @ObservationIgnored var applyChanges: ([[String: Any]]) -> Int = { _ in 0 }
+    /// Settings › Your Devices: your servers and devices, and which are on.
+    private(set) var devices: [DeviceStatus] = []
+    @ObservationIgnored private var heartbeat: Timer?
+    /// This Mac, to the server (so it knows what this Mac sent last time).
+    @ObservationIgnored private let computer: String = {
+        if let id = UserDefaults.standard.string(forKey: "computerID") { return id }
+        let id = UUID().uuidString
+        UserDefaults.standard.set(id, forKey: "computerID")
+        return id
+    }()
     @ObservationIgnored private var token = OnlineKey.read()
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var stopAsked = false
@@ -42,6 +54,17 @@ final class OnlineSync {
             }
         }
         timer?.tolerance = 120
+        // Every minute: tells the server this Mac is on, and asks which of your devices are.
+        heartbeat = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in await self?.refreshDevices() }
+        }
+        heartbeat?.tolerance = 10
+        Task { await refreshDevices() }
+    }
+
+    func refreshDevices() async {
+        guard let account, let token else { devices = []; return }
+        devices = await YourDevices.online(account, token: token, kind: "mac")
     }
 
     func signIn(address: String, user: String, password: String) async -> String? {
@@ -66,6 +89,7 @@ final class OnlineSync {
             self.account = account
             OnlineAccount.save(account)
             status = ""
+            Task { await refreshDevices() }
             if keepSending { Task { await send() } }
             return nil
         }
@@ -79,6 +103,7 @@ final class OnlineSync {
         account = nil
         OnlineAccount.save(nil)
         status = ""
+        devices = []
     }
 
     func stop() { stopAsked = true }
@@ -166,20 +191,33 @@ final class OnlineSync {
     /// Sends your playlists, so they're on Musiplex Online too. The server keeps what was sent last
     /// time, so changes made on a phone stay. Returns how many, or nil if it didn't work (the songs
     /// are sent all the same; the playlists go next time).
-    private func sendPlaylists(_ account: OnlineAccount, _ token: String) async -> Int? {
+    private func sendPlaylists(_ account: OnlineAccount, _ token: String, again: Bool = true) async -> Int? {
         let lists = playlists()
-        guard !lists.isEmpty, let url = url(account, "/library/playlists", token) else { return 0 }
+        guard let url = url(account, "/library/playlists", token) else { return 0 }
         let body: [String: Any] = [
             "source": Host.current().localizedName ?? "Mac",
-            "playlists": lists.map { ["key": $0.key, "name": $0.name, "paths": $0.paths] },
+            "computer": computer,
+            "playlists": lists.map { item -> [String: Any] in
+                var one: [String: Any] = ["name": item.name, "paths": item.paths]
+                if let id = item.id { one["id"] = id } else { one["key"] = item.key }
+                return one
+            },
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         do {
-            let (_, response) = try await session.upload(for: request, from: data)
-            return (response as? HTTPURLResponse)?.statusCode == 200 ? lists.count : nil
+            let (answer, response) = try await session.upload(for: request, from: data)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            // What your phone (or the web, or another computer) changed since: made here too, then
+            // sent once more so the server knows this Mac has it.
+            let json = (try? JSONSerialization.jsonObject(with: answer)) as? [String: Any]
+            let changes = json?["changes"] as? [[String: Any]] ?? []
+            if again, applyChanges(changes) > 0 {
+                _ = await sendPlaylists(account, token, again: false)
+            }
+            return lists.count
         } catch {
             return nil
         }

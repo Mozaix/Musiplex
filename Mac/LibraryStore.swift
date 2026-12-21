@@ -677,12 +677,71 @@ final class LibraryStore {
         return rel.precomposedStringWithCanonicalMapping
     }
 
+    /// Which Musiplex Online playlist each of yours is, when it isn't simply its own (3.3.6): "id:…" for a
+    /// playlist made on another device, "key:…" for your copy of an Apple Music or .m3u playlist.
+    @ObservationIgnored private var onlineLinks: [String: String] =
+        UserDefaults.standard.dictionary(forKey: "onlineLinks") as? [String: String] ?? [:]
+
     /// Your playlists (Apple Music, .m3u and your own), for Musiplex Online: each song by where it
     /// goes on the server. The made-for-you mixes aren't sent: the server makes its own.
-    func onlinePlaylists() -> [(key: String, name: String, paths: [String])] {
+    func onlinePlaylists() -> [(key: String, id: String?, name: String, paths: [String])] {
         playlists.map { list in
-            (key: list.id, name: list.name, paths: list.tracks.compactMap { t in paths[t.id].flatMap(onlinePath) })
+            let paths = list.tracks.compactMap { t in paths[t.id].flatMap(onlinePath) }
+            switch onlineLinks[list.id] {
+            case let link? where link.hasPrefix("id:"): return (key: "", id: String(link.dropFirst(3)), name: list.name, paths: paths)
+            case let link? where link.hasPrefix("key:"): return (key: String(link.dropFirst(4)), id: nil, name: list.name, paths: paths)
+            default: return (key: list.id, id: nil, name: list.name, paths: paths)
+            }
         }
+    }
+
+    /// Changes made to your playlists on your other devices (sent back by Musiplex Online), made
+    /// here too: songs added and removed, new playlists, new names. An Apple Music or .m3u playlist
+    /// gets your own copy (same name) that takes its place. Returns how many playlists changed.
+    func applyOnline(_ changes: [[String: Any]]) -> Int {
+        guard !changes.isEmpty else { return 0 }
+        var byPath: [String: String] = [:]
+        for (id, path) in paths { if let rel = onlinePath(path) { byPath[rel] = id } }
+        func ids(_ any: Any?) -> [String] {
+            (any as? [String] ?? []).compactMap { byPath[$0.precomposedStringWithCanonicalMapping] }
+        }
+        let source = "Musiplex Online"
+        var count = 0
+        for item in changes {
+            guard let onlineID = item["id"] as? String, let name = item["name"] as? String else { continue }
+            let key = item["key"] as? String
+            var mine = onlineLinks.first { $0.value == "id:" + onlineID }?.key
+            if mine == nil, let key {
+                mine = onlineLinks.first { $0.value == "key:" + key }?.key ?? (playlists.contains { $0.id == key } ? key : nil)
+            }
+            if item["new"] as? Bool == true {
+                let songs = ids(item["paths"])
+                if let mine, userPlaylists.contains(where: { $0.id == mine }) {
+                    add(songs, toPlaylist: mine, source: source)
+                } else {
+                    let made = createPlaylist(named: name, with: songs, id: onlineID.hasPrefix("my-") ? onlineID : nil, source: source)
+                    onlineLinks[made] = "id:" + onlineID
+                }
+                count += 1
+                continue
+            }
+            guard var target = mine else { continue }
+            if !userPlaylists.contains(where: { $0.id == target }) {
+                guard let list = playlists.first(where: { $0.id == target }) else { continue }
+                let copy = createPlaylist(named: list.name, with: list.tracks.map(\.id), source: source)
+                onlineLinks[copy] = "key:" + (key ?? target)
+                target = copy
+            }
+            let added = ids(item["add"]), removed = ids(item["remove"])
+            if !added.isEmpty { add(added, toPlaylist: target, source: source) }
+            if !removed.isEmpty { remove(removed, fromPlaylist: target, source: source) }
+            if let now = userPlaylists.first(where: { $0.id == target })?.name, now != name {
+                renamePlaylist(target, to: name, source: source)
+            }
+            count += 1
+        }
+        UserDefaults.standard.set(onlineLinks, forKey: "onlineLinks")
+        return count
     }
 
     // MARK: Floaters

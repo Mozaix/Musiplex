@@ -1975,6 +1975,37 @@ function viewSettings(c) {
   const tb = h(`<div class="btns" style="padding:0 0 8px"><button class="btn small">${icon("sparkles")} Walkthrough</button></div>`);
   tb.firstChild.onclick = openTour; ab.appendChild(tb);
   ab.appendChild(h(`<div class="note">Musiplex ${esc(appVersion())} · ${ANDROID ? "Android" : local && local.windows ? "Windows" : "Desktop"}. Nothing about you is built into the app: the server's PIN and key are made on it, and this ${myWord}'s ID is made here.</div>`));
+  devicesCard(c);
+}
+/** Your Devices (3.3.6), at the very bottom of Settings: Musiplex Online's servers (main and backup)
+ *  and every device of yours, each online or offline. */
+function devicesCard(c) {
+  const d = card(c, "phone", "Your Devices"), rows = h(`<div></div>`), note = h(`<div class="note"></div>`);
+  d.appendChild(rows); d.appendChild(note);
+  const kindHere = ANDROID ? "android" : local ? (local.windows ? "windows" : "linux") : "web";
+  const hereName = ANDROID ? deviceName : local ? (local.name || "This computer") : myDevice();
+  const word = { server: "Server", mac: "Mac", iphone: "iPhone", ipad: "iPad", android: "Android", windows: "Windows", linux: "Linux", web: "Browser" };
+  const guess = n => { n = (n || "").toLowerCase(); return n.includes("iphone") ? "iphone" : n.includes("ipad") ? "ipad" : n.includes("mac") ? "mac" : n.includes("android") || n.includes("galaxy") ? "android" : n.includes("windows") ? "windows" : n.includes("linux") ? "linux" : "web"; };
+  const ago = t => { if (!t) return "Offline"; const m = Math.round((Date.now() / 1000 - t) / 60); return m < 2 ? "Offline" : m < 60 ? `Last seen ${m} min ago` : m < 2880 ? `Last seen ${Math.round(m / 60)} h ago` : `Last seen ${Math.round(m / 1440)} days ago`; };
+  const draw = list => {
+    rows.innerHTML = "";
+    list.forEach(x => rows.appendChild(h(`<div class="kv" style="align-items:center"><span style="color:var(--text)"><b>${esc(x.name)}</b><br><small class="dim">${esc(x.detail)}</small></span><span style="color:${x.online ? "var(--green)" : "var(--dim)"};white-space:nowrap"><span class="ring2" style="background:${x.online ? "var(--green)" : "#8e8e93"}"></span> ${x.online ? "Online" : "Offline"}</span></div>`)));
+  };
+  const local_ = [{ name: hereName, kind: kindHere, online: true, detail: `This ${myWord} · ${word[kindHere]}`, here: true }];
+  devices.filter(x => x.id !== deviceID).forEach(x => local_.push({ name: x.name, kind: x.kind || guess(x.name), online: true, detail: "Connected" }));
+  const origin = isOnline(host) && tokens[host] ? host : Object.keys(tokens).find(o => isOnline(o) && tokens[o]);
+  draw(local_);
+  if (!origin) { note.textContent = "Sign in to Musiplex Online to see your servers and all your devices."; return; }
+  note.textContent = "Updated every minute. Server 1 is your main server and Server 2 its backup.";
+  const load = () => onlineFetch(origin, `/account/devices?kind=${kindHere}&t=${encodeURIComponent(tokens[origin])}`).then(r => {
+    const list = (r.servers || []).map((x, i) => ({ name: `Server ${i + 1}`, kind: "server", online: !!x.online,
+      detail: `${x.role === "backup" ? "Backup" : "Main"} server${x.address ? " · " + x.address.replace(/^https?:\/\//, "") : ""}${x.here ? " · in use" : ""}` }));
+    (r.devices || []).forEach(x => { if (x.here) return; list.push({ name: x.name, kind: x.kind || guess(x.name), online: !!x.online, detail: x.online ? `Online · ${word[x.kind || guess(x.name)] || "Device"}` : ago(x.seen) }); });
+    local_.forEach(x => { const same = list.find(y => y.kind !== "server" && y.name.toLowerCase() === x.name.toLowerCase()); if (same) { same.online = true; same.detail = x.detail; } else list.splice(list.filter(y => y.kind === "server").length, 0, x); });
+    draw(list);
+  }).catch(() => draw([...(alts[origin] && alts[origin].length ? [origin, ...alts[origin]] : [origin]).map((o, i) => ({ name: `Server ${i + 1}`, kind: "server", online: false, detail: o.replace(/^https?:\/\//, "") })), ...local_]));
+  load();
+  const timer = setInterval(() => { if (!document.contains(rows)) return clearInterval(timer); load(); }, 60000);
 }
 /** Android: check GitHub for a newer Musiplex and install it over this one. */
 function phoneUpdates(box) {

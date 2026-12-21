@@ -217,6 +217,7 @@ class Pair:
         self.last_ok = 0.0
         self.last_error = ""
         self.via_public = False         # the home address didn't answer last time: try the public one
+        self.peer_seen = 0.0            # the other server last asked this one something
 
     # ---- what's here
 
@@ -279,6 +280,7 @@ class Pair:
         peer = self.node.peer
         if peer and self.allowed(request, peer["secret"]):
             self.node.moved(request.headers.get("X-Musiplex-Pair-Url"))
+            self.peer_seen = time.time()
             return None
         if (wait := await self.cloud.slow_down(request)):
             return web.json_response({"error": wait}, status=429)
@@ -364,6 +366,19 @@ class Pair:
         return web.json_response({"paired": bool(peer), "role": "backup" if self.node.backup else "main",
                                   "other": peer.get("public") if peer else None,
                                   "lastSync": self.last_ok or None, "problem": self.last_error or None})
+
+    def servers_now(self) -> list[dict]:
+        """This server and the other one, each with whether it's up: this one is (it's answering); the
+        other one is if it was heard from in the last minute (the backup asks every 15 s)."""
+        self.node.load()
+        mine = {"address": self.public() or "", "role": "backup" if self.node.backup else "main", "online": True, "here": True}
+        peer = self.node.peer
+        if not peer:
+            return [mine]
+        heard = max(self.last_ok, self.peer_seen)
+        other = {"address": peer.get("public") or "", "role": "main" if self.node.backup else "backup",
+                 "online": time.time() - heard < 60, "here": False, "seen": heard or None}
+        return [mine, other] if not self.node.backup else [other, mine]
 
     def routes(self, r):
         r.add_post("/pair/hello", self.hello)

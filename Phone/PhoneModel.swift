@@ -37,7 +37,11 @@ final class PhoneModel {
 
     /// Musiplex Online: signed in to an always-on server, used instead of the Mac (see PhoneOnline.swift).
     private(set) var online = OnlineAccount.load()
-    var isOnline: Bool { online != nil }
+    /// Signed in to Musiplex Online, and using it (not the Mac while it can't be reached).
+    var isOnline: Bool { online != nil && !macFallback }
+    /// Musiplex Online didn't answer, so this device is using your Mac instead (Wi‑Fi, USB cable or
+    /// Bluetooth, no internet needed). It goes back online when the Mac's link ends, or while nothing plays (3.3.6).
+    private(set) var macFallback = false
     @ObservationIgnored private var onlineToken = OnlineKey.read()
     /// The key for the server in use: the online sign-in, or the Mac's pairing key.
     private var activeToken: String? { isOnline ? onlineToken : token }
@@ -233,7 +237,7 @@ final class PhoneModel {
         return playlists.compactMap { list in
             var copy = list
             copy.trackIDs = list.trackIDs.filter { isDownloaded($0) }
-            return copy.trackIDs.isEmpty ? nil : copy
+            return copy.trackIDs.isEmpty && !isEditable(list) ? nil : copy
         }
     }
 
@@ -395,16 +399,33 @@ final class PhoneModel {
         if let online {
             guard onlineToken != nil else { link = .signIn; return }
             probing = true
-            if link != .signIn { link = .connecting }
+            if link != .signIn, link != .nearby { link = .connecting }
             Task {
                 // The main server, or its backup when the main one doesn't answer.
                 let up = await OnlineAccount.reachable(online)
                 probing = false
-                guard self.online == online else { return }
-                if let up { open(up) } else { link = .offline; retryLater() }
+                guard self.online == online, self.link != .wifi, self.socket == nil else { return }
+                if let up {
+                    if macFallback { macFallback = false; updateRadios() }
+                    open(up)
+                } else if token != nil {
+                    // No internet, or both servers are off: your Mac instead, over Wi‑Fi, the USB
+                    // cable or Bluetooth (3.3.6). Online is asked again each time.
+                    if !macFallback { macFallback = true; updateRadios() }
+                    if link != .nearby { reconnectToMac() } else { retryLater() }
+                } else {
+                    link = .offline
+                    retryLater()
+                }
             }
             return
         }
+        reconnectToMac()
+    }
+
+    /// Your Mac: home Wi‑Fi, the USB cable, Tailscale, then Bluetooth.
+    private func reconnectToMac() {
+        guard link != .wifi, socket == nil, !probing else { return }
         // Test switch (launch with `-nearbyOnly YES`): skip Wi‑Fi to exercise Bluetooth.
         if UserDefaults.standard.bool(forKey: "nearbyOnly") {
             if link != .nearby { link = .connecting }
@@ -423,6 +444,7 @@ final class PhoneModel {
         guard !candidates.isEmpty else {
             if link != .nearby { link = nearby.hasMacNearby ? .connecting : .searching }
             nearby.connect()
+            if online != nil { retryLater() }      // and ask Musiplex Online again soon
             return
         }
         probing = true
@@ -561,6 +583,10 @@ final class PhoneModel {
                     self.nearby.disconnect()
                 }
                 return
+            }
+            if self.online != nil, !self.macFallback {
+                guard self.token != nil else { self.nearby.disconnect(); return }
+                self.macFallback = true          // Musiplex Online is out of reach; your Mac is right here
             }
             self.viaNearby = true
             self.link = .connecting
@@ -708,7 +734,10 @@ final class PhoneModel {
             }
             macName = m.name ?? "Mac"
             devices = m.devices ?? []
+            if !isOnline { lastMacName = macName; UserDefaults.standard.set(macName, forKey: "lastMacName") }
             link = viaNearby ? .nearby : .wifi
+            if macFallback { watchForOnline() }
+            refreshDevices()
             ArtCache.shared.resetMisses()
             if let state = m.state { session.follow(state) }
             fetchCatalog()
@@ -795,6 +824,57 @@ final class PhoneModel {
         }
     }
 
+    // MARK: Your Devices (3.3.6)
+
+    /// Settings › Your Devices: servers and devices, and which are on.
+    private(set) var deviceStatus: [DeviceStatus] = []
+    @ObservationIgnored private var onlineDevices: [DeviceStatus] = []
+    @ObservationIgnored private var lastMacName = UserDefaults.standard.string(forKey: "lastMacName")
+    @ObservationIgnored private var devicesAsked = Date.distantPast
+
+    /// Asks Musiplex Online (at most once every 20 s) and adds what this device sees by itself.
+    func refreshDevices(force: Bool = false) {
+        rebuildDeviceStatus()
+        guard let online, let onlineToken, force || Date().timeIntervalSince(devicesAsked) > 20 else { return }
+        devicesAsked = Date()
+        Task {
+            onlineDevices = await YourDevices.online(online, token: onlineToken, kind: kind)
+            rebuildDeviceStatus()
+        }
+    }
+
+    private func rebuildDeviceStatus() {
+        var local = [DeviceStatus(id: "here", name: UIDevice.current.name, kind: kind == "ipad" ? .ipad : .iphone,
+                                  online: true, detail: "This \(deviceWord)", here: true)]
+        let onMac = isLinked && !isOnline
+        if onMac || lastMacName != nil || USBLink.shared.available || lanHost != nil {
+            let name = onMac ? macName : (lastMacName ?? "Your Mac")
+            let near = USBLink.shared.available || lanHost != nil
+            let detail = onMac ? (viaUSB ? "Connected by USB cable" : link == .nearby ? "Connected by Bluetooth" : "Connected on Wi‑Fi")
+                : USBLink.shared.available ? "Plugged in by USB" : lanHost != nil ? "On this Wi‑Fi" : "Not nearby"
+            local.append(DeviceStatus(id: "mac", name: name, kind: .mac, online: onMac || near, detail: detail))
+        }
+        for d in devices where d.id != deviceID && d.kind != "mac" {
+            local.append(DeviceStatus(id: "linked-" + d.id, name: d.name, kind: DeviceStatus.kind(d.kind, name: d.name),
+                                      online: true, detail: "Connected"))
+        }
+        deviceStatus = YourDevices.merge(onlineDevices, local: local)
+    }
+
+    /// While on the Mac instead of Musiplex Online: goes back online once it answers and nothing is playing.
+    private func watchForOnline() {
+        Task { [weak self] in
+            while let self, self.macFallback, self.active {
+                try? await Task.sleep(for: .seconds(90))
+                guard self.macFallback, let online = self.online, !self.session.state.isPlaying else { continue }
+                if await OnlineAccount.reachable(online) != nil, self.macFallback, !self.session.state.isPlaying {
+                    self.switchServer {}
+                    return
+                }
+            }
+        }
+    }
+
     // MARK: Musiplex Online
 
     /// Signs in (or makes an account with an invite) and switches to the online server.
@@ -844,6 +924,7 @@ final class PhoneModel {
         socket = nil
         if viaNearby { nearby.disconnect(); viaNearby = false }
         session.detach()
+        macFallback = false
         change()
         host = nil
         link = .searching
@@ -907,6 +988,8 @@ final class PhoneModel {
         rebuildCopies()
         rebuildLists()
         publish()
+        if save, isLinked { flushPending() }
+        keepCoversOffline()
     }
 
     /// Applies (or lifts) duplicate hiding to songs, albums and playlists.
@@ -1085,6 +1168,8 @@ final class PhoneModel {
     }
 
     private func artData(_ id: String) async -> Data? {
+        // A song on this device has its cover inside the file: no connection needed (3.3.6).
+        if let file = localCopy(id), let data = await Self.embeddedArt(file) { return data }
         if link == .wifi, let url = remoteURL("art/\(id)") {
             guard let (data, response) = try? await URLSession.shared.data(from: url),
                   (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
@@ -1100,6 +1185,39 @@ final class PhoneModel {
                 try? await Task.sleep(for: .seconds(10))
                 resolveArt(id, nil)
             }
+        }
+    }
+
+    /// The cover inside a song file (MP3, M4A, FLAC…), if it has one.
+    nonisolated static func embeddedArt(_ file: URL) async -> Data? {
+        let asset = AVURLAsset(url: file)
+        guard let items = try? await asset.load(.commonMetadata) else { return nil }
+        for item in items where item.commonKey == .commonKeyArtwork {
+            if let data = try? await item.load(.dataValue), !data.isEmpty { return data }
+        }
+        return nil
+    }
+
+    @ObservationIgnored private var coverRun: Task<Void, Never>?
+
+    /// Keeps a cover on this device for every downloaded song and every song in your playlists, so
+    /// they show with no connection and after the app is closed. Downloaded songs use the cover in
+    /// their file; others are fetched once, on Wi‑Fi.
+    func keepCoversOffline() {
+        guard coverRun == nil else { return }
+        let ids = Array(Set(downloads.ids + rawCatalog.playlists.filter { $0.subtitle?.hasPrefix("auto") != true }.flatMap(\.trackIDs)))
+        let dir = artDir
+        coverRun = Task { [weak self] in
+            let missing = await Task.detached(priority: .utility) {
+                ids.filter { !FileManager.default.fileExists(atPath: dir.appendingPathComponent("\($0).jpg").path) }
+            }.value
+            for id in missing {
+                guard let self, !Task.isCancelled else { break }
+                let online = self.link == .wifi && LyricsStore.shared.onWiFi
+                guard online || self.isDownloaded(id) else { continue }
+                _ = await ArtCache.shared.image(id)
+            }
+            self?.coverRun = nil
         }
     }
 
@@ -1161,11 +1279,11 @@ final class PhoneModel {
     func isEditable(_ list: Playlist) -> Bool { list.subtitle == "mine" || list.id.hasPrefix("my-") }
 
     func removeFromPlaylist(_ ids: [String], playlistID: String) {
-        transmit(Message(type: "playlist", text: playlistID, removeIDs: ids))
+        edit(Message(type: "playlist", text: playlistID, removeIDs: ids))
     }
 
     func renamePlaylist(_ playlistID: String, to name: String) {
-        transmit(Message(type: "playlist", name: name, text: playlistID))
+        edit(Message(type: "playlist", name: name, text: playlistID))
     }
 
     /// Saves a new playlist order on the Mac (shown on every device).
@@ -1182,18 +1300,108 @@ final class PhoneModel {
     }
 
     func deletePlaylist(_ playlistID: String) {
-        transmit(Message(type: "deletePlaylist", text: playlistID))
+        edit(Message(type: "deletePlaylist", text: playlistID))
     }
 
     /// Song IDs waiting for a name for a new playlist.
     var newPlaylistIDs: [String]?
 
     func addToPlaylist(_ ids: [String], playlistID: String) {
-        transmit(Message(type: "playlist", ids: ids, text: playlistID))
+        edit(Message(type: "playlist", ids: ids, text: playlistID))
     }
 
     func createPlaylist(named name: String, with ids: [String]) {
-        transmit(Message(type: "playlist", name: name, ids: ids))
+        // Its ID is made here, so changes made to it offline find it once it's on the server.
+        edit(Message(type: "playlist", name: name, ids: ids, text: "my-" + UUID().uuidString))
+    }
+
+    // MARK: Playlist changes made offline (3.3.6)
+    // Your playlists stay on this device. Changes made while it isn't connected show straight away,
+    // are kept, and go to your Mac or Musiplex Online (adds and removes) the next time it connects.
+
+    private struct PendingEdit: Codable {
+        var message: Message
+        /// Each song by its title and artist, to find it on a server that calls it something else.
+        var songs: [String: String]
+        var playlistName: String?
+    }
+
+    @ObservationIgnored private var pendingEdits: [PendingEdit] = {
+        guard let data = UserDefaults.standard.data(forKey: "pendingPlaylistEdits") else { return [] }
+        return (try? JSONDecoder().decode([PendingEdit].self, from: data)) ?? []
+    }()
+    /// Changes waiting to be sent (shown in Settings).
+    var pendingEditCount: Int { pendingEdits.count }
+
+    private func savePending() {
+        UserDefaults.standard.set(try? JSONEncoder().encode(pendingEdits), forKey: "pendingPlaylistEdits")
+    }
+
+    private func edit(_ m: Message) {
+        if isLinked, pendingEdits.isEmpty {
+            transmit(m)
+            return
+        }
+        var songs: [String: String] = [:]
+        for id in (m.ids ?? []) + (m.removeIDs ?? []) {
+            if let t = track(id) { songs[id] = Self.songKey(t) }
+        }
+        let name = m.text.flatMap { pid in rawCatalog.playlists.first { $0.id == pid }?.name }
+        pendingEdits.append(PendingEdit(message: m, songs: songs, playlistName: m.name ?? name))
+        savePending()
+        applyLocally(m)
+        if isLinked { flushPending() }
+    }
+
+    nonisolated static func songKey(_ t: Track) -> String {
+        "\(t.title.lowercased().trimmingCharacters(in: .whitespaces))|\(t.artist.lowercased().trimmingCharacters(in: .whitespaces))"
+    }
+
+    /// Makes a change to the playlists kept on this device (and saves them).
+    private func applyLocally(_ m: Message) {
+        var catalog = rawCatalog
+        if m.type == "deletePlaylist" {
+            catalog.playlists.removeAll { $0.id == m.text }
+        } else if let i = catalog.playlists.firstIndex(where: { $0.id == m.text }) {
+            if let name = m.name, !name.isEmpty { catalog.playlists[i].name = name }
+            for id in m.ids ?? [] where !catalog.playlists[i].trackIDs.contains(id) { catalog.playlists[i].trackIDs.append(id) }
+            let gone = Set(m.removeIDs ?? [])
+            catalog.playlists[i].trackIDs.removeAll { gone.contains($0) }
+        } else {
+            let id = m.text ?? "my-" + UUID().uuidString
+            catalog.playlists.insert(Playlist(id: id, name: m.name ?? "New Playlist", subtitle: "mine", trackIDs: m.ids ?? []), at: 0)
+        }
+        rawCatalog = catalog
+        rebuildLists()
+        let file = catalogFile
+        Task.detached(priority: .utility) {
+            if let data = try? JSONEncoder().encode(catalog) { try? data.write(to: file, options: .atomic) }
+        }
+    }
+
+    /// Sends the changes made offline, each song and playlist found by name on this server.
+    private func flushPending() {
+        guard isLinked, !pendingEdits.isEmpty, !rawCatalog.tracks.isEmpty else { return }
+        var byKey: [String: String] = [:]
+        for t in rawCatalog.tracks { byKey[Self.songKey(t)] = byKey[Self.songKey(t)] ?? t.id }
+        func here(_ id: String, _ edit: PendingEdit) -> String? {
+            if byID[id] != nil { return id }
+            return edit.songs[id].flatMap { byKey[$0] }
+        }
+        let edits = pendingEdits
+        pendingEdits = []
+        savePending()
+        for e in edits {
+            var m = e.message
+            m.ids = m.ids?.compactMap { here($0, e) }
+            m.removeIDs = m.removeIDs?.compactMap { here($0, e) }
+            if let pid = m.text, !rawCatalog.playlists.contains(where: { $0.id == pid }), let name = e.playlistName,
+               let same = rawCatalog.playlists.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame && isEditable($0) }) {
+                m.text = same.id
+            }
+            if m.type == "deletePlaylist", !rawCatalog.playlists.contains(where: { $0.id == m.text }) { continue }
+            transmit(m)
+        }
     }
 
     func sendToAppleMusic(_ playlistID: String) {
