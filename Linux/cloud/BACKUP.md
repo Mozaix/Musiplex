@@ -8,6 +8,9 @@ A server taken out of the house (a phone server on mobile data) stops counting a
 longer moves your address to wherever it is, so the one still at home keeps serving everyone.
 The backup needs one copy of the first server's HTTPS certificate, which it gets while both are
 at home; until then its Musiplex Server app says "This backup isn't serving yet".
+A Linux backup can instead get its own certificate, so it never needs the first server for it
+(Let's Encrypt through DuckDNS, renewed by itself): `sudo bash /opt/musiplex/Linux/cloud/own-cert.sh`
+(add `--test` first for a dry run that changes nothing).
 
 - **Your first server** is the one you already set up ([ANDROID.md](ANDROID.md) or
   [LINUX.md](LINUX.md)). It keeps your address, `https://yourname.duckdns.org`.
