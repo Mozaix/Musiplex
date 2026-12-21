@@ -22,13 +22,16 @@ final class HTTPServer: @unchecked Sendable {
     private let token: String
     private let artDir: URL
 
-    // Listen Together: guests with the code can search the songs and add to the queue.
+    // Listen Together: guests with the code can pause, skip, browse your songs, albums and playlists, play and add.
     private var jamCode: String?
     private var jamState = Data("{}".utf8)
     private var jamSongs: [(id: String, title: String, artist: String, text: String)] = []
+    private var jamAlbums: [Playlist] = []
+    private var jamPlaylists: [Playlist] = []
     private var lastAdd: [String: Date] = [:]
-    /// Adds a guest's song to the queue (called on the main thread).
-    var onJamAdd: ((String) -> Void)?
+    private var lastTap: [String: Date] = [:]
+    /// A guest's add, pause, skip or play (called on the main thread).
+    var onJamCommand: ((Command) -> Void)?
     /// Blend: your taste file, and making a playlist from a friend's (main thread; returns its name).
     var onBlendExport: (() -> Data)?
     var onBlendImport: ((Data) -> String?)?
@@ -50,13 +53,17 @@ final class HTTPServer: @unchecked Sendable {
         lock.unlock()
         queue.async { [weak self] in
             let packed = Self.gzip(library)
-            struct Lite: Decodable { let tracks: [Track] }
-            let songs = ((try? JSONDecoder().decode(Lite.self, from: library))?.tracks ?? []).map {
+            struct Lite: Decodable { let tracks: [Track]; let albums: [Playlist]?; let playlists: [Playlist]? }
+            let lite = try? JSONDecoder().decode(Lite.self, from: library)
+            let songs = (lite?.tracks ?? []).map {
                 (id: $0.id, title: $0.title, artist: $0.artist, text: "\($0.title) \($0.artist) \($0.album)".lowercased())
             }
             guard let self else { return }
             self.lock.lock()
-            if self.library == library { self.libraryGzip = packed; self.jamSongs = songs }
+            if self.library == library {
+                self.libraryGzip = packed; self.jamSongs = songs
+                self.jamAlbums = lite?.albums ?? []; self.jamPlaylists = lite?.playlists ?? []
+            }
             self.lock.unlock()
         }
     }
@@ -343,30 +350,71 @@ final class HTTPServer: @unchecked Sendable {
             return respond(conn, 200, "OK", type: "text/html; charset=utf-8", body: Data(JamPage.html.utf8))
         }
         let code = comps.queryItems?.first(where: { $0.name == "c" })?.value
-        lock.lock(); let live = jamCode, state = jamState, songs = jamSongs; lock.unlock()
+        lock.lock(); let live = jamCode, state = jamState, songs = jamSongs, albums = jamAlbums, playlists = jamPlaylists; lock.unlock()
         guard let live, code == live else { return respond(conn, 403, "Forbidden") }
-        let q = comps.queryItems?.first(where: { $0.name == "q" })?.value?.lowercased().trimmingCharacters(in: .whitespaces) ?? ""
+        func item(_ name: String) -> String? { comps.queryItems?.first(where: { $0.name == name })?.value }
+        let q = item("q")?.lowercased().trimmingCharacters(in: .whitespaces) ?? ""
+        let byID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let song = { (s: (id: String, title: String, artist: String, text: String)) in ["id": s.id, "title": s.title, "artist": s.artist] }
+        let subtitle = { (p: Playlist) in p.subtitle.map { $0 == "mine" || $0.hasPrefix("auto") ? "" : $0 } ?? "" }
+        func listed(_ kind: String?, _ id: String?) -> Playlist? {
+            (kind == "album" ? albums : kind == "playlist" ? playlists : []).first { $0.id == id }
+        }
+        let who: String = {
+            if case .hostPort(let host, _) = conn.endpoint { return "\(host)" }
+            return "?"
+        }()
+        /// A guest can do this now (and it's noted), or did it too recently.
+        func spaced(_ log: ReferenceWritableKeyPath<HTTPServer, [String: Date]>, _ gap: TimeInterval) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            if let last = self[keyPath: log][who], Date().timeIntervalSince(last) < gap { return false }
+            self[keyPath: log][who] = Date()
+            return true
+        }
+        let run = { (c: Command) in DispatchQueue.main.async { [weak self] in self?.onJamCommand?(c) } }
         switch path {
         case "/jam/state":
-            respond(conn, 200, "OK", type: "application/json", body: state)
+            // The time now, so the page can move the progress bar on its own.
+            var obj = (try? JSONSerialization.jsonObject(with: state)) as? [String: Any] ?? [:]
+            obj["clock"] = Date().timeIntervalSince1970
+            json(conn, obj)
         case "/jam/search":
             let words = q.split(separator: " ").map(String.init)
             let hits = (words.isEmpty ? Array(songs.shuffled().prefix(30)) : Array(songs.filter { s in words.allSatisfy { s.text.contains($0) } }.prefix(40)))
-            json(conn, ["songs": hits.map { ["id": $0.id, "title": $0.title, "artist": $0.artist] }])
+            json(conn, ["songs": hits.map(song)])
+        case "/jam/browse":
+            // Albums and playlists (3.3.8): friends can look through them and play from them.
+            let pick = { (lists: [Playlist]) in lists.filter { !$0.trackIDs.isEmpty }.map {
+                ["id": $0.id, "name": $0.name, "subtitle": subtitle($0), "count": $0.trackIDs.count, "cover": $0.trackIDs[0]] as [String: Any]
+            } }
+            json(conn, ["albums": pick(albums), "playlists": pick(playlists)])
+        case "/jam/list":
+            guard let found = listed(item("kind"), item("id")) else { return respond(conn, 404, "Not Found") }
+            json(conn, ["name": found.name, "subtitle": subtitle(found), "songs": found.trackIDs.compactMap { byID[$0] }.map(song)])
+        case "/jam/control":
+            guard method == "POST", let a = item("a"), ["toggle", "next", "prev"].contains(a) else { return respond(conn, 400, "Bad Request") }
+            guard spaced(\.lastTap, 0.7) else { return respond(conn, 429, "Too Many Requests") }
+            run(Command(action: a))
+            json(conn, ["ok": true])
+        case "/jam/play":
+            guard method == "POST" else { return respond(conn, 400, "Bad Request") }
+            let ids: [String], index: Int
+            if item("kind") == "song" {
+                guard let id = item("id"), byID[id] != nil else { return respond(conn, 400, "Bad Request") }
+                ids = [id]; index = 0
+            } else {
+                ids = listed(item("kind"), item("id"))?.trackIDs.filter { byID[$0] != nil } ?? []
+                guard !ids.isEmpty else { return respond(conn, 404, "Not Found") }
+                index = item("song").flatMap { ids.firstIndex(of: $0) } ?? 0
+            }
+            guard spaced(\.lastTap, 0.7) else { return respond(conn, 429, "Too Many Requests") }
+            run(Command(action: "play", ids: ids, index: index))
+            json(conn, ["ok": true])
         case "/jam/add":
-            guard method == "POST", let id = comps.queryItems?.first(where: { $0.name == "id" })?.value,
-                  songs.contains(where: { $0.id == id }) else { return respond(conn, 400, "Bad Request") }
+            guard method == "POST", let id = item("id"), byID[id] != nil else { return respond(conn, 400, "Bad Request") }
             // One song every few seconds per guest, so nobody floods the queue.
-            let who: String = {
-                if case .hostPort(let host, _) = conn.endpoint { return "\(host)" }
-                return "?"
-            }()
-            lock.lock()
-            let recent = lastAdd[who].map { Date().timeIntervalSince($0) < 4 } ?? false
-            if !recent { lastAdd[who] = Date() }
-            lock.unlock()
-            if recent { return respond(conn, 429, "Too Many Requests") }
-            DispatchQueue.main.async { [weak self] in self?.onJamAdd?(id) }
+            guard spaced(\.lastAdd, 4) else { return respond(conn, 429, "Too Many Requests") }
+            run(Command(action: "enqueue", ids: [id]))
             json(conn, ["ok": true])
         case let p where p.hasPrefix("/jam/art/"):
             let id = String(p.dropFirst(9)).filter { $0.isHexDigit }

@@ -1043,6 +1043,7 @@ class Server:
         self.guess_cache: tuple[str, list[str]] | None = None
         self.mix_cache: tuple[str, list[dict]] | None = None
         self.jam_adds: dict[str, float] = {}
+        self.jam_taps: dict[str, float] = {}
         self.awake = False
         self.clients: dict[web.WebSocketResponse, dict] = {}
         self.seen_seqs: dict[str, list[int]] = {}
@@ -1284,19 +1285,65 @@ class Server:
             s = self.session.state
             cur = lib.by_id.get(self.session.current() or "")
             nxt = [lib.by_id[i] for i in s["queue"][s["index"] + 1:s["index"] + 6] if i in lib.by_id]
-            return web.json_response({"name": socket.gethostname(), "playing": s["isPlaying"],
-                                      "now": {"id": cur["id"], "title": cur["title"], "artist": cur["artist"]} if cur else None,
-                                      "next": [{"title": t["title"], "artist": t["artist"]} for t in nxt]})
+            t = now()
+            return web.json_response({"name": socket.gethostname().split(".")[0], "playing": s["isPlaying"],
+                                      "now": {"id": cur["id"], "title": cur["title"], "artist": cur["artist"],
+                                              "duration": cur.get("duration") or 0} if cur else None,
+                                      "position": self.session.position(), "stamp": t, "clock": t,
+                                      "next": [{"title": t["title"], "artist": t["artist"]} for t in nxt]},
+                                     headers={"Cache-Control": "no-store"})
+        song = lambda t: {"id": t["id"], "title": t["title"], "artist": t["artist"]}
         if path == "/jam/search":
             words = (request.query.get("q") or "").lower().split()
-            hits = [t for t in lib.tracks if words and all(w in f"{t['title']} {t['artist']} {t['album']}".lower() for w in words)][:30]
-            return web.json_response({"songs": [{"id": t["id"], "title": t["title"], "artist": t["artist"]} for t in hits]})
+            hits = ([t for t in lib.tracks if all(w in f"{t['title']} {t['artist']} {t['album']}".lower() for w in words)][:40]
+                    if words else random.sample(lib.tracks, min(30, len(lib.tracks))))
+            return web.json_response({"songs": [song(t) for t in hits]})
+        # Albums and playlists (3.3.8): friends can look through them and play from them.
+        if path == "/jam/browse":
+            cat = lib.catalog([])
+            pick = lambda lists: [{"id": a["id"], "name": a["name"], "subtitle": "" if a.get("subtitle") == "mine" else a.get("subtitle") or "",
+                                   "count": len(a["trackIDs"]), "cover": a["trackIDs"][0]} for a in lists if a["trackIDs"]]
+            return web.json_response({"albums": pick(cat["albums"]), "playlists": pick(cat["playlists"])})
+        def listed(kind, lid):
+            cat = lib.catalog([])
+            return next((a for a in cat["albums" if kind == "album" else "playlists"] if a["id"] == lid), None)
+        if path == "/jam/list":
+            found = listed(request.query.get("kind"), request.query.get("id") or "")
+            if not found:
+                return web.Response(status=404)
+            return web.json_response({"name": found["name"], "subtitle": "" if found.get("subtitle") == "mine" else found.get("subtitle") or "",
+                                      "songs": [song(lib.by_id[i]) for i in found["trackIDs"] if i in lib.by_id]})
+        # Online, every guest comes through the gateway, which spaces out each guest's taps itself.
+        who = "" if self.cloud else request.remote or "?"
+        if path in ("/jam/control", "/jam/play") and request.method == "POST":
+            # Pause, skip and play: a moment apart per guest, so nobody can hammer it.
+            if who and now() - self.jam_taps.get(who, 0) < 0.7:
+                return web.Response(status=429)
+            self.jam_taps[who] = now()
+            if path == "/jam/control":
+                a = request.query.get("a")
+                if a not in ("toggle", "next", "prev"):
+                    return web.Response(status=400)
+                self.session.perform({"action": a})
+                return web.json_response({"ok": True})
+            kind, lid = request.query.get("kind"), request.query.get("id") or ""
+            if kind == "song":
+                if lid not in lib.by_id:
+                    return web.Response(status=400)
+                self.session.perform({"action": "play", "ids": [lid], "index": 0})
+                return web.json_response({"ok": True})
+            found = listed(kind, lid)
+            ids = [i for i in (found or {}).get("trackIDs", []) if i in lib.by_id]
+            if not ids:
+                return web.Response(status=404)
+            first = request.query.get("song")
+            self.session.perform({"action": "play", "ids": ids, "index": ids.index(first) if first in ids else 0})
+            return web.json_response({"ok": True})
         if path == "/jam/add" and request.method == "POST":
             tid = request.query.get("id") or ""
             if tid not in lib.by_id:
                 return web.Response(status=400)
-            who = request.remote or "?"
-            if now() - self.jam_adds.get(who, 0) < 4:
+            if who and now() - self.jam_adds.get(who, 0) < 4:
                 return web.Response(status=429)
             self.jam_adds[who] = now()
             self.session.perform({"action": "enqueue", "ids": [tid]})
@@ -1304,7 +1351,8 @@ class Server:
         if path.startswith("/jam/art/"):
             tid = "".join(ch for ch in path[9:] if ch in "0123456789abcdef")
             art = lib.art_dir / f"{tid}.jpg"
-            return web.FileResponse(art) if tid and art.exists() else web.Response(status=404)
+            return (web.FileResponse(art, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+                    if tid and art.exists() else web.Response(status=404))
         return web.Response(status=404)
 
     async def focus_state(self, request):
@@ -2483,6 +2531,8 @@ class Server:
         http.router.add_get("/jam", self.jam)
         http.router.add_get("/jam/{rest:.*}", self.jam)
         http.router.add_post("/jam/add", self.jam)
+        http.router.add_post("/jam/control", self.jam)
+        http.router.add_post("/jam/play", self.jam)
         http.router.add_get("/catalog", self.catalog)
         http.router.add_get("/art/{id}", self.art)
         http.router.add_get("/file/{name}", self.file)

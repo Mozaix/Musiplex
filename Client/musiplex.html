@@ -1583,7 +1583,7 @@ function moreMenu(x, y) {
 function togetherSheet() {
   const code = state && state.jam, link = code ? `${base()}/jam?c=${code}` : "";
   const box = sheet("jam", `<h3>Listen Together <button class="x" data-close>Close</button></h3>
-    <div class="note" style="padding:0 16px 10px">${code ? (isOnline(wsHost) ? "Friends open this link from anywhere." : "Friends on the same Wi‑Fi open this link.") + " They can search your songs and add them to the queue; only you control playback." : "Let friends on your Wi‑Fi add songs to what's playing, from their own phone's browser. No app or account needed."}</div>
+    <div class="note" style="padding:0 16px 10px">${code ? (isOnline(wsHost) ? "Friends open this link from anywhere." : "Friends on the same Wi‑Fi open this link.") + " They can pause and skip, and play or add songs from your albums and playlists." : "Let friends on your Wi‑Fi control and add to what's playing, from their own phone's browser. No app or account needed."}</div>
     ${code ? `<div style="padding:0 16px 10px"><code style="user-select:all;word-break:break-all">${esc(link)}</code></div>` : ""}
     <div class="btns">${code ? `<button class="btn" id="jcopy">${icon("copy")} Copy Link</button><button class="btn red" id="jend">End</button>` : `<button class="btn" id="jstart">${icon("play")} Start</button>`}</div>`);
   const q = id => box.querySelector(id);

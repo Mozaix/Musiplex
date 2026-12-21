@@ -255,7 +255,7 @@ struct TogetherSheet: View {
         VStack(spacing: 16) {
             Label("Listen Together", systemImage: "person.2.wave.2").font(.title3.bold())
             if let code = state.jam, let url = link(code) {
-                Text("Friends on the same Wi‑Fi scan this or open the link. They can search your songs and add them to the queue; only you control playback.")
+                Text("Friends on the same Wi‑Fi scan this or open the link. They can pause and skip, and play or add songs from your albums and playlists.")
                     .font(.callout).foregroundStyle(Theme.dim).multilineTextAlignment(.center)
                 if let qr = Self.qr(url) {
                     Image(decorative: qr, scale: 1).interpolation(.none).resizable().frame(width: 200, height: 200)
@@ -272,7 +272,7 @@ struct TogetherSheet: View {
                 Text("Connect to your Musiplex server first: friends join through it.")
                     .font(.callout).foregroundStyle(Theme.dim).multilineTextAlignment(.center)
             } else {
-                Text("Let friends on your Wi‑Fi add songs to what's playing, from their own phone's browser. No app or account needed.")
+                Text("Let friends on your Wi‑Fi control and add to what's playing, from their own phone's browser. No app or account needed.")
                     .font(.callout).foregroundStyle(Theme.dim).multilineTextAlignment(.center)
                 Button {
                     let letters = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")

@@ -123,7 +123,7 @@ final class AppModel {
             self?.lastfm.observe(library.track(session.state.currentID), playing: session.state.isPlaying)
             if session.state.isPlaying { self?.online.live.localStarted() }   // one sound at a time
         }
-        server.http.onJamAdd = { id in session.perform(Command(action: "enqueue", ids: [id])) }
+        server.http.onJamCommand = { c in session.perform(c) }
         server.http.onBlendExport = { [weak self] in self?.blendExport() ?? Data() }
         server.http.onBlendImport = { [weak self] data in self?.blendImport(data) }
         server.onEditTrack = { id, edit in library.edit(id, edit) }
@@ -467,7 +467,8 @@ final class AppModel {
         let next = s.queue.dropFirst(s.index + 1).prefix(5).compactMap { library.track($0) }
         let obj: [String: Any] = [
             "name": Host.current().localizedName ?? "Musiplex", "playing": s.isPlaying,
-            "now": now.map { ["id": $0.id, "title": $0.title, "artist": $0.artist] } as Any,
+            "now": now.map { ["id": $0.id, "title": $0.title, "artist": $0.artist, "duration": $0.duration] } as Any,
+            "position": session.livePosition, "stamp": Date().timeIntervalSince1970,
             "next": next.map { ["title": $0.title, "artist": $0.artist] },
         ]
         server.http.setJam(code: code, state: (try? JSONSerialization.data(withJSONObject: obj)) ?? Data("{}".utf8))

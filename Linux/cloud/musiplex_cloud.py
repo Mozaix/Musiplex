@@ -812,11 +812,12 @@ class Cloud:
         if not name or name not in self.accounts.users:
             self.failed(request)
             return web.Response(status=403)
-        if request.path == "/jam/add":
-            ip = self.address(request)
-            if now() - self.jam_adds.get(ip, 0) < 4:
+        if request.method == "POST":
+            # Adding a song: one every few seconds per guest. Pause, skip and play: a moment apart.
+            key, gap = (self.address(request), 4) if request.path == "/jam/add" else ("tap " + self.address(request), 0.7)
+            if now() - self.jam_adds.get(key, 0) < gap:
                 return web.Response(status=429)
-            self.jam_adds[ip] = now()
+            self.jam_adds[key] = now()
         return await self.forward(request, self.backend(name), list(request.query.items()))
 
     def note_jam(self, name: str, state):
