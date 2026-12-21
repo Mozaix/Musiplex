@@ -138,14 +138,15 @@ def start_at_sign_in(on: bool):
     if not WINDOWS:
         return
     import winreg
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
-        if on:
+    if on:      # (the list is made if this account doesn't have one yet)
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
             winreg.SetValueEx(k, "Musiplex Online", 0, winreg.REG_SZ, subprocess.list2cmdline(me() + ["--run"]))
-        else:
-            try:
-                winreg.DeleteValue(k, "Musiplex Online")
-            except OSError:
-                pass
+        return
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+            winreg.DeleteValue(k, "Musiplex Online")
+    except OSError:     # no list, or not in it: nothing to turn off
+        pass
 
 
 def lid_stays_awake(on: bool):
@@ -465,7 +466,6 @@ def set_up(say, sub: str, token: str, owner: str, password: str, email: str, awa
 
 def selftest() -> int:
     """CI: the setup and the server in a scratch folder, with a made-up address and Caddy's own test certificate."""
-    out = []
     log = HOME / "selftest.log"
     HOME.mkdir(parents=True, exist_ok=True)
 
@@ -474,19 +474,20 @@ def selftest() -> int:
         with open(log, "a", encoding="utf-8") as f:
             f.write(" ".join(str(x) for x in a) + "\n")
     try:
-        set_up(out.append, "ci-test", "00000000-0000-0000-0000-000000000000", "owner1", "test-pass-111", "", False, test=True)
+        show("selftest: starting in", HOME)
+        set_up(show, "ci-test", "00000000-0000-0000-0000-000000000000", "owner1", "test-pass-111", "", False, test=True)
         req = urllib.request.Request(f"http://127.0.0.1:{GATEWAY_PORT}/account/login", method="POST",
                                      data=json.dumps({"user": "owner1", "password": "test-pass-111", "device": "ci"}).encode(),
                                      headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=20) as r:
             ok = b"token" in r.read()
         https = listening(int(read_json(INFO)["https_port"]))
-        show("\n".join(out))
         show("sign-in:", ok, "· HTTPS port answers:", https)
         return 0 if ok and https else 1
     except Exception as e:                                  # noqa: BLE001
-        show("\n".join(out))
-        show("selftest failed:", e)
+        show("selftest failed:", repr(e))
+        import traceback
+        show(traceback.format_exc())
         try:
             show(LOG.read_text(errors="replace")[-3000:])
         except OSError:

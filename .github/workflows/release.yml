@@ -59,12 +59,18 @@ jobs:
           pwsh Windows/get-caddy.ps1 -Dest dist
       - name: Check that Musiplex Server sets up and answers (selftest)
         shell: pwsh
+        timeout-minutes: 10
         run: |
           $env:MUSIPLEX_ONLINE_HOME = Join-Path $env:RUNNER_TEMP "musiplex-online"
-          $p = Start-Process dist/MusiplexServer.exe -ArgumentList "--selftest" -Wait -PassThru
+          # wait for the program itself only (not the server it starts), at most 5 minutes
+          $p = Start-Process dist/MusiplexServer.exe -ArgumentList "--selftest" -PassThru
+          $done = $p.WaitForExit(300000)
           Get-Content "$env:MUSIPLEX_ONLINE_HOME/selftest.log" -ErrorAction SilentlyContinue
           Get-Process MusiplexServer, caddy -ErrorAction SilentlyContinue | Stop-Process -Force
-          if ($p.ExitCode -ne 0) { Get-Content "$env:MUSIPLEX_ONLINE_HOME/server.log" -Tail 60 -ErrorAction SilentlyContinue; throw "Musiplex Server selftest failed" }
+          if (-not $done -or $p.ExitCode -ne 0) {
+            Get-Content "$env:MUSIPLEX_ONLINE_HOME/server.log" -Tail 60 -ErrorAction SilentlyContinue
+            throw ($(if ($done) { "Musiplex Server selftest failed" } else { "Musiplex Server selftest didn't finish in 5 minutes" }))
+          }
       - name: Build Workload.exe (when the Workload sources are in the repo)
         if: hashFiles('Workload/Windows/workload_windows.py') != ''
         shell: pwsh
