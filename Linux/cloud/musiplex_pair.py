@@ -131,14 +131,14 @@ class Node:
             return
         self.seen = stamp
         try:
-            self.db = json.loads(self.file.read_text())
+            self.db = json.loads(self.file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             self.db = {}
 
     def save(self):
         tmp = self.file.with_suffix(".tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(json.dumps(self.db, indent=1))
         tmp.replace(self.file)
         self.seen = self.file.stat().st_mtime_ns
@@ -202,7 +202,7 @@ def find_cert(domain: str) -> tuple[str, str] | None:
             places.append((Path(d) / f"{domain}.crt", Path(d) / f"{domain}.key"))
     for cert, key in places:
         try:
-            return cert.read_text(), key.read_text()
+            return cert.read_text(encoding="utf-8"), key.read_text(encoding="utf-8")
         except OSError:
             continue
     return None
@@ -232,7 +232,7 @@ class Pair:
 
     def _read_index(self) -> dict:
         try:
-            ix = json.loads(self.index_file.read_text())
+            ix = json.loads(self.index_file.read_text(encoding="utf-8"))
             if isinstance(ix, dict) and "files" in ix and "gone" in ix:
                 return ix
         except (OSError, ValueError):
@@ -506,7 +506,7 @@ class Pair:
         for path, text in ((cert_file, cert), (key_file, key)):
             tmp = path.with_suffix(".tmp")
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w") as f:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(text)
             tmp.replace(path)
         if self.server_ctx:
@@ -568,7 +568,7 @@ class Pair:
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         ctx.load_cert_chain(cert_file, key_file)
         self.server_ctx = ctx
-        self.cert_seen = cert_file.read_text()
+        self.cert_seen = cert_file.read_text(encoding="utf-8")
         return ctx
 
     async def start(self, runner: web.AppRunner):
@@ -626,7 +626,7 @@ def pair_command(data: Path, port: int | None, ip: str | None):
     if port is None:
         conf = Path.home() / ".config" / "musiplex-online" / "ports"
         try:
-            port = int(conf.read_text().split()[1])          # Android: "HTTP HTTPS"
+            port = int(conf.read_text(encoding="utf-8").split()[1])          # Android: "HTTP HTTPS"
         except (OSError, ValueError, IndexError):
             port = 443
     secret = secrets.token_bytes(6)
@@ -714,7 +714,7 @@ def join_command(data: Path, code: str, url: str | None, port: int, https_port: 
 
     accounts = data / "accounts.json"
     try:
-        has_people = bool(json.loads(accounts.read_text()).get("users"))
+        has_people = bool(json.loads(accounts.read_text(encoding="utf-8")).get("users"))
     except (OSError, ValueError):
         has_people = False
     if has_people and not Node(data).backup:

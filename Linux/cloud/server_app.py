@@ -62,7 +62,7 @@ def pairing_code(typed: str) -> str | None:
 
 def version_of(root: Path) -> str | None:
     try:
-        m = re.search(r'^VERSION = "([^"]+)"', (root / "Linux" / "musiplex_server.py").read_text(), re.M)
+        m = re.search(r'^VERSION = "([^"]+)"', (root / "Linux" / "musiplex_server.py").read_text(encoding="utf-8"), re.M)
         return m.group(1) if m else None
     except OSError:
         return None
@@ -114,7 +114,7 @@ def answers_ping() -> bool:
 
 def read_json(path: Path) -> dict:
     try:
-        got = json.loads(path.read_text())
+        got = json.loads(path.read_text(encoding="utf-8"))
         return got if isinstance(got, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -275,7 +275,7 @@ class App:
         folder = Path(tempfile.mkdtemp(prefix="musiplex-setup-"))
         answers = folder / "answers"
         fd = os.open(answers, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write("".join(f"{k}={v}\n" for k, v in keep.items()))
         script = self.source / "Linux" / "cloud" / "setup-linux.sh"
         cmd = as_root([shutil.which("bash") or "/bin/bash", str(script), "--answers", str(answers)])
@@ -395,7 +395,7 @@ class App:
 
 
 def handler_for(app: App, port_holder: list[int]):
-    page = (HERE / "server_app.html").read_text()
+    page = (HERE / "server_app.html").read_text(encoding="utf-8")
     icon = (HERE / "musiplex-server.svg").read_bytes()
 
     class Handler(BaseHTTPRequestHandler):

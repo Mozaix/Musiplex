@@ -179,7 +179,7 @@ class Accounts:
 
     def load(self):
         try:
-            self.db = json.loads(self.file.read_text())
+            self.db = json.loads(self.file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             self.db = {}
         for k in ("users", "sessions", "invites", "settings"):
@@ -196,7 +196,7 @@ class Accounts:
     def save(self):
         tmp = self.file.with_suffix(".tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(json.dumps(self.db, indent=1))
         tmp.replace(self.file)
         self.seen = self.stamp()
@@ -348,7 +348,7 @@ class Backend:
     def key(self) -> str | None:
         if not self.token:
             try:
-                self.token = json.loads(self.config().read_text()).get("token")
+                self.token = json.loads(self.config().read_text(encoding="utf-8")).get("token")
             except (OSError, ValueError):
                 pass
         return self.token
@@ -388,7 +388,7 @@ class Cloud:
         self.seen_at: dict[str, float] = {}         # session fingerprint -> last request (for Devices)
         self.pair = Pair(self)
         page = page_file()
-        self.page = page.read_text() if page else "<h1>Musiplex Online</h1><p>The player page is missing.</p>"
+        self.page = page.read_text(encoding="utf-8") if page else "<h1>Musiplex Online</h1><p>The player page is missing.</p>"
         self.page = self.page.replace("<head>", "<head><script>window.MUSIPLEX_ONLINE=1</script>", 1)
 
     def refresh(self):
