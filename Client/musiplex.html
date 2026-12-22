@@ -41,6 +41,7 @@ svg{width:1em;height:1em;fill:currentColor;flex:none}
 .tile div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tile .n{font-size:14px;font-weight:600;margin-top:6px}.tile .s{font-size:13px;color:var(--dim)}
 .tile.artist{text-align:center}.tile.artist .art{border-radius:50%}
 .cards{display:flex;gap:12px;padding:0 16px 12px}
+.quick{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;padding:0 16px 10px}@media(min-width:700px){.quick{grid-template-columns:repeat(3,1fr)}}.quick button{display:flex;align-items:center;gap:10px;background:rgba(255,255,255,.09);border:0;border-radius:6px;overflow:hidden;color:inherit;font:inherit;text-align:left;cursor:pointer;padding:0}.quick button:hover{background:rgba(255,255,255,.16)}.quick .art{width:52px;height:52px;flex:none;border-radius:0}.quick b{font-size:13px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;padding-right:8px}
 .card{flex:1;min-width:0;min-height:110px;border-radius:16px;background:var(--grad);color:#000;padding:14px;display:flex;flex-direction:column;text-align:left}
 .card svg{font-size:22px;margin-bottom:auto}.card b{font-size:17px}.card small{opacity:.7;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .btns{display:flex;gap:10px;padding:0 16px 10px;flex-wrap:wrap}
@@ -87,6 +88,7 @@ svg{width:1em;height:1em;fill:currentColor;flex:none}
 #phone{position:absolute;inset:0;overflow-y:auto;padding-bottom:110px}
 #phone header{display:flex;align-items:center;gap:8px;padding:14px 16px}
 #phone header h1{font-size:34px;margin:0;flex:1;font-weight:800;letter-spacing:-.5px}
+#phone .greet{font-size:26px;font-weight:800;margin:0;padding:2px 16px 14px;letter-spacing:-.3px}
 .status{display:flex;align-items:center;gap:6px;background:var(--raised);border-radius:999px;padding:7px 12px;font-size:13px;font-weight:600;max-width:52%}
 .status span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .status i{width:8px;height:8px;border-radius:50%;background:#8e8e93;flex:none}.status i.on{background:var(--green)}
@@ -1499,7 +1501,7 @@ function tile(name, sub, artId, onClick, round, onMenu) {
 }
 
 // ======================================================================= routes (both layouts)
-let route = { v: wide() ? "home" : "songs" };
+let route = { v: "home" };
 const stack = [];
 function go(r, push) { if (push) stack.push(route); else stack.length = 0; route = r; render(); const sc = $("main") || $("phone"); if (sc) sc.scrollTop = 0; drawSidebar(); }
 window.goBack = () => {
@@ -1642,13 +1644,18 @@ function sidebarGrip() {
   };
 }
 const moment = g => (g.subtitle || "").replace("auto · ", "").replace("auto", "").replace(/^./, s => s.toUpperCase()) || "For right now";
+function greeting() { const hr = new Date().getHours(); return hr < 5 ? "Good night" : hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening"; }
 function viewHome(c) {
-  const hr = new Date().getHours();
-  c.appendChild(h(`<h1>${hr < 5 ? "Good night" : hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening"}</h1>`));
+  c.appendChild(h(wide() ? `<h1>${greeting()}</h1>` : `<h2 class="greet">${greeting()}</h2>`));
   forYouCards(c);
   const recent = (catalog.tracks || []).slice().sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
   const albums = []; const seen = new Set();
   for (const t of recent) { const a = (catalog.albums || []).find(x => x.trackIDs.includes(t.id)); if (a && !seen.has(a.id)) { seen.add(a.id); albums.push(a); } if (albums.length >= 12) break; }
+  if (albums.length) {     // your six newest albums, as on the Mac (4.0)
+    const q = h(`<div class="quick"></div>`);
+    albums.slice(0, 6).forEach(a => { const b = h(`<button><div class="art"></div><b>${esc(a.name)}</b></button>`); setArt(b.querySelector(".art"), a.trackIDs[0]); b.onclick = () => go({ v: "list", id: a.id, kind: "Album" }, true); q.appendChild(b); });
+    c.appendChild(q);
+  }
   if (albums.length) {
     c.appendChild(h(`<div class="sec" style="padding:14px 16px 8px">RECENTLY ADDED</div>`));
     const g = h(`<div class="grid"></div>`); albums.forEach(a => g.appendChild(tile(a.name, a.subtitle, a.trackIDs[0], () => go({ v: "list", id: a.id, kind: "Album" }, true)))); c.appendChild(g);
@@ -2560,7 +2567,7 @@ function openQueue() {
 }
 
 // ======================================================================= phone layout
-const PHONE_TABS = [["songs", "Songs", "note"], ["albums", "Albums", "stack"], ["playlists", "Playlists", "list"], ...(ANDROID ? [["offline", "Offline", "down"], ["floaters", "Floaters", "float"]] : []), ["history", "History", "clock"],
+const PHONE_TABS = [["home", "Home", "home"], ["songs", "Songs", "note"], ["albums", "Albums", "stack"], ["playlists", "Playlists", "list"], ...(ANDROID ? [["offline", "Offline", "down"], ["floaters", "Floaters", "float"]] : []), ["history", "History", "clock"],
   ["sound", "Sound", "eq"], ["focus", "Focus", "scope"], ["calendar", "Calendar", "cal"], ["settings", "Settings", "gear"]];
 function menu(open) { const m = $("menu"); if (!m) return; m.classList.toggle("open", open); $("scrim").classList.toggle("open", open); }
 function buildPhone() {

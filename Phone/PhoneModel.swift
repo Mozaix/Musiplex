@@ -1000,6 +1000,19 @@ final class PhoneModel {
 
     /// Applies (or lifts) duplicate hiding to songs, albums and playlists.
     /// Surprise and Guess. From the Mac while connected; worked out on this device offline.
+    /// The Made for You mixes from this device's songs while it isn't connected (4.0), like the
+    /// Mac's. Worked out once a day, or when the downloads change.
+    @ObservationIgnored private var mixCache: (key: String, lists: [Playlist])?
+    private func offlineMixes(_ local: [Track]) -> [Playlist] {
+        let key = "\(Int(Date().timeIntervalSince1970 / 86400))|\(local.count)"
+        if let c = mixCache, c.key == key { return c.lists }
+        let lists = recommender.mixes(tracks: local).map {
+            Playlist(id: $0.id, name: $0.name, subtitle: "auto · " + $0.subtitle, trackIDs: $0.trackIDs)
+        }
+        mixCache = (key, lists)
+        return lists
+    }
+
     var forYou: [Playlist] {
         if isLinked {
             return rawCatalog.playlists.filter { $0.subtitle?.hasPrefix("auto") == true }
@@ -1009,7 +1022,7 @@ final class PhoneModel {
             Playlist(id: "auto-surprise", name: "Surprise", subtitle: "auto", trackIDs: []),
             Playlist(id: "auto-guess", name: "Guess", subtitle: "auto · \(Recommender.moment())",
                      trackIDs: recommender.guess(tracks: local)),
-        ]
+        ] + offlineMixes(local)
     }
 
     // MARK: Siri

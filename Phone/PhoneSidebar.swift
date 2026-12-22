@@ -70,7 +70,7 @@ struct PhoneSidebar: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     section("Library")
-                    ForEach([PhoneTab.songs, .albums, .playlists, .downloaded, .floaters]) { row($0) }
+                    ForEach([PhoneTab.home, .songs, .albums, .playlists, .downloaded, .floaters]) { row($0) }
                     section("Tools").padding(.top, 16)
                     ForEach([PhoneTab.sound, .focus, .history, .settings]) { row($0) }
                     actionRow("globe", "Browser", action: showBrowser)
@@ -230,7 +230,7 @@ struct PhoneSidebar: View {
         case .focus: return PhoneFocus.shared.state.on ? "On" : nil
         case .sound: return SoundTuning.shared.settings.enabled ? "On" : nil
         case .floaters: return count(model.floaters.pending + model.floating.count)
-        case .history, .settings: return nil
+        case .home, .history, .settings: return nil
         }
     }
 
@@ -284,7 +284,7 @@ struct PhoneRail: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Open the full menu")
             .padding(.top, 8)
-            ForEach([PhoneTab.songs, .albums, .playlists, .downloaded, .settings]) { t in
+            ForEach([PhoneTab.home, .songs, .albums, .playlists, .downloaded, .settings]) { t in
                 Button {
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { tab = t }
                 } label: {

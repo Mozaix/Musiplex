@@ -19,7 +19,7 @@ struct MusiplexPhoneApp: App {
 }
 
 enum PhoneTab: String, CaseIterable, Identifiable {
-    case songs = "Songs", albums = "Albums", playlists = "Playlists", downloaded = "Downloaded", floaters = "Floaters",
+    case home = "Home", songs = "Songs", albums = "Albums", playlists = "Playlists", downloaded = "Downloaded", floaters = "Floaters",
          history = "History", focus = "Focus", sound = "Sound", settings = "Settings"
     var id: String { rawValue }
 
@@ -36,6 +36,7 @@ enum PhoneTab: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
+        case .home: "house.fill"
         case .songs: "music.note"
         case .albums: "square.stack.fill"
         case .playlists: "music.note.list"
@@ -45,6 +46,15 @@ enum PhoneTab: String, CaseIterable, Identifiable {
         case .focus: "scope"
         case .sound: "slider.vertical.3"
         case .settings: "gearshape.fill"
+        }
+    }
+
+    /// Home's title, like the Mac's and the web player's.
+    static var greeting: String {
+        switch Calendar.current.component(.hour, from: Date()) {
+        case 5..<12: "Good morning"
+        case 12..<18: "Good afternoon"
+        default: "Good evening"
         }
     }
 
@@ -62,7 +72,7 @@ struct PhoneRoot: View {
     /// The mini player's artwork grows into the full player's (like Apple Music).
     @Namespace private var playerSpace
     @State private var dragDown: CGFloat = 0
-    @State private var tab = PhoneTab.songs
+    @State private var tab = PhoneTab.home
     @State private var search = ""
     @State private var showLink = false
     @State private var path: [PhoneRoute] = []
@@ -179,7 +189,7 @@ struct PhoneRoot: View {
                         .padding(.horizontal, 16).padding(.bottom, 10)
                     }
 
-                    if tab != .downloaded, !tab.isTool { DownloadAllBanner() }
+                    if tab != .downloaded, tab != .home, !tab.isTool { DownloadAllBanner() }
 
                     content
                 }
@@ -322,6 +332,14 @@ struct PhoneRoot: View {
 
     @ViewBuilder private var content: some View {
         switch tab {
+        case .home:
+            if search.trimmingCharacters(in: .whitespaces).isEmpty {
+                PhoneHome(openTab: { t in withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { tab = t } })
+            } else {
+                let tracks = model.songs.filter(matches)
+                if tracks.isEmpty { EmptyState(tab: .songs) }
+                TrackRows(tracks: tracks)
+            }
         case .songs:
             DuplicatesRow()
             HStack {
@@ -908,7 +926,8 @@ struct CollectionScreen: View {
                         .shadow(color: .black.opacity(0.5), radius: 20, y: 10)
                     VStack(spacing: 4) {
                         Text(list.name).font(.title2.bold()).multilineTextAlignment(.center)
-                        Text([list.subtitle, "\(tracks.count) songs"].compactMap { $0 }.joined(separator: " · "))
+                        Text([list.subtitle.map { $0.replacingOccurrences(of: "auto · ", with: "").replacingOccurrences(of: "auto", with: "").capitalizedFirst }
+                              .flatMap { $0.isEmpty ? nil : $0 }, "\(tracks.count) songs"].compactMap { $0 }.joined(separator: " · "))
                             .font(.subheadline).foregroundStyle(Theme.dim)
                     }
                     HStack(spacing: 12) {
@@ -1149,6 +1168,90 @@ struct ForYouCards: View {
         .padding(14)
         .frame(maxWidth: .infinity, minHeight: 110, alignment: .leading)
         .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+/// Home (4.0), like the Mac's and Windows': Made for You at the top, then your recent albums,
+/// your playlists and what you added lately.
+struct PhoneHome: View {
+    @Environment(PhoneModel.self) private var model
+    let openTab: (PhoneTab) -> Void
+
+    /// Albums, newest first (by the newest song in each).
+    private var recentAlbums: [Playlist] {
+        let added = Dictionary(model.songs.map { ($0.id, $0.addedAt) }, uniquingKeysWith: max)
+        return model.albums
+            .map { ($0, $0.trackIDs.compactMap { added[$0] }.max() ?? 0) }
+            .sorted { $0.1 > $1.1 }
+            .map(\.0)
+    }
+
+    var body: some View {
+        let albums = recentAlbums
+        let lists = model.shownPlaylists
+        Text(PhoneTab.greeting).font(.title2.bold()).padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 12)
+        if model.songs.isEmpty {
+            EmptyState(tab: .songs)
+        } else {
+            ForYouCards()
+            MadeForYouRow()
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                ForEach(albums.prefix(6)) { album in
+                    NavigationLink(value: PhoneRoute.album(album.id)) {
+                        HStack(spacing: 10) {
+                            ArtworkView(id: album.trackIDs.first, radius: 0).frame(width: 52, height: 52)
+                            Text(album.name).font(.footnote.weight(.semibold)).lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                            Spacer(minLength: 0)
+                        }
+                        .background(Color.white.opacity(0.09))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16).padding(.bottom, 22)
+            if !lists.isEmpty {
+                heading("Your playlists", .playlists)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(lists) { list in
+                            NavigationLink(value: PhoneRoute.playlist(list.id)) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    ArtworkView(id: list.trackIDs.first, radius: 10).frame(width: 140, height: 140)
+                                        .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
+                                    Text(list.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                    Text("\(list.trackIDs.count) songs").font(.caption).foregroundStyle(Theme.dim)
+                                }
+                                .frame(width: 140, alignment: .leading)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+                .padding(.bottom, 22)
+            }
+            heading("Recently added", .albums)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top),
+                                     count: UIDevice.current.userInterfaceIdiom == .pad ? 4 : 2), spacing: 18) {
+                ForEach(albums.prefix(12)) { album in
+                    NavigationLink(value: PhoneRoute.album(album.id)) { AlbumTile(list: album) }
+                        .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
+    private func heading(_ title: String, _ tab: PhoneTab) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).font(.title3.bold())
+            Spacer()
+            Button("See All") { openTab(tab) }.font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+        }
+        .padding(.horizontal, 16).padding(.bottom, 10)
     }
 }
 
