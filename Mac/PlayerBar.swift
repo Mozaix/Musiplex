@@ -22,7 +22,9 @@ struct PlayerBar: View {
         VStack(spacing: 0) {
         // What your phone (or another device) is playing through Musiplex Online (3.3.8), while
         // this Mac isn't playing anything itself.
-        if !state.isPlaying, model.online.live.nowPlaying != nil { OnlineLiveStrip(live: model.online.live) }
+        if !state.isPlaying, let now = model.online.live.nowPlaying, model.online.live.hiddenSong != now.song.id {
+            OnlineLiveStrip(live: model.online.live)
+        }
         HStack(spacing: 16) {
             // Now playing
             // Click the song to see the queue.
@@ -165,7 +167,7 @@ struct PlayerBar: View {
                         Label("Join your other devices", systemImage: "link")
                     }
                     .buttonStyle(.plain)
-                    Text("Split: what your phone plays through Musiplex Online doesn't show here.")
+                    Text("Split: what your phone plays through Musiplex Online doesn't show here, until you join again or open Musiplex again.")
                         .font(.caption).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
                 } else {
                     Button { live.leave() } label: {
@@ -197,7 +199,7 @@ struct PlayerBar: View {
 }
 
 /// A thin row above the player bar: the song another device is playing through Musiplex Online,
-/// where, and buttons that act on it. Click it to move the song into the player bar; × splits.
+/// where, and buttons that act on it. Click it to move the song into the player bar; × hides it.
 struct OnlineLiveStrip: View {
     let live: OnlineLive
 
@@ -224,7 +226,9 @@ struct OnlineLiveStrip: View {
                     live.send("toggle")
                 }
                 button("forward.fill", "Next song") { live.send("next") }
-                button("xmark", "Split: this Mac and \(now.device) each play their own music") { live.leave() }
+                button("xmark", "Hide (\(now.device) keeps playing)") {
+                    withAnimation(.snappy(duration: 0.25)) { live.hiddenSong = live.state?.currentID }
+                }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 6)

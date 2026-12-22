@@ -16,10 +16,24 @@ final class OnlineLive {
     private(set) var canPlay = false
     /// The player bar shows this session instead of the Mac's own (the strip was clicked, or it plays here).
     var attached = false
-    /// Split from your other devices: no live link until you join again.
-    private(set) var split = UserDefaults.standard.bool(forKey: "onlineSplit") {
-        didSet { UserDefaults.standard.set(split, forKey: "onlineSplit") }
-    }
+    /// Split from your other devices: no live link until you join again, or until Musiplex opens
+    /// again (3.3.9: a split used to stay for good, so the Mac never showed your phone's music again).
+    private(set) var split = false
+    /// The strip's ×: hides that song's strip (your phone keeps playing, and the next song shows).
+    var hiddenSong: String?
+    /// The Mac's own music, shown in your Musiplex Online session (3.3.9), so your phone shows the same
+    /// song and can pause or skip it. The Mac keeps playing it with its own player.
+    struct Mirror: Equatable { let local, online: String }
+    private(set) var mirror: Mirror?
+    @ObservationIgnored private var mirrorSent = Date.distantPast
+    /// Matches this Mac's songs to the same songs on your online server (title and artist).
+    @ObservationIgnored private var byName: [String: String] = [:]
+    /// Your phone acted on the Mac's own music: the Mac's player does it.
+    @ObservationIgnored var onRemote: (Command) -> Void = { _ in }
+    /// Your phone picked another song (Next, or from a list) for this Mac: its own copy, by ID.
+    @ObservationIgnored var onRemotePlay: (String) -> Void = { _ in }
+    /// The Mac's own player right now: playing, position, volume.
+    @ObservationIgnored var localNow: () -> (playing: Bool, position: Double, volume: Double) = { (false, 0, 0.8) }
     /// Plays the session's songs on this Mac when it's picked (your own copy of the song when it's
     /// in your library, else streamed from the server).
     let player: SessionController
@@ -45,6 +59,7 @@ final class OnlineLive {
     let deviceID: String
 
     init() {
+        UserDefaults.standard.removeObject(forKey: "onlineSplit")     // from 3.3.8, when a split stayed
         let id = UserDefaults.standard.string(forKey: "onlinePanelID") ?? "mac-" + UUID().uuidString
         UserDefaults.standard.set(id, forKey: "onlinePanelID")
         deviceID = id
@@ -60,6 +75,7 @@ final class OnlineLive {
     /// The song another device is playing (or paused on) through Musiplex Online, with where.
     var nowPlaying: (song: Song, device: String)? {
         guard let state, let id = state.currentID, let song = songs[id] else { return nil }
+        if let mirror, mirror.online == id { return nil }        // the Mac's own song: its own player bar shows it
         if state.activeDevice == deviceID { return (song, "this Mac") }
         guard let speaker = devices.first(where: { $0.id == state.activeDevice }) else { return nil }
         return (song, speaker.name)
@@ -140,8 +156,50 @@ final class OnlineLive {
     /// The Mac's own music just started: the session pauses if it was playing here, and the player
     /// bar goes back to the Mac's own music.
     func localStarted() {
-        if isAudibleHere, isPlaying { send("pause") }
+        if isAudibleHere, isPlaying, mirror == nil { send("pause") }
         if attached { attached = false }
+    }
+
+    /// The Mac's own player changed (3.3.9): its song becomes your online session's song, playing on
+    /// this Mac, so your phone shows it too. Songs your online server doesn't have stay on the Mac only.
+    func localChanged(queue: [String], index: Int, describe: (String) -> (title: String, artist: String)?) {
+        let now = localNow()
+        guard !split, canPlay, task != nil, queue.indices.contains(index) else {
+            if now.playing { localStarted() }
+            return
+        }
+        let local = queue[index]
+        guard let d = describe(local), let online = byName[Self.key(d.title, d.artist)] else {
+            if mirror != nil, isPlaying { send("pause") }           // the session's song isn't this one any more
+            mirror = nil
+            if now.playing { localStarted() }
+            return
+        }
+        let shown = mirror == Mirror(local: local, online: online) && state?.currentID == online && isAudibleHere
+        if !shown {
+            guard now.playing || mirror != nil else { return }        // a paused song that was never shown: leave the session as it is
+            mirror = Mirror(local: local, online: online)
+            mirrorSent = Date()
+            attached = false
+            player.follow(SessionState(activeDevice: ""))           // the Mac's own player plays it, not this one
+            var ids = [online]                                       // and what comes next, so Next on the phone follows the Mac
+            for next in queue[(index + 1)...].prefix(50) {
+                if let n = describe(next), let o = byName[Self.key(n.title, n.artist)] { ids.append(o) }
+            }
+            send("device", text: deviceID)                           // first, so your phone goes quiet before the song changes
+            send("volume", value: now.volume)
+            transmit(Message(type: "command", command: Command(action: "play", ids: ids, index: 0)))
+            if now.position > 2 { send("seek", value: now.position) }
+            if !now.playing { send("pause") }
+            return
+        }
+        if let s = state, s.isPlaying != now.playing { send(now.playing ? "resume" : "pause") }
+        if abs(livePosition - now.position) > 3 { send("seek", value: now.position) }
+        if let s = state, abs(s.volume - now.volume) > 0.01 { send("volume", value: now.volume) }
+    }
+
+    private static func key(_ title: String, _ artist: String) -> String {
+        title.lowercased() + "\u{1F}" + artist.lowercased()
     }
 
     private func start() {
@@ -168,6 +226,7 @@ final class OnlineLive {
     }
 
     private func clear() {
+        mirror = nil
         state = nil
         devices = []
         canPlay = false
@@ -251,6 +310,7 @@ final class OnlineLive {
     }
 
     private func take(_ s: SessionState) {
+        if let m = mirror, followMirror(m, s) { return }
         let wasHere = isAudibleHere
         state = s
         position = s.position
@@ -266,6 +326,38 @@ final class OnlineLive {
         }
     }
 
+    /// The session while it shows the Mac's own music. True when that's all there is to do.
+    private func followMirror(_ m: Mirror, _ s: SessionState) -> Bool {
+        let now = localNow()
+        if s.activeDevice == deviceID, s.currentID == m.online {
+            state = s
+            position = s.position
+            positionAt = Date()
+            if s.isPlaying != now.playing { onRemote(Command(action: s.isPlaying ? "resume" : "pause")) }
+            if abs(s.position - now.position) > 3 { onRemote(Command(action: "seek", value: s.position)) }
+            if abs(s.volume - now.volume) > 0.01 { onRemote(Command(action: "volume", value: s.volume)) }
+            return true
+        }
+        if Date().timeIntervalSince(mirrorSent) < 3, s.activeDevice == deviceID {
+            state = s                                    // the Mac's own change, on its way
+            return true
+        }
+        if s.activeDevice == deviceID, let id = s.currentID, let song = songs[id], let local = localID(song) {
+            mirror = Mirror(local: local, online: id)    // your phone picked another song for this Mac
+            state = s
+            position = s.position
+            positionAt = Date()
+            onRemotePlay(local)
+            if !s.isPlaying { onRemote(Command(action: "pause")) }
+            return true
+        }
+        // The music moved to another device (Play on your phone), or to a song this Mac doesn't have.
+        mirror = nil
+        if now.playing { onRemote(Command(action: "pause")) }
+        if s.activeDevice == deviceID { attached = true }       // streamed here: the player bar shows it
+        return false
+    }
+
     /// Titles and artists of the songs on your online server, to show what's playing.
     private func loadSongs() async {
         guard let url = url("/catalog"), let (data, _) = try? await URLSession.shared.data(from: url),
@@ -279,5 +371,10 @@ final class OnlineLive {
                            duration: (t["duration"] as? NSNumber)?.doubleValue ?? 0)
         }
         songs = out
+        var names: [String: String] = [:]
+        for song in out.values where names[Self.key(song.title, song.artist)] == nil {
+            names[Self.key(song.title, song.artist)] = song.id
+        }
+        byName = names
     }
 }

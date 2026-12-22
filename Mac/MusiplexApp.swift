@@ -121,7 +121,7 @@ final class AppModel {
             if let a = session.state.autoplay { UserDefaults.standard.set(a, forKey: "autoplay") }
             self?.publishJam()
             self?.lastfm.observe(library.track(session.state.currentID), playing: session.state.isPlaying)
-            if session.state.isPlaying { self?.online.live.localStarted() }   // one sound at a time
+            self?.mirrorOnline()                       // your phone shows the same song (one sound at a time)
         }
         server.http.onJamCommand = { c in session.perform(c) }
         server.http.onBlendExport = { [weak self] in self?.blendExport() ?? Data() }
@@ -205,6 +205,20 @@ final class AppModel {
             }
             self.online.live.localFile = { [weak self] id in self?.library.url(for: id) }
             self.online.live.onLibrary = { [weak self] in self?.online.soon() }
+            // The Mac's own music in your online session (3.3.9): your phone shows it and can control it.
+            self.online.live.localNow = { [weak self] in
+                guard let s = self?.session else { return (false, 0, 0.8) }
+                return (s.state.isPlaying, s.livePosition, s.state.volume)
+            }
+            self.online.live.onRemote = { [weak self] c in self?.session.perform(c) }
+            self.online.live.onRemotePlay = { [weak self] id in
+                guard let self else { return }
+                if let i = self.session.state.queue.firstIndex(of: id) {
+                    self.session.perform(Command(action: "jump", index: i))
+                } else {
+                    self.session.perform(Command(action: "play", ids: [id], index: 0))
+                }
+            }
             self.online.live.onAudible = { [weak self] in
                 if self?.session.state.isPlaying == true { self?.session.perform(Command(action: "pause")) }
             }
@@ -462,6 +476,14 @@ final class AppModel {
     func jamLink(_ code: String) -> String? {
         let ip = Server.localIPs().first { !Server.isTailscale($0) && $0.contains(".") } ?? Server.localIPs().first
         return ip.map { "http://\($0):\(Net.httpPort)/jam?c=\(code)" }
+    }
+
+    /// The Mac's own song, for your online session (3.3.9).
+    private func mirrorOnline() {
+        let library = self.library
+        online.live.localChanged(queue: session.state.queue, index: session.state.index) { id in
+            library.track(id).map { ($0.title, $0.artist) }
+        }
     }
 
     private func publishJam() {
