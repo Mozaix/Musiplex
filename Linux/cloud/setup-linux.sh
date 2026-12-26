@@ -93,13 +93,24 @@ chmod 700 "$data"
 
 free_port() {   # the first port from $1 up that nothing is listening on
   "$py" - "$1" <<'PY'
-import socket, sys
-p = int(sys.argv[1])
-while p < int(sys.argv[1]) + 50:
+import socket, subprocess, sys, time
+p = first = int(sys.argv[1])
+tries = 0
+while p < first + 50:
     s = socket.socket()
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)     # a connection that just closed is no program using it
     try:
         s.bind(("0.0.0.0", p)); print(p); break
     except OSError:
+        tries += 1
+        if p == first and tries < 6:                            # something that is just stopping
+            time.sleep(0.5)
+            continue
+        try:
+            who = subprocess.run(["ss", "-Htanp", f"sport = :{p}"], capture_output=True, text=True, timeout=5).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            who = ""
+        print(f"Port {p} is used by another program here, so Musiplex takes the next one. {who[:300]}", file=sys.stderr)
         p += 1
     finally:
         s.close()
