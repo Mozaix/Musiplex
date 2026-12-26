@@ -45,6 +45,7 @@ sys.path.insert(0, str(HERE))
 import pair_code  # noqa: E402
 DEST = Path("/opt/musiplex")
 INFO = DEST / "server-info.json"
+FIREWALL = Path("/run/musiplex-firewall.json")
 STATUS = Path("/run/musiplex-cloud/pair.json")
 SERVICE = Path("/etc/systemd/system/musiplex-cloud.service")
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -118,6 +119,12 @@ def read_json(path: Path) -> dict:
         return got if isinstance(got, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def firewall_state() -> dict:
+    """What musiplex-firewall last wrote (firewall.py); no rules, nothing secret."""
+    s = read_json(FIREWALL)
+    return {k: s.get(k) for k in ("on", "active", "ports", "open", "ssh", "problem", "blocked")} if s else {}
 
 
 def as_root(cmd: list[str]) -> list[str]:
@@ -221,6 +228,8 @@ class App:
             "paired": status.get("paired"),
             "other": status.get("other"),
             "otherHome": status.get("otherHome"),
+            "servers": status.get("servers"),
+            "firewall": firewall_state() if installed else None,
             "lastSync": status.get("lastSync"),
             "problem": status.get("problem"),
             "serving": status.get("serving", True),
@@ -364,6 +373,19 @@ class App:
 
     def action(self, what: str) -> str:
         cloud = "/usr/local/bin/musiplex-cloud"
+        if re.fullmatch(r"unpair-\d{1,5}", what):
+            got = subprocess.run(as_root([cloud, "unpair", what[7:]]), capture_output=True, text=True, timeout=120)
+            if got.returncode:
+                raise ValueError((got.stderr or got.stdout).strip() or "The password wasn't given, so nothing was changed.")
+            return got.stdout.strip()
+        if re.fullmatch(r"firewall-(on|off|(open|close)-\d{1,5})", what):
+            guard = "/usr/local/bin/musiplex-firewall"
+            if not Path(guard).exists():
+                raise ValueError("Update Musiplex on this server first (Updates › Download and Install).")
+            got = subprocess.run(as_root([guard, *what.split("-")[1:]]), capture_output=True, text=True, timeout=120)
+            if got.returncode:
+                raise ValueError((got.stderr or got.stdout).strip() or "The password wasn't given, so nothing was changed.")
+            return got.stdout.strip()
         units = ["musiplex-cloud"] + (["musiplex-caddy"] if read_json(INFO).get("role") == "main" else [])
         if what in ("restart", "stop", "start"):
             cmd = as_root(["systemctl", what, *units])

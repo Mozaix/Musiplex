@@ -22,6 +22,10 @@ button.soft{background:var(--line);color:#fff}button.done{background:var(--line)
 .row.go{cursor:pointer}.head{display:flex;align-items:center;gap:12px;margin-bottom:10px}.back{background:none;color:var(--dim);padding:4px 0}
 .next{font-size:14px;margin:8px 0 0}.msg{text-align:center;padding:40px 0}
 .listen{display:block;width:100%;margin-top:12px;padding:11px}.listen.on{background:var(--line);color:#fff}
+.ear{font-size:13px;text-align:center;margin-top:8px}.ear:empty{display:none}
+#join{position:fixed;inset:0;z-index:5;background:rgba(0,0,0,.72);display:flex;align-items:flex-end;justify-content:center}#join[hidden]{display:none}
+#join>div{width:100%;max-width:520px;background:var(--raised);border-radius:22px 22px 0 0;padding:24px 20px calc(24px + env(safe-area-inset-bottom));text-align:center}
+#join button{display:block;width:100%;padding:15px;font-size:17px;margin-top:12px}#join p{margin:6px 0 10px}
 </style></head><body>
 <h1>Listen Together</h1><div class="dim" id="host">Join what's playing.</div>
 <div class="card">
@@ -34,8 +38,11 @@ button.soft{background:var(--line);color:#fff}button.done{background:var(--line)
   </div>
   <div id="next"></div>
   <button class="listen" id="listen" hidden>Listen on this phone</button>
+  <div class="dim ear" id="earsay"></div>
   <audio id="ear" preload="auto" playsinline></audio>
 </div>
+<div id="join" hidden><div><h1>Listen along?</h1><p class="dim" id="joinsay">Hear the same song on this phone, at the same time.</p>
+  <button id="joinyes">Listen on this phone</button><button id="joinno" class="soft">Just pick songs</button></div></div>
 <div class="tabs"><button data-tab="songs" class="on">Songs</button><button data-tab="albums">Albums</button><button data-tab="playlists">Playlists</button></div>
 <div id="view"></div>
 <script>
@@ -68,6 +75,7 @@ async function state() {
     $("dur").textContent = s.now && s.now.duration ? time(s.now.duration) : "";
     $("next").innerHTML = (s.next || []).length ? `<div class="dim next">Up next: ${s.next.slice(0, 3).map(n => esc(n.title)).join(" · ")}</div>` : "";
     $("listen").hidden = !s.audio;          // only servers that can send the songs (3.3.9 and later)
+    if (s.audio && !asked) { asked = true; $("join").hidden = false; }      // a browser only plays sound after a tap
     tick(); follow();
   } catch (e) { fail(e); }
 }
@@ -91,50 +99,115 @@ function live() {
   state(); poll = setInterval(state, 2000);
 }
 
-// ---- Listen on this phone (3.3.9): the same song, in step with the host, also with the screen off
+// ---- Listen on this phone (3.3.9): the same song, in step with the host, also with the screen off.
+// It catches up by playing slightly faster, and jumps only when it's far off, less and less often (4.1):
+// every jump loads the song again, so on a slow connection jumping all the time meant no sound at all.
 const ear = $("ear");
-let listening = false;
+let listening = false, asked = false;
+let lead = 0.3, jumps = 0, jumpAt = 0, jumping = 0, bumpy = 0, wasID = "", hostWas = null, passed = "", passedAt = 0, tries = 0, ready = null;
+const secs = () => performance.now() / 1000;
 const fileURL = id => `/jam/file/${encodeURIComponent(id)}?c=${encodeURIComponent(code)}`;
-function load(id, at) {
-  ear.dataset.id = id;
-  ear.src = fileURL(id);
-  const seek = () => { try { ear.currentTime = at(); } catch {} };
-  ear.addEventListener("loadedmetadata", seek, { once: true });
+const say = t => { if ($("earsay").textContent !== t) $("earsay").textContent = t; };
+// Seconds of the song already here, past where it's playing.
+function ahead() {
+  const b = ear.buffered, t = ear.currentTime;
+  for (let i = 0; i < b.length; i++) if (b.start(i) <= t + 0.5 && b.end(i) > t) return b.end(i) - t;
+  return 0;
 }
+function jump() {
+  const dur = (now && now.now && now.now.duration) || 0, to = hostAt() + (now.playing ? lead : 0);
+  jumpAt = jumping = secs();
+  try { ear.currentTime = dur ? Math.min(to, Math.max(0, dur - 0.5)) : to; } catch {}
+}
+function load(id, fromStart) {
+  wasID = ear.dataset.id = id; jumps = 0; jumpAt = secs(); jumping = 0; bumpy = secs(); ear.playbackRate = 1;
+  ear.src = ready && ready.id === id ? ready.url : fileURL(id);
+  if (!fromStart) ear.addEventListener("loadedmetadata", () => { if (ear.dataset.id === id && hostAt() > 1) jump(); }, { once: true });
+}
+const start = () => ear.play().catch(e => { if (e && e.name === "NotAllowedError") { setListening(false); say("Tap Listen on this phone once more to start the sound."); } });
 function follow() {
-  if (!listening || !now) return;
+  if (!now) return;
+  // The host moved to another place in the song (not just time passing): jump there now.
+  const at = hostAt(), t = secs();
+  const moved = hostWas && hostWas.id === (now.now || {}).id && Math.abs(at - hostWas.at - (hostWas.playing ? (t - hostWas.t) * (now.rate || 1) : 0)) > 3;
+  hostWas = now.now ? { id: now.now.id, at, t, playing: now.playing } : null;
+  if (!listening) return;
   const id = now.now && now.now.id;
-  if (!id) { ear.pause(); return; }
-  if (ear.dataset.id !== id) load(id, hostAt);
-  ear.playbackRate = now.rate || 1;
-  if (now.playing) {
-    if (ear.readyState >= 1 && Math.abs(ear.currentTime - hostAt()) > 1.5) ear.currentTime = hostAt();
-    if (ear.paused) ear.play().catch(() => {});
-  } else if (!ear.paused) ear.pause();
+  if (!id) { ear.pause(); say("Nothing is playing yet. It starts here when the host plays something."); return; }
+  // This phone finished the song a moment before the host: don't go back to its last seconds.
+  if (id === passed && t - passedAt < 10) return;
+  passed = "";
+  if (ear.dataset.id !== id) load(id);
   if ("mediaSession" in navigator) {
     navigator.mediaSession.metadata = new MediaMetadata({ title: now.now.title, artist: now.now.artist, album: `Listening with ${now.name}`,
       artwork: [{ src: new URL(artURL(id), location.href).href, sizes: "512x512", type: "image/jpeg" }] });
     navigator.mediaSession.playbackState = now.playing ? "playing" : "paused";
   }
+  if (!now.playing) { if (!ear.paused) ear.pause(); say("The host paused. It goes on here when they play."); return; }
+  if (moved) { jumps = 0; if (ear.readyState >= 1) jump(); }
+  if (ear.paused) { if (ear.readyState >= 1 && Math.abs(at - ear.currentTime) > 3 && !moved) jump(); start(); }
+  if (ear.seeking || ear.readyState < 3) { say("Loading the song…"); if (t - bumpy > 25) { bumpy = t; load(id); start(); } return; }
+  const base = now.rate || 1, behind = at - ear.currentTime, size = Math.abs(behind);
+  let rate = base;
+  if (size > 4 && t - jumpAt > Math.min(120, 8 * 2 ** jumps)) { jumps++; jump(); }
+  else if (size > 0.35) { if (behind < 0) rate = base * 0.95; else if (ahead() > 5) rate = base * (size > 2 ? 1.08 : 1.04); }
+  if (Math.abs(ear.playbackRate - rate) > 0.001) ear.playbackRate = rate;
+  say(size > 4 ? `Playing here, ${Math.round(size)} seconds ${behind > 0 ? "behind" : "ahead of"} the host. It evens out at the next song.` : "Playing here, with the host. You can lock your phone.");
+  fetchNext();
 }
+// The next song, loaded while this one plays, so it starts at once (also with the screen off).
+async function fetchNext() {
+  const n = ((now && now.next) || [])[0], dur = ear.duration || 0;
+  if (!n || (ready && ready.id === n.id) || !(ahead() > 30 || (dur && ear.currentTime + ahead() > dur - 1))) return;
+  if (ready && ready.url) URL.revokeObjectURL(ready.url);
+  const mine = ready = { id: n.id, url: fileURL(n.id) };
+  try {
+    const r = await fetch(mine.url);
+    if (!r.ok || +(r.headers.get("Content-Length") || 0) > 40e6) { r.body && r.body.cancel(); return; }
+    const url = URL.createObjectURL(await r.blob());
+    if (ready === mine) mine.url = url; else URL.revokeObjectURL(url);
+  } catch { if (ready === mine) ready = null; }
+}
+ear.addEventListener("playing", () => {
+  tries = 0;
+  if (jumping) { lead = Math.min(4, Math.max(0.1, lead * 0.4 + (secs() - jumping) * 0.6)); jumping = 0; }   // how long a jump takes here
+});
+for (const e of ["waiting", "stalled", "seeking"]) ear.addEventListener(e, () => { bumpy = secs(); });
+// The phone stopped it. If the song just ran out of loaded sound, go on; if someone stopped it (headphones
+// unplugged, a call), stay quiet until they tap.
+ear.addEventListener("pause", () => {
+  if (!listening || !now || !now.playing || ear.ended || ear.seeking) return;
+  if (secs() - bumpy < 6 || ahead() < 3) { bumpy = secs(); setTimeout(() => { if (listening && ear.paused && now && now.playing) start(); }, 400); }
+  else setListening(false);
+});
+ear.addEventListener("error", () => {
+  if (!listening || !ear.error) return;
+  const id = ear.dataset.id;
+  if (tries++ < 2) { ready = null; setTimeout(() => { if (listening && ear.dataset.id === id) { load(id); start(); } }, 1500); return; }
+  say(ear.error.code === 2 ? "The connection dropped. It tries again with the next song." : "This phone can't play this song's format. It goes on with the next one.");
+});
 // A song ended: go straight to the next one (the page may be asleep until the next check).
 ear.addEventListener("ended", () => {
   const n = now && (now.next || [])[0];
-  if (listening && n && n.id) { load(n.id, () => 0); ear.play().catch(() => {}); }
+  if (listening && n && n.id) { passed = ear.dataset.id; passedAt = secs(); load(n.id, true); start(); }
   setTimeout(state, 300);
 });
 function setListening(on) {
-  listening = on;
+  listening = on; tries = 0; passed = "";
+  $("join").hidden = true;
   $("listen").textContent = on ? "Stop listening here" : "Listen on this phone";
   $("listen").classList.toggle("on", on);
+  say(on ? "Loading the song…" : "");
   if (on) {
     const id = now && now.now && now.now.id;
-    if (id) { load(id, hostAt); ear.play().catch(() => {}); }   // started by your tap, so the phone allows it
+    if (id) { if (ear.dataset.id !== id || !ear.src) load(id); start(); }   // started by your tap, so the phone allows it
     follow();
-  } else { ear.pause(); ear.removeAttribute("src"); ear.dataset.id = ""; ear.load(); }
+  } else ear.pause();
   live();
 }
 $("listen").onclick = () => setListening(!listening);
+$("joinyes").onclick = () => setListening(true);
+$("joinno").onclick = () => { $("join").hidden = true; };
 if ("mediaSession" in navigator) {
   const set = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch {} };
   set("play", () => setListening(true));

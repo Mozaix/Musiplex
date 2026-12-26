@@ -11,13 +11,11 @@ struct MiniPlayerView: View {
     @State private var tint = Color(red: 0.32, green: 0.26, blue: 0.6)
 
     var body: some View {
-        let session = model.session
-        let state = session.state
-        let track = model.currentTrack
+        let state = model.shownState
+        let track = model.shownTrack
         HStack(spacing: 0) {
             VStack(spacing: 14) {
-                ArtworkView(id: track?.id, radius: 14)
-                    .frame(width: 236, height: 236)
+                ShownCover(size: 236, radius: 14)
                     .shadow(color: .black.opacity(0.5), radius: 18, y: 8)
                     .padding(.top, 30)
 
@@ -28,7 +26,7 @@ struct MiniPlayerView: View {
                 }
                 .frame(maxWidth: .infinity)
 
-                ScrubBar(duration: track?.duration ?? 0, position: { session.livePosition },
+                ScrubBar(duration: track?.duration ?? 0, position: { model.shownPosition },
                          onSeek: { model.send("seek", value: $0) }, playing: state.isPlaying)
 
                 HStack(spacing: 0) {

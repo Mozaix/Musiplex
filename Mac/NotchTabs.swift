@@ -206,18 +206,16 @@ struct NotchMusic: View {
     private var lyrics: LyricsStore { .shared }
 
     var body: some View {
-        let session = model.session
-        let state = session.state
-        if let track = model.currentTrack {
+        let state = model.shownState
+        if let track = model.shownTrack {
             Group {
                 if lyricsOn, lyrics.trackID == track.id, lyrics.status == .found {
                     // Lyrics: the cover on the left with the scrub bar under it, the words beside it.
                     HStack(alignment: .top, spacing: 18) {
                         VStack(spacing: 8) {
-                            ArtworkView(id: track.id, radius: 10)
-                                .frame(width: 112, height: 112)
+                            ShownCover(size: 112, radius: 10)
                                 .shadow(color: .black.opacity(0.6), radius: 10, y: 5)
-                            ScrubBar(duration: track.duration, position: { session.livePosition },
+                            ScrubBar(duration: track.duration, position: { model.shownPosition },
                                      onSeek: { model.send("seek", value: $0) }, showTimes: false, playing: state.isPlaying)
                                 .frame(width: 112)
                         }
@@ -227,7 +225,7 @@ struct NotchMusic: View {
                                 Text(track.title).font(.system(size: 13, weight: .bold)).lineLimit(1)
                                 Text(track.artist).font(.system(size: 12)).foregroundStyle(Theme.dim).lineLimit(1)
                             }
-                            LyricsView(track: track, position: { session.livePosition }, playing: state.isPlaying,
+                            LyricsView(track: track, position: { model.shownPosition }, playing: state.isPlaying,
                                        onSeek: { model.send("seek", value: $0) }, fontSize: 15)
                                 .frame(maxHeight: .infinity)
                             controls(state)
@@ -235,15 +233,14 @@ struct NotchMusic: View {
                     }
                 } else {
                     HStack(spacing: 18) {
-                        ArtworkView(id: track.id, radius: 12)
-                            .frame(width: 128, height: 128)
+                        ShownCover(size: 128, radius: 12)
                             .shadow(color: .black.opacity(0.6), radius: 12, y: 6)
                         VStack(alignment: .leading, spacing: 8) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(track.title).font(.system(size: 16, weight: .bold)).lineLimit(1)
                                 Text(track.artist).font(.system(size: 13)).foregroundStyle(Theme.dim).lineLimit(1)
                             }
-                            ScrubBar(duration: track.duration, position: { session.livePosition },
+                            ScrubBar(duration: track.duration, position: { model.shownPosition },
                                      onSeek: { model.send("seek", value: $0) }, playing: state.isPlaying)
                             controls(state)
                         }

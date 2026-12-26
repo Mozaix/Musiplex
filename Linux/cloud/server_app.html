@@ -110,7 +110,7 @@ a{color:var(--accent)}
     <p class="sub">There's no letter O in pairing codes: every round character is the number zero (typing O works too). Lower case and missing dashes are fine.</p>
     <label for="outside">The router's outside port for this backup</label>
     <input id="outside" type="number" value="8444" min="1" max="65535">
-    <p class="sub">Keep 8444 unless your first server already uses it for something else. Your router sends this port to this computer (that's set up at the end).</p>
+    <p class="sub">Keep 8444. If another backup already has it, this one gets the next free port (8445, 8446 …) and shows it at the end. Your router sends this port to this computer (that's set up at the end).</p>
     <p class="sub">Both servers have to be on the same home network. A Wi‑Fi repeater that makes its own network keeps them apart.</p>
   </div>
 
@@ -191,9 +191,21 @@ a{color:var(--accent)}
   </div>
 
   <div class="card" id="cPair">
-    <h2>The other server</h2>
+    <h2>Your other servers</h2>
     <div id="pairText" class="sub"></div>
     <div class="row mainOnly"><button id="bPair">Add a Backup</button></div>
+  </div>
+
+  <div class="card hidden" id="cGuard">
+    <h2>Protection from the internet</h2>
+    <div id="guardText" class="sub"></div>
+    <div class="row linuxOnly">
+      <button id="bGuardOn" class="main hidden">Turn On</button>
+      <input id="guardPort" type="number" min="1" max="65535" placeholder="Port" aria-label="Port to open" style="width:7em">
+      <button id="bGuardOpen">Open a Port</button>
+      <button id="bGuardOff">Turn Off</button>
+    </div>
+    <p class="sub linuxOnly">Only open a port for another program that friends reach from outside, like a game server. Devices at home can always reach this computer.</p>
   </div>
 
   <div class="card laptopOnly hidden">
@@ -300,6 +312,7 @@ function renderStatus() {
   $("#stAwake").checked = !!s.awake;
   if (s.canUpdate && !(latest && latest.newer && latest.version === s.sourceVersion)) { $("#cUpdate").classList.remove("hidden"); $("#newVer").textContent = s.sourceVersion; }
   else $("#cUpdate").classList.add("hidden");
+  renderGuard(s);
   let p;
   if (!s.statusAt) p = s.service ? "Checking…" : "The server is off.";
   else if (!s.paired) p = main ? "No backup yet. A backup (an Android device or another computer at home) keeps a copy of everything and takes over when this one is off." : "Not joined yet.";
@@ -309,8 +322,57 @@ function renderStatus() {
     else p = s.problem ? `${other} (${esc(s.other)}) isn't answering. Last copied: ${ago(s.lastSync, s.now)}. ${main ? "" : "If your first server is off, this one is serving everyone."}`
                   : `${other} (${esc(s.other)}) answers. Last copied: ${ago(s.lastSync, s.now)}.`;
   }
-  $("#pairText").innerHTML = p;
+  // Several servers (4.1): each on its own line, with a way to take a backup out.
+  const list = s.servers || [];
+  if (s.statusAt && (list.length > 1 || (main && list.length))) {
+    p = (!main && s.serving === false ? `<p><b>This backup isn't serving yet.</b> ${esc(s.problem || "")}</p>` : "") + list.map(x => {
+      const port = (String(x.address || "").match(/:(\d+)$/) || [])[1];
+      return `<div class="row" style="justify-content:space-between;align-items:center"><span><b>${x.role === "main" ? "First server" : "Backup"}</b> ${esc(x.address || x.home || "")}<br>` +
+        `${x.online ? "answers" : "isn't answering"}. Last copied: ${ago(x.lastSync, s.now)}.</span>${main && port && s.canUnpair !== false ? `<button data-unpair="${esc(port)}">Take Out</button>` : ""}</div>`;
+    }).join("");
+  }
+  if ($("#pairText").dataset.was !== p) { $("#pairText").dataset.was = p; $("#pairText").innerHTML = p; }
 }
+
+// Protection (4.1): on Linux Musiplex's own guard (firewall.py); on Windows, Windows' firewall.
+function renderGuard(s) {
+  const f = s.firewall, win = s.platform === "windows";
+  $("#cGuard").classList.toggle("hidden", !win && !f);
+  $$("#cGuard .linuxOnly").forEach(e => e.classList.toggle("hidden", win));
+  let t;
+  if (win) {
+    const off = s.firewallOff || [];
+    t = off.length ? `<div class="note">Windows' firewall is off for ${esc(off.join(", "))} networks. Turn it on in Windows Security › Firewall &amp; network protection: it blocks every port no program needs.</div>`
+                   : "Windows' firewall is on: it blocks every port that no program was allowed to open.";
+  } else if (!f) return;
+  else {
+    const on = f.on !== false && f.active;
+    $("#bGuardOn").classList.toggle("hidden", !!on);
+    for (const id of ["#guardPort", "#bGuardOpen", "#bGuardOff"]) $(id).classList.toggle("hidden", !on);
+    if (f.on === undefined || f.on === null) t = "This server's guard isn't set up yet: update Musiplex here, and it's turned on.";
+    else if (!f.on) t = `<div class="note">The guard is off: other programs on this computer can be reached from the internet if your router lets them.</div>`;
+    else if (!f.active) t = `<div class="note">The guard isn't working: ${esc(f.problem)}</div>`;
+    else t = `From the internet, only Musiplex's own ${f.ports.length > 1 ? "ports" : "port"} (${esc(f.ports.join(", "))}) can be reached. Everything else on this computer is blocked.` +
+      (f.ssh.length ? ` Remote sign-in (SSH, ${esc(f.ssh.join(", "))}) stays open, because it's used from outside.` : "") +
+      (f.blocked ? ` Blocked so far: ${Number(f.blocked).toLocaleString()} tries.` : "") +
+      f.open.map(p => `<div class="row" style="justify-content:space-between;align-items:center"><span>Port <b>${esc(p)}</b> is open: you opened it.</span><button data-close="${esc(p)}">Close It</button></div>`).join("");
+  }
+  if ($("#guardText").dataset.was !== t) { $("#guardText").dataset.was = t; $("#guardText").innerHTML = t; }
+}
+const guardOut = (t) => `<p>${esc(t).replace(/\n/g, "<br>")}</p>`;
+$("#bGuardOn").onclick = (e) => act("firewall-on", "Protection", guardOut, e.target);
+$("#bGuardOpen").onclick = (e) => {
+  const p = Number($("#guardPort").value);
+  if (!Number.isInteger(p) || p < 1 || p > 65535) return out("Protection", `<div class="err">Type the port's number first, from 1 to 65535.</div>`);
+  $("#guardPort").value = "";
+  act("firewall-open-" + p, "Protection", guardOut, e.target);
+};
+$("#bGuardOff").onclick = (e) => {
+  const b = e.target;
+  if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = "Sure? Turn Off"; setTimeout(() => { delete b.dataset.sure; b.textContent = "Turn Off"; }, 5000); return; }
+  act("firewall-off", "Protection", guardOut, b);
+};
+$("#guardText").onclick = (e) => { const b = e.target.closest("[data-close]"); if (b) act("firewall-close-" + b.dataset.close, "Protection", guardOut, b); };
 
 function out(title, html) { $("#outCard").classList.remove("hidden"); $("#outTitle").textContent = title; $("#outBody").innerHTML = html; $("#outCard").scrollIntoView({behavior: "smooth"}); }
 async function act(what, title, fmt, btn) {
@@ -334,9 +396,15 @@ $("#bInvite").onclick = (e) => act("invite", "Invite someone", t => {
 $("#bUsers").onclick = (e) => act("users", "Accounts", null, e.target);
 $("#bPair").onclick = (e) => act("pair", "Add a backup", t => {
   const code = (t.match(/[0-9A-Z]{4}(?:-[0-9A-Z]{1,4}){3,}/) || [])[0];
-  return code ? `<p>On the backup (an Android device or another computer, on this same home network), run its setup, choose <b>a backup for my first server</b>, and type this code. It works for an hour.</p><div class="code mono">${esc(code)}</div><p class="sub">There's no letter O in it: every round character is the number zero.</p>`
+  return code ? `<p>On the backup (an Android device or another computer, on this same home network), run its setup, choose <b>a backup for my first server</b>, and type this code. It works for an hour.</p><div class="code mono">${esc(code)}</div><p class="sub">There's no letter O in it: every round character is the number zero. You can add as many backups as you like, each with its own code.</p>`
               : `<pre>${esc(t)}</pre>`;
 }, e.target);
+$("#pairText").onclick = (e) => {
+  const b = e.target.closest("[data-unpair]");
+  if (!b) return;
+  if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = "Sure? Take Out"; setTimeout(() => { delete b.dataset.sure; b.textContent = "Take Out"; }, 5000); return; }
+  act("unpair-" + b.dataset.unpair, "Take a backup out", t => `<p>${esc(t)}</p><p class="sub">It keeps its copy of everything, but nothing new goes to it.</p>`, b);
+};
 $("#bLog").onclick = (e) => act("log", "The server's log", null, e.target);
 $("#stAwake").onchange = (e) => act(e.target.checked ? "awake-on" : "awake-off", "Laptop", t => `<p>${esc(t === "Done." ? (e.target.checked ? "It stays awake now." : "It can sleep again.") : t)}</p>`);
 $("#bUpdate").onclick = async () => {

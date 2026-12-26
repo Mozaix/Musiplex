@@ -23,6 +23,8 @@ final class OnlineSync {
     @ObservationIgnored var songs: () -> [(url: URL, path: String)] = { [] }
     /// Your playlists, sent after the songs (3.3.2): each song by where it goes on the server.
     @ObservationIgnored var playlists: () -> [(key: String, id: String?, name: String, paths: [String])] = { [] }
+    /// Your Made for You mixes (4.1), so your phone shows the same ones when it's signed in.
+    @ObservationIgnored var mixes: () -> [(mix: Mix, paths: [String])] = { [] }
     /// Makes the changes your other devices made to your playlists here too (3.3.6); answers how many changed.
     @ObservationIgnored var applyChanges: ([[String: Any]]) -> Int = { _ in 0 }
     /// Settings › Your Devices: your servers and devices, and which are on.
@@ -221,6 +223,7 @@ final class OnlineSync {
                 if let id = item.id { one["id"] = id } else { one["key"] = item.key }
                 return one
             },
+            "mixes": mixes().map { ["id": $0.mix.id, "name": $0.mix.name, "subtitle": $0.mix.subtitle, "paths": $0.paths] },
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
         var request = URLRequest(url: url)

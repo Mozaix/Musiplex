@@ -28,6 +28,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import secrets
 import shutil
 import socket
@@ -54,7 +55,7 @@ except ImportError:  # Bonjour is optional (Tailscale / typed address still work
 
 AUDIO = {".mp3", ".m4a", ".mp4", ".aac", ".wav", ".aif", ".aiff", ".flac", ".ogg", ".opus", ".caf"}
 WINDOWS = os.name == "nt"
-VERSION = "4.0"
+VERSION = "4.1"
 RELEASES = "https://api.github.com/repos/Mozaix/Musiplex/releases/latest"
 CONFIG = (Path(os.environ.get("APPDATA", Path.home())) / "Musiplex" if WINDOWS
           else Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "musiplex")
@@ -346,6 +347,7 @@ class Library:
         self.art_dir.mkdir(parents=True, exist_ok=True)
         self.cache_file = CONFIG / "library.json"
         self.playlists_file = CONFIG / "playlists.json"
+        self.mixes_file = CONFIG / "mixes.json"
         self.history_file = CONFIG / "history.json"
         self.entries: dict[str, dict] = {}       # path -> {"mtime", "track"}
         self.paths: dict[str, str] = {}          # id -> path
@@ -1042,12 +1044,13 @@ class Server:
         self.ui_hook = None          # set by the Windows app: shows its windows (main, mini)
         self.guess_cache: tuple[str, list[str]] | None = None
         self.mix_cache: tuple[str, list[dict]] | None = None
+        self.sent_mixes = self.library._load(self.library.mixes_file, {})    # your Mac's, see library_playlists
         self.jam_adds: dict[str, float] = {}
         self.jam_taps: dict[str, float] = {}
         self.awake = False
         self.clients: dict[web.WebSocketResponse, dict] = {}
         self.seen_seqs: dict[str, list[int]] = {}
-        self.pin_failures = 0
+        self.pin_tries: dict[str, list[float]] = {}   # address -> recent wrong PINs (4.1)
         self.remote: dict | None = None        # what a linked Mac is playing (for the window)
         self.remote_commands: list[dict] = []  # buttons pressed for it, sent back in its next report
         # The chain: while a linked Mac is on, phones that connect here are passed
@@ -1178,6 +1181,22 @@ class Server:
     def devices(self):
         return [{"id": c["deviceID"], "name": c["name"], "kind": c["kind"]} for c in self.phones()]
 
+    def pin_ok(self, pin, address) -> bool:
+        """The PIN has six digits, so tries are counted: 10 wrong ones from one device (100 from all)
+        in 15 minutes, and no PIN is taken from it for a while. Devices already paired use their key."""
+        if not pin:
+            return False
+        since, address = time.time() - 900, str(address or "")
+        self.pin_tries = {a: kept for a, tries in self.pin_tries.items() if (kept := [t for t in tries if t > since])}
+        mine = self.pin_tries.get(address, [])
+        if len(mine) >= 10 or sum(map(len, self.pin_tries.values())) >= 100:
+            return False
+        if secrets.compare_digest(str(pin).encode(), str(self.pin).encode()):
+            self.pin_tries.pop(address, None)
+            return True
+        self.pin_tries[address] = mine + [time.time()]
+        return False
+
     def known_token(self, t) -> bool:
         return bool(t) and (t == self.token or (self.leader is not None and t == self.leader.get("token")))
 
@@ -1231,8 +1250,41 @@ class Server:
                  {"id": "auto-guess", "name": "Guess", "subtitle": f"auto · {moment}", "trackIDs": self.guess_cache[1]}]
         if not self.mix_cache or self.mix_cache[0] != time.strftime("%Y%m%d"):
             self.mix_cache = (time.strftime("%Y%m%d"), self.session.mixes())
-        extra += self.mix_cache[1]
+        extra += self.made_for_you(self.mix_cache[1])
         return json.dumps(self.library.catalog(extra, self.cfg.get("settled") or [])).encode()
+
+    def made_for_you(self, own: list[dict]) -> list[dict]:
+        """The mixes your Mac made (4.1): it knows genres and plays this server doesn't, and then every
+        device shows the same ones. After a week without that Mac, the ones made here come first again."""
+        sent = [{**m, "trackIDs": [i for i in m.get("trackIDs") or [] if i in self.library.by_id]}
+                for m in self.sent_mixes.get("lists") or []]
+        sent = [m for m in sent if len(m["trackIDs"]) >= 5]
+        if not sent:
+            return own
+        if now() - self.sent_mixes.get("at", 0) < 7 * 86400:
+            return sent
+        have = {m["id"] for m in own}
+        return own + [m for m in sent if m["id"] not in have]
+
+    def keep_mixes(self, lists, root) -> bool:
+        """Keeps the mixes a computer sent with its playlists. True if they changed."""
+        out = []
+        for m in lists[:12]:
+            if not isinstance(m, dict) or not isinstance(m.get("paths"), list) or not re.fullmatch(r"auto-[a-z0-9-]{1,40}", str(m.get("id"))):
+                continue
+            if m["id"] in ("auto-surprise", "auto-guess"):
+                continue
+            rels = [self.library_path(str(p)) for p in m["paths"][:200]]
+            out.append({"id": m["id"], "name": str(m.get("name") or "")[:60], "subtitle": "auto · " + str(m.get("subtitle") or "")[:120],
+                        "trackIDs": [track_id(str(root / r)) for r in rels if r is not None]})
+        if not out:
+            return False
+        changed = out != self.sent_mixes.get("lists")
+        # The day it was sent is saved now and then, so the file (and its copies on other servers) stays put.
+        if changed or now() - self.sent_mixes.get("at", 0) > 43200:
+            self.sent_mixes = {"at": now(), "lists": out}
+            Library._save(self.library.mixes_file, self.sent_mixes)
+        return changed
 
     # ---- HTTP
 
@@ -1371,11 +1423,9 @@ class Server:
 
     async def pair(self, request):
         """Another Musiplex (your Mac) trades the PIN for the token, to pull Floaters."""
-        if request.query.get("pin") != self.pin:
-            self.pin_failures += 1
-            await asyncio.sleep(min(10, self.pin_failures))
+        if not self.pin_ok(request.query.get("pin"), request.remote):
+            await asyncio.sleep(1)
             return web.Response(status=401)
-        self.pin_failures = 0
         return web.json_response({"token": self.token, "name": self.name,
                                   "hosts": [h for h in [self.lan_ip(), self.tailscale_ip()] if h]})
 
@@ -1695,7 +1745,8 @@ class Server:
                     ids.append(track_id(str(root / rel)))
             if self.library.from_computer(key or pid, str(item.get("name") or ""), ids, source, pid=pid, who=who):
                 changed += 1
-        if changed:
+        mixed = isinstance(body.get("mixes"), list) and self.keep_mixes(body["mixes"], root)
+        if changed or mixed:
             self.broadcast({"type": "library"})
         answer = {"playlists": len(lists), "changed": changed}
         if body.get("computer"):
@@ -2082,9 +2133,10 @@ class Server:
             except (ClientError, asyncio.TimeoutError, OSError):
                 up = None
             if up is not None:
-                await self.relay(ws, up)
+                await self.relay(ws, up, request.remote or "")
                 return ws
-        self.clients[ws] = {"authed": False, "deviceID": "", "name": "iPhone", "kind": "iphone"}
+        self.clients[ws] = {"authed": False, "deviceID": "", "name": "iPhone", "kind": "iphone",
+                            "address": request.remote or ""}
         try:
             async for msg in ws:
                 if msg.type != WSMsgType.TEXT:
@@ -2155,7 +2207,7 @@ class Server:
         self.mac_tracks = {t["id"]: t for t in tracks}
         self.mac_keys = {song_key(t.get("title", ""), t.get("artist", "")): t["id"] for t in tracks}
 
-    async def relay(self, ws, up):
+    async def relay(self, ws, up, address=""):
         """Chain: this phone talks to the linked Mac through here. Its hello is let in with
         this server's PIN or key (or the Mac's), and passed on with the Mac's key."""
         async def from_phone():
@@ -2168,7 +2220,7 @@ class Server:
                 except ValueError:
                     continue
                 if m.get("type") == "hello":
-                    if not (self.known_token(m.get("token")) or m.get("pin") == self.pin):
+                    if not (self.known_token(m.get("token")) or self.pin_ok(m.get("pin"), address)):
                         await self.send(ws, {"type": "denied"})
                         return
                     m["token"] = self.leader["token"]
@@ -2213,7 +2265,7 @@ class Server:
             return
         kind = m.get("type")
         if kind == "hello":
-            if not self.known_token(m.get("token")) and m.get("pin") != self.pin:
+            if not self.known_token(m.get("token")) and not self.pin_ok(m.get("pin"), client.get("address")):
                 await self.send(ws, {"type": "denied"})
                 return
             device = m.get("deviceID") or str(uuid.uuid4())

@@ -73,6 +73,20 @@ ProtectSystem=strict
 ReadWritePaths=$data
 ProtectHome=true
 PrivateTmp=true
+CapabilityBoundingSet=
+PrivateDevices=true
+ProtectClock=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target
@@ -80,7 +94,18 @@ EOF
 
 echo "==> HTTPS (Caddy gets a free certificate for $domain)"
 cat > /etc/caddy/Caddyfile <<EOF
+{
+	servers {
+		protocols h1 h2
+		timeouts {
+			read_header 15s
+			idle 5m
+		}
+	}
+}
+
 $domain {
+	header Strict-Transport-Security "max-age=31536000"
 	reverse_proxy 127.0.0.1:$port {
 		flush_interval -1
 	}
@@ -97,6 +122,9 @@ for p in 80 443; do
   fi
 done
 netfilter-persistent save >/dev/null 2>&1 || true
+
+echo "==> Blocking every other port from the internet (SSH stays open)"
+bash "$dest/Linux/cloud/guard.sh" "$dest" ssh 80 443 || true
 
 musiplex-cloud address "https://$domain" >/dev/null
 systemctl daemon-reload

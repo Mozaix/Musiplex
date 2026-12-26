@@ -26,12 +26,26 @@ final class OnlineLive {
     struct Mirror: Equatable { let local, online: String }
     private(set) var mirror: Mirror?
     @ObservationIgnored private var mirrorSent = Date.distantPast
+    /// The server answered with that song: from then on, another song is someone else's choice.
+    @ObservationIgnored private var mirrorShown = false
+    /// The Mac's own play, pause, seek or volume went out: answers to the ones before it may still arrive.
+    @ObservationIgnored private var macSent = Date.distantPast
     /// Matches this Mac's songs to the same songs on your online server (title and artist).
     @ObservationIgnored private var byName: [String: String] = [:]
     /// Your phone acted on the Mac's own music: the Mac's player does it.
     @ObservationIgnored var onRemote: (Command) -> Void = { _ in }
     /// Your phone picked another song (Next, or from a list) for this Mac: its own copy, by ID.
-    @ObservationIgnored var onRemotePlay: (String) -> Void = { _ in }
+    /// With the whole new list when it came from one (an album, say); empty when it's in the same queue.
+    @ObservationIgnored var onRemotePlay: (String, [String]) -> Void = { _, _ in }
+    /// The song in the Mac's own player, playing or paused.
+    @ObservationIgnored var localSong: () -> (title: String, artist: String)? = { nil }
+    /// Sends the Mac's own song to the session (`localChanged`).
+    @ObservationIgnored var showLocal: () -> Void = {}
+    /// Just connected: the session's first answer. After the first time, the Mac's own player is right about itself.
+    @ObservationIgnored private var fresh = false
+    @ObservationIgnored private var wasConnected = false
+    /// The Mac's player is being set to the session's song.
+    @ObservationIgnored private var taking = false
     /// The Mac's own player right now: playing, position, volume.
     @ObservationIgnored var localNow: () -> (playing: Bool, position: Double, volume: Double) = { (false, 0, 0.8) }
     /// Plays the session's songs on this Mac when it's picked (your own copy of the song when it's
@@ -87,7 +101,7 @@ final class OnlineLive {
     var others: [DeviceInfo] { devices.filter { $0.id != deviceID } }
 
     var livePosition: Double {
-        if isAudibleHere { return player.livePosition }
+        if isAudibleHere, mirror == nil { return player.livePosition }
         guard isPlaying else { return position }
         return position + Date().timeIntervalSince(positionAt) * (state?.rate ?? 1)
     }
@@ -163,6 +177,7 @@ final class OnlineLive {
     /// The Mac's own player changed (3.3.9): its song becomes your online session's song, playing on
     /// this Mac, so your phone shows it too. Songs your online server doesn't have stay on the Mac only.
     func localChanged(queue: [String], index: Int, describe: (String) -> (title: String, artist: String)?) {
+        guard !taking else { return }                                  // the session's own change: nothing to tell it
         let now = localNow()
         guard !split, canPlay, task != nil, queue.indices.contains(index) else {
             if now.playing { localStarted() }
@@ -180,6 +195,8 @@ final class OnlineLive {
             guard now.playing || mirror != nil else { return }        // a paused song that was never shown: leave the session as it is
             mirror = Mirror(local: local, online: online)
             mirrorSent = Date()
+            mirrorShown = false
+            macSent = Date()
             attached = false
             player.follow(SessionState(activeDevice: ""))           // the Mac's own player plays it, not this one
             var ids = [online]                                       // and what comes next, so Next on the phone follows the Mac
@@ -193,10 +210,60 @@ final class OnlineLive {
             if !now.playing { send("pause") }
             return
         }
-        if let s = state, s.isPlaying != now.playing { send(now.playing ? "resume" : "pause") }
-        if abs(livePosition - now.position) > 3 { send("seek", value: now.position) }
-        if let s = state, abs(s.volume - now.volume) > 0.01 { send("volume", value: now.volume) }
+        if let s = state, s.isPlaying != now.playing { send(now.playing ? "resume" : "pause"); macSent = Date() }
+        settle()
+        if let s = state, abs(s.volume - now.volume) > 0.01 { send("volume", value: now.volume); macSent = Date() }
     }
+
+    // MARK: Listen Together (4.1)
+    // The Mac's own music is in your online session, so friends can join from anywhere, not only on
+    // your Wi‑Fi: the session gets the Mac's code while its music is shown there.
+
+    @ObservationIgnored private var wantedJam: String?
+    @ObservationIgnored private var sharedJam: String?
+
+    func share(jam code: String?) {
+        wantedJam = code
+        shareJam()
+    }
+
+    private func shareJam() {
+        guard mirror != nil, isAudibleHere, let state else { return }
+        if let code = wantedJam {
+            if state.jam == code { sharedJam = code; return }
+            if sharedJam == code {                                   // ended on your phone: it ends here too
+                sharedJam = nil
+                if state.jam == nil { onRemote(Command(action: "jam")) }
+                return
+            }
+            guard Date().timeIntervalSince(jamSent) > 2 else { return }
+            jamSent = Date()
+            send("jam", text: code)
+        } else if let code = sharedJam {
+            sharedJam = nil
+            if state.jam == code { send("jam", text: "") }
+        }
+    }
+    @ObservationIgnored private var jamSent = Date.distantPast
+
+    /// The link that works from anywhere, once the online session has the Mac's code.
+    func jamLink(_ code: String) -> String? {
+        guard let address, state?.jam == code, isAudibleHere else { return nil }
+        return "\(address)/jam?c=\(code)"
+    }
+
+    /// A moment after the Mac's own change (a seek takes effect just after it's asked for): where the Mac
+    /// is in the song now, if the session doesn't have that yet.
+    private func settle() {
+        settling?.cancel()
+        settling = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled, let self, let mirror = self.mirror, self.isAudibleHere, self.state?.currentID == mirror.online else { return }
+            let now = self.localNow()
+            if abs(self.livePosition - now.position) > 3 { self.send("seek", value: now.position); self.macSent = Date() }
+        }
+    }
+    @ObservationIgnored private var settling: Task<Void, Never>?
 
     private static func key(_ title: String, _ artist: String) -> String {
         title.lowercased() + "\u{1F}" + artist.lowercased()
@@ -227,6 +294,7 @@ final class OnlineLive {
 
     private func clear() {
         mirror = nil
+        sharedJam = nil
         state = nil
         devices = []
         canPlay = false
@@ -276,10 +344,15 @@ final class OnlineLive {
                 welcomed = true
                 if let d = m.devices { devices = d }
                 await loadSongs()
+                fresh = true
                 if let s = m.state { take(s) }
+                fresh = false
+                wasConnected = true
                 transmit(Message(type: "standby"))
             case "standby":
                 canPlay = true
+                // The connection came back while the Mac played on: your phone shows its song again.
+                if mirror == nil, localNow().playing, !isPlaying || isAudibleHere { showLocal() }
             case "state", "promoted":
                 if let id = m.state?.currentID, songs[id] == nil { await loadSongs() }
                 if let s = m.state { take(s) }
@@ -310,35 +383,85 @@ final class OnlineLive {
     }
 
     private func take(_ s: SessionState) {
-        if let m = mirror, followMirror(m, s) { return }
+        if let m = mirror, followMirror(m, s) { shareJam(); return }
+        if mirror == nil, adopt(s) { shareJam(); return }
         let wasHere = isAudibleHere
         state = s
         position = s.position
         positionAt = Date()
         if s.activeDevice == deviceID {
-            player.follow(s)
             if !wasHere {
                 attached = true
                 onAudible()
             }
+            player.follow(s)
         } else if player.core.loadedID != nil {
             player.follow(SessionState(activeDevice: ""))
         }
     }
 
+    /// The session plays on this Mac, but not (yet) as the Mac's own music: Musiplex was reopened, the
+    /// connection came back, or your phone moved the music here. When every song coming up is in this Mac's
+    /// library, its own player plays it, so the notch, the media keys and the queue have it like any other
+    /// song. False for songs only the server has: those are streamed (`attached`).
+    private func adopt(_ s: SessionState) -> Bool {
+        guard s.activeDevice == deviceID, let id = s.currentID, let song = songs[id], let local = localID(song) else { return false }
+        let now = localNow()
+        let own = localSong().map { Self.key($0.title, $0.artist) }
+        let same = own == Self.key(song.title, song.artist)
+        let macIsRight = fresh && (wasConnected || now.playing)
+        let queue = s.queue.map { songs[$0].flatMap(localID) }
+        if !same, !(macIsRight && now.playing), queue.dropFirst(s.index).contains(where: { $0 == nil }) { return false }
+        state = s
+        position = s.position
+        positionAt = Date()
+        attached = false
+        player.follow(SessionState(activeDevice: ""))
+        if macIsRight, now.playing, !same {              // another song started here while the connection was down
+            showLocal()
+            return true
+        }
+        mirror = Mirror(local: local, online: id)
+        mirrorSent = Date()
+        mirrorShown = true
+        if macIsRight, same {                              // the same song all along: only the session needs telling
+            if s.isPlaying != now.playing { send(now.playing ? "resume" : "pause") }
+            if abs(s.position - now.position) > 3 { send("seek", value: now.position) }
+            macSent = Date()
+            return true
+        }
+        taking = true
+        defer { taking = false }
+        if !same { onRemotePlay(local, queue.compactMap { $0 }) }
+        if abs(s.position - localNow().position) > 2 { onRemote(Command(action: "seek", value: s.position)) }
+        if localNow().playing != s.isPlaying { onRemote(Command(action: s.isPlaying ? "resume" : "pause")) }
+        if abs(s.volume - now.volume) > 0.01 { onRemote(Command(action: "volume", value: s.volume)) }
+        return true
+    }
+
     /// The session while it shows the Mac's own music. True when that's all there is to do.
     private func followMirror(_ m: Mirror, _ s: SessionState) -> Bool {
         let now = localNow()
+        let before = state, expected = livePosition
         if s.activeDevice == deviceID, s.currentID == m.online {
+            let first = !mirrorShown                     // the answer to the Mac's new song: its place comes next
+            mirrorShown = true
+            // A friend added songs (Listen Together): they go at the end of the Mac's own queue.
+            if s.jam != nil, let old = before?.queue, s.queue.count > old.count, Array(s.queue.prefix(old.count)) == old {
+                let added = s.queue.dropFirst(old.count).compactMap { songs[$0].flatMap(localID) }
+                if !added.isEmpty { onRemote(Command(action: "enqueue", ids: added)) }
+            }
             state = s
             position = s.position
             positionAt = Date()
-            if s.isPlaying != now.playing { onRemote(Command(action: s.isPlaying ? "resume" : "pause")) }
-            if abs(s.position - now.position) > 3 { onRemote(Command(action: "seek", value: s.position)) }
-            if abs(s.volume - now.volume) > 0.01 { onRemote(Command(action: "volume", value: s.volume)) }
+            let answer = Date().timeIntervalSince(macSent) < 0.7      // may still be about how the Mac was before
+            if !answer, s.isPlaying != now.playing { onRemote(Command(action: s.isPlaying ? "resume" : "pause")) }
+            // Only a jump made in the session (your phone, a friend) moves the Mac; else the Mac tells it where it is.
+            if abs(s.position - now.position) > 3 { !first && abs(s.position - expected) > 3 ? onRemote(Command(action: "seek", value: s.position)) : settle() }
+            if !answer, abs(s.volume - now.volume) > 0.01 { onRemote(Command(action: "volume", value: s.volume)) }
             return true
         }
-        if Date().timeIntervalSince(mirrorSent) < 3, s.activeDevice == deviceID {
+        if Date().timeIntervalSince(mirrorSent) < (mirrorShown ? 1 : 3), s.activeDevice == deviceID {
             state = s                                    // the Mac's own change, on its way
             return true
         }
@@ -347,7 +470,10 @@ final class OnlineLive {
             state = s
             position = s.position
             positionAt = Date()
-            onRemotePlay(local)
+            let list = s.queue == before?.queue ? [] : s.queue.dropFirst(s.index).compactMap { songs[$0].flatMap(localID) }
+            taking = true
+            defer { taking = false }
+            onRemotePlay(local, list)
             if !s.isPlaying { onRemote(Command(action: "pause")) }
             return true
         }

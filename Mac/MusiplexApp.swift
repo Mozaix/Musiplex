@@ -105,7 +105,7 @@ final class AppModel {
         let artDir = library.artDir
         ArtCache.shared.loader = { id in ArtCache.decode(file: artDir.appendingPathComponent("\(id).jpg")) }
 
-        let bridge = NowPlayingBridge { session.perform($0) }
+        let bridge = NowPlayingBridge { [weak self] c in self?.control(c) }
         nowPlaying = bridge
         session.onChange = { server.broadcast($0) }
         recorder = ListeningRecorder(recommender)
@@ -114,8 +114,7 @@ final class AppModel {
             self?.listened()
             self?.playlistPlayed()
             self?.linked.playbackChanged("\(session.state.currentID ?? "")|\(session.state.isPlaying)")
-            bridge.update(track: library.track(session.state.currentID),
-                          position: session.livePosition, playing: session.state.isPlaying)
+            self?.showPlaying()
             UserDefaults.standard.set(session.state.volume, forKey: "volume")
             UserDefaults.standard.set(session.state.crossfade, forKey: "crossfade")
             if let a = session.state.autoplay { UserDefaults.standard.set(a, forKey: "autoplay") }
@@ -129,6 +128,7 @@ final class AppModel {
         server.onEditTrack = { id, edit in library.edit(id, edit) }
         library.onChange = { [weak self] in
             server.libraryChanged()
+            self?.ownCopies = nil
             self?.online.soon()                          // your playlists online match within a minute
         }
         server.onExport = { [weak self] id in
@@ -197,12 +197,13 @@ final class AppModel {
             if self.linked.isLinked { self.linked.start() }
             self.online.songs = { [weak self] in self?.library.onlineSongs() ?? [] }
             self.online.playlists = { [weak self] in self?.library.onlinePlaylists() ?? [] }
+            self.online.mixes = { [weak self] in self?.library.onlineMixes() ?? [] }
             self.online.applyChanges = { [weak self] in self?.library.applyOnline($0) ?? 0 }
             // Your phone's music on this Mac (3.3.8): your own copy of a song when it's here.
-            self.online.live.localID = { [weak self] song in
-                let title = song.title.lowercased(), artist = song.artist.lowercased()
-                return self?.library.tracks.first { $0.title.lowercased() == title && $0.artist.lowercased() == artist }?.id
-            }
+            self.online.live.localID = { [weak self] song in self?.ownCopy(song.title, song.artist) }
+            self.online.live.localSong = { [weak self] in self?.currentTrack.map { ($0.title, $0.artist) } }
+            self.online.live.showLocal = { [weak self] in self?.mirrorOnline() }
+            self.online.live.player.onApplied = { [weak self] in self?.showPlaying() }     // a song streamed from your server
             self.online.live.localFile = { [weak self] id in self?.library.url(for: id) }
             self.online.live.onLibrary = { [weak self] in self?.online.soon() }
             // The Mac's own music in your online session (3.3.9): your phone shows it and can control it.
@@ -211,9 +212,11 @@ final class AppModel {
                 return (s.state.isPlaying, s.livePosition, s.state.volume)
             }
             self.online.live.onRemote = { [weak self] c in self?.session.perform(c) }
-            self.online.live.onRemotePlay = { [weak self] id in
+            self.online.live.onRemotePlay = { [weak self] id, list in
                 guard let self else { return }
-                if let i = self.session.state.queue.firstIndex(of: id) {
+                if list.count > 1 {
+                    self.session.perform(Command(action: "play", ids: list, index: list.firstIndex(of: id) ?? 0))
+                } else if let i = self.session.state.queue.firstIndex(of: id) {
                     self.session.perform(Command(action: "jump", index: i))
                 } else {
                     self.session.perform(Command(action: "play", ids: [id], index: 0))
@@ -253,6 +256,50 @@ final class AppModel {
 
     var currentTrack: Track? { library.track(session.state.currentID) }
 
+    // MARK: What the player bar shows, for the notch, the mini player, the menu bar and the media keys (4.1)
+
+    /// The player bar has your online session's song (one only your server has, streamed here, or your
+    /// phone's), not the Mac's own.
+    var onlineHere: Bool { online.live.attached && online.live.nowPlaying != nil }
+    var shownTrack: Track? {
+        guard onlineHere, let song = online.live.nowPlaying?.song else { return currentTrack }
+        return Track(id: online.live.localArtID ?? song.id, title: song.title, artist: song.artist, album: song.album,
+                     duration: song.duration, ext: song.ext, size: 0, addedAt: 0)
+    }
+    var shownState: SessionState {
+        guard onlineHere, var s = online.live.state else { return session.state }
+        if online.live.isAudibleHere { s.activeDevice = "mac" }
+        return s
+    }
+    var shownPosition: Double { onlineHere ? online.live.livePosition : session.livePosition }
+
+    /// A button or a media key: it acts on the song that's shown.
+    func control(_ c: Command) {
+        guard onlineHere, ["toggle", "pause", "resume", "next", "prev", "seek", "volume", "shuffle", "repeat"].contains(c.action)
+        else { session.perform(c); return }
+        if c.action == "volume", let v = c.value { online.live.setVolume(v) } else { online.live.send(c.action, value: c.value) }
+    }
+
+    /// The notch and the Mac's own Now Playing, when the song or its place changed.
+    private func showPlaying() {
+        let track = shownTrack, playing = shownState.isPlaying, position = shownPosition
+        let expected = shown.position + (shown.playing ? Date().timeIntervalSince(shown.at) : 0)
+        guard !onlineHere || track?.id != shown.id || playing != shown.playing || abs(position - expected) > 2 else { return }
+        shown = (track?.id, playing, position, Date())
+        notch?.refresh()
+        nowPlaying?.update(track: track, position: position, playing: playing)
+    }
+    @ObservationIgnored private var shown: (id: String?, playing: Bool, position: Double, at: Date) = (nil, false, 0, .distantPast)
+
+    /// Your own copy of a song, by title and artist (looked up often, so it's kept until the library changes).
+    private func ownCopy(_ title: String, _ artist: String) -> String? {
+        if ownCopies == nil {
+            ownCopies = Dictionary(library.tracks.map { ("\($0.title)\u{1F}\($0.artist)".lowercased(), $0.id) }, uniquingKeysWith: { a, _ in a })
+        }
+        return ownCopies?["\(title)\u{1F}\(artist)".lowercased()]
+    }
+    @ObservationIgnored private var ownCopies: [String: String]?
+
     var searchResults: [Track] {
         let q = search.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return [] }
@@ -267,7 +314,7 @@ final class AppModel {
     }
 
     func send(_ action: String, value: Double? = nil, text: String? = nil) {
-        session.perform(Command(action: action, value: value, text: text))
+        control(Command(action: action, value: value, text: text))
     }
 
     @ObservationIgnored private var lastQueue: [String] = []
@@ -472,8 +519,10 @@ final class AppModel {
 
     // MARK: Listen Together
 
-    /// The link friends open: this Mac's address on the home network.
+    /// The link friends open: your Musiplex Online address when the Mac's music is shared there (it works
+    /// anywhere), else this Mac's address on the home network.
     func jamLink(_ code: String) -> String? {
+        if let anywhere = online.live.jamLink(code) { return anywhere }
         let ip = Server.localIPs().first { !Server.isTailscale($0) && $0.contains(".") } ?? Server.localIPs().first
         return ip.map { "http://\($0):\(Net.httpPort)/jam?c=\(code)" }
     }
@@ -488,6 +537,7 @@ final class AppModel {
 
     private func publishJam() {
         let s = session.state
+        online.live.share(jam: s.jam)
         guard let code = s.jam else { server.http.setJam(code: nil, state: Data()); return }
         let now = library.track(s.currentID)
         let next = s.queue.dropFirst(s.index + 1).prefix(5).compactMap { library.track($0) }

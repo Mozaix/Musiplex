@@ -139,6 +139,13 @@ cat > "$conf/Caddyfile" <<EOF
 	https_port $https_port
 	admin off
 	default_sni $domain
+	servers {
+		protocols h1 h2
+		timeouts {
+			read_header 15s
+			idle 5m
+		}
+	}
 }
 
 http://$domain {
@@ -160,7 +167,7 @@ say "The musiplex-cloud command"
 cat > "$PREFIX/bin/musiplex-cloud" <<EOF
 #!$PREFIX/bin/sh
 # Accounts and invites: musiplex-cloud adduser NAME | invite | passwd NAME | deluser NAME | users
-#                       | email NAME EMAIL | google (Continue with Google) | address | pair (add a backup)
+#                       | email NAME EMAIL | google (Continue with Google) | address | pair (add a backup) | servers | unpair PORT
 exec $py $app/Linux/cloud/musiplex_cloud.py --data $data "\$@"
 EOF
 chmod 755 "$PREFIX/bin/musiplex-cloud"
@@ -171,11 +178,14 @@ elif ! grep -q '"role": "backup"' "$data/node.json" 2>/dev/null; then
   echo "On your first server, in Termux (or a terminal on Linux), run:   musiplex-cloud pair"
   echo "It shows a code like 7K3Q-D2XM-9APB-40RT (no letter O: round characters are zeros)."
   read -rp "Type the code here: " code
-  read -rp "The router's outside port for this backup [8444]: " outside
+  read -rp "The router's outside port for this backup [8444; the next free one if another backup has it]: " outside
   outside="${outside:-8444}"
   [[ "$outside" =~ ^[0-9]+$ ]] || die "That isn't a port number."
   echo "$outside" > "$conf/outside"
   musiplex-cloud join "$code" --port "$outside" --https-port "$https_port" --domain "$domain"
+  # Another backup may have that port already: then the first server gave this one the next free one.
+  given="$(sed -nE 's/.*"public": *"https:\/\/[^":]+:([0-9]+)".*/\1/p' "$data/node.json" 2>/dev/null | head -n 1)"
+  [ -n "$given" ] && [ "$given" != "$outside" ] && { outside="$given"; echo "$outside" > "$conf/outside"; }
 fi
 
 say "Keeping it running (termux-services), and starting it when the device turns on (Termux:Boot)"

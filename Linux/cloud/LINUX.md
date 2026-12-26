@@ -132,8 +132,27 @@ in **Settings › Your Own Server**.
 | Restart it | `sudo systemctl restart musiplex-cloud` |
 | Its log | `journalctl -u musiplex-cloud -n 50` |
 | HTTPS log | `journalctl -u musiplex-caddy -n 50` |
+| Which ports are open to the internet | `sudo musiplex-firewall status` |
+| Let one more in (a game server, say) | `sudo musiplex-firewall open 25565` (`close 25565` takes it back) |
 
 Updates keep your accounts, songs and settings.
+
+## Security
+
+- **Unused ports are blocked from the internet** (4.1). Only Musiplex's own ports get through, over
+  IPv4 and IPv6. Every other program on the computer stays reachable from your home network, and from
+  Tailscale, but not from outside. **Musiplex Server › Protection from the internet** shows it, with
+  buttons to open a port or turn it off. It works alongside `ufw` and `firewalld`. Ports that Docker
+  publishes aren't covered.
+- **Remote sign-in (SSH)** is blocked from outside too, unless the computer has an internet address of
+  its own (a rented server) or someone signed in from the internet lately. To open it:
+  `sudo musiplex-firewall open 22`.
+- **Wrong passwords:** after 20 from one place, that place waits 15 minutes, however fast they come.
+  Someone guessing from many places doesn't lock you out of your own account.
+- **Locked-down services:** Musiplex and Caddy run as their own user, can't see your files and can't
+  change the system. Musiplex itself only listens inside the computer; Caddy handles HTTPS.
+- **Up to you:** keep the system updated, use a long password that you use nowhere else, and forward
+  only Musiplex's ports on the router (no DMZ or UPnP).
 
 **Back it up.** Everything is in `/var/lib/musiplex-cloud`:
 

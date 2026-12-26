@@ -355,6 +355,21 @@ struct OnlinePlayerBar: View {
 
 /// The cover of the song your phone plays: this Mac's own copy when the song is in your library,
 /// else fetched once from the server (and kept, 3.3.8).
+/// The cover of the song that's shown: the Mac's own, or the online session's.
+struct ShownCover: View {
+    @Environment(AppModel.self) private var model
+    let size: CGFloat
+    let radius: CGFloat
+
+    var body: some View {
+        if model.onlineHere {
+            OnlineCover(live: model.online.live, size: size, radius: radius)
+        } else {
+            ArtworkView(id: model.currentTrack?.id, radius: radius).frame(width: size, height: size)
+        }
+    }
+}
+
 struct OnlineCover: View {
     let live: OnlineLive
     let size: CGFloat

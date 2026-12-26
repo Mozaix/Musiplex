@@ -53,12 +53,12 @@ struct OnlineAccount: Codable, Equatable {
     }
 
     /// Where this server may also be when the typed address doesn't answer (its main server is off):
-    /// the addresses it listed the last time this device was signed in, then the backup's usual
-    /// port (8444) on the same name.
+    /// the addresses it listed the last time this device was signed in, then the backups' usual
+    /// ports (8444, 8445, 8446) on the same name.
     static func alternatives(_ origin: String) -> [String] {
         var list = (UserDefaults.standard.dictionary(forKey: "onlineServers") as? [String: [String]])?[origin] ?? []
         if let url = URL(string: origin), url.scheme == "https", url.port == nil, let host = url.host {
-            list.append("https://\(host):8444")
+            list += [8444, 8445, 8446].map { "https://\(host):\($0)" }
         }
         var seen: Set<String> = [origin]
         return list.filter { seen.insert($0).inserted }

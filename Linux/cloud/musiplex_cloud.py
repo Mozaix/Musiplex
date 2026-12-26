@@ -39,6 +39,7 @@ import getpass
 import html
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -54,7 +55,7 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from musiplex_pair import Pair, join_command, pair_command  # noqa: E402
+from musiplex_pair import Pair, join_command, servers_command, unpair_command, pair_command  # noqa: E402
 SERVER = HERE.parent / "musiplex_server.py"
 DATA = Path(os.environ.get("MUSIPLEX_CLOUD_DATA", Path.home() / "musiplex-cloud"))
 NAME_RULE = re.compile(r"^[a-z0-9][a-z0-9_.-]{1,23}$")
@@ -73,7 +74,10 @@ CORS = {"Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
         "Access-Control-Expose-Headers": "Content-Range, Content-Length"}
 SECURITY = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
-            "X-Frame-Options": "DENY", "Server": "Musiplex"}
+            "X-Frame-Options": "DENY", "Server": "Musiplex", "X-Robots-Tag": "noindex, nofollow",
+            "Content-Security-Policy": "object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+            "Permissions-Policy": "camera=(), microphone=(self), geolocation=(), payment=(), usb=()"}
+WAITING = 16            # live links from one address that haven't said who they are yet
 KEEP_HEADERS = ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Cache-Control",
                 "ETag", "Last-Modified", "Content-Disposition", "Content-Encoding", "Vary")
 
@@ -379,6 +383,8 @@ class Cloud:
         self.backends: dict[str, Backend] = {}
         self.sockets: dict[str, set] = {}          # session fingerprint -> live links
         self.failures: dict[str, list[float]] = {}  # address, or "@name" -> recent wrong tries
+        self.known: dict[str, set[str]] = {}        # name -> addresses that signed in to it lately
+        self.waiting: dict[str, int] = {}           # address -> live links that haven't signed in yet
         self.trips: dict[str, dict] = {}            # Google sign-ins under way (10 minutes)
         self.codes: dict[str, dict] = {}            # finished ones, waiting for the device (3 minutes)
         self.jams: dict[str, str] = {}              # Listen Together code -> whose session it is
@@ -437,6 +443,18 @@ class Cloud:
         fwd = request.headers.get("X-Forwarded-For", "")
         return (fwd.split(",")[-1].strip() if fwd else "") or (request.remote or "")
 
+    @classmethod
+    def origin(cls, request) -> str:
+        """Whose tries these are: the address, or for IPv6 its whole network (one home has billions of them)."""
+        a = cls.address(request)
+        try:
+            ip = ipaddress.ip_address(a.split("%")[0])
+        except ValueError:
+            return a
+        if ip.version == 6 and not ip.ipv4_mapped:
+            return str(ipaddress.ip_network((int(ip), 64), strict=False))
+        return str(ip.ipv4_mapped) if ip.version == 6 else a
+
     def recent(self, key: str) -> list[float]:
         r = self.failures[key] = [t for t in self.failures.get(key, []) if now() - t < 900]
         return r
@@ -444,18 +462,37 @@ class Cloud:
     async def slow_down(self, request, name: str | None = None) -> str | None:
         """Wrong tries from one address (or at one account, from anywhere): waits longer each
         time, then stops trying for 15 minutes."""
-        mine = self.recent(self.address(request))
-        if len(mine) >= 20:
-            return "Too many tries. Wait 15 minutes and try again."
-        if name and len(self.recent("@" + name)) >= 50:
-            return "Too many tries for this account. Wait 15 minutes and try again."
-        await asyncio.sleep(min(8, len(mine) * 0.5))
-        return None
+        who = self.origin(request)
 
-    def failed(self, request, name: str | None = None):
-        self.failures.setdefault(self.address(request), []).append(now())
-        if name:
-            self.failures.setdefault("@" + name, []).append(now())
+        def stopped() -> str | None:
+            if len(self.recent(who)) >= 20:
+                return "Too many tries. Wait 15 minutes and try again."
+            # Someone guessing an account's password from many places doesn't lock out its own person.
+            if name and len(self.recent("@" + name)) >= 50 and who not in self.known.get(name, ()):
+                return "Too many tries for this account. Wait 15 minutes and try again."
+            return None
+
+        if (no := stopped()):
+            return no
+        await asyncio.sleep(min(8, len(self.recent(who)) * 0.5))
+        return stopped()                       # again: many at once all waited together (4.1)
+
+    def failed(self, request, name: str | None = None) -> float:
+        t, who = now(), self.origin(request)
+        for key in [who] + (["@" + name] if name else []):
+            tries = self.failures.setdefault(key, [])
+            tries.append(t)
+            if len(tries) in (20, 50) and (key == who) == (len(tries) == 20):
+                print(f"Security: too many wrong tries {'at the account ' + name if key != who else 'from ' + who}: "
+                      "blocked for 15 minutes.", flush=True)
+        return t
+
+    def forgive(self, request, t: float, name: str | None = None):
+        """It was right after all: a password counts as a wrong try until it's been checked, so many
+        sent at the same moment can't get past the limit."""
+        for key in [self.origin(request)] + (["@" + name] if name else []):
+            if t in self.failures.get(key, ()):
+                self.failures[key].remove(t)
 
     @staticmethod
     def token_of(request) -> str | None:
@@ -502,10 +539,12 @@ class Cloud:
             return web.json_response({"error": wait}, status=429)
         user = self.accounts.users.get(name) if name else None
         saved = (user or {}).get("password") or DUMMY
+        t = self.failed(request, name)
         ok = await asyncio.get_running_loop().run_in_executor(None, password_ok, str(b.get("password", ""))[:200], saved)
         if not ok or not user or not user.get("password"):
-            self.failed(request, name)
             return web.json_response({"error": "That name or email and password don't match."}, status=401)
+        self.forgive(request, t, name)
+        self.known.setdefault(name, set()).add(self.origin(request))
         return self.signed_in(name, str(b.get("device", "")))
 
     async def signup(self, request):
@@ -514,6 +553,9 @@ class Cloud:
             return web.json_response({"error": wait}, status=429)
         name = str(b.get("user", "")).strip().lower()
         password = str(b.get("password", ""))
+        if not self.accounts.invite_ok(str(b.get("invite", ""))):     # first, so only invited people learn which names are taken
+            self.failed(request)
+            return web.json_response({"error": "That invite code didn't work. Ask for a new one (they last 14 days)."}, status=403)
         if not NAME_RULE.match(name):
             return web.json_response({"error": "Pick a name of 2–24 letters or numbers (dots, dashes and _ are fine too)."}, status=400)
         if name in self.accounts.users:
@@ -605,8 +647,13 @@ class Cloud:
         b = await self.body(request)
         user = self.accounts.users[sess["user"]]
         loop = asyncio.get_running_loop()
-        if user.get("password") and not await loop.run_in_executor(None, password_ok, str(b.get("old", ""))[:200], user["password"]):
-            self.failed(request, sess["user"])
+        if (wait := await self.slow_down(request, sess["user"])):
+            return web.json_response({"error": wait}, status=429)
+        t = self.failed(request, sess["user"])
+        right = not user.get("password") or await loop.run_in_executor(None, password_ok, str(b.get("old", ""))[:200], user["password"])
+        if right:
+            self.forgive(request, t, sess["user"])
+        else:
             return web.json_response({"error": "Your current password isn't right."}, status=403)
         new = str(b.get("new", ""))
         if (problem := password_problem(new)):
@@ -851,13 +898,21 @@ class Cloud:
             return web.Response(status=502)
 
     async def socket(self, request):
-        ws = web.WebSocketResponse(heartbeat=None, max_msg_size=16 << 20)
-        await ws.prepare(request)
+        who = self.origin(request)
+        if self.waiting.get(who, 0) >= WAITING:
+            return web.Response(status=429)
+        self.waiting[who] = self.waiting.get(who, 0) + 1
         try:
+            ws = web.WebSocketResponse(heartbeat=None, max_msg_size=16 << 20)
+            await ws.prepare(request)
             first = await ws.receive(timeout=15)
         except asyncio.TimeoutError:
             await ws.close()
             return ws
+        finally:
+            self.waiting[who] -= 1
+            if not self.waiting[who]:
+                del self.waiting[who]
         if first.type != WSMsgType.TEXT:
             await ws.close()
             return ws
@@ -1060,6 +1115,8 @@ def main():
     j.add_argument("--url", help="how the main server reaches this one, e.g. https://192.168.1.30:8443")
     j.add_argument("--yes", action="store_true")
     j.add_argument("--domain", help="the address this backup is set up for (the setup gives it): the main server must have that one")
+    sub.add_parser("servers")
+    sub.add_parser("unpair").add_argument("which", help="the backup's outside port, e.g. 8445")
     args = parser.parse_args()
     accounts = Accounts(Path(args.data).expanduser())
 
@@ -1071,6 +1128,10 @@ def main():
         pair_command(accounts.data, args.port, args.ip)
     elif args.cmd == "join":
         join_command(accounts.data, args.code, args.url, args.port, args.https_port, args.yes, args.domain)
+    elif args.cmd == "servers":
+        servers_command(accounts.data)
+    elif args.cmd == "unpair":
+        unpair_command(accounts.data, args.which)
     elif args.cmd == "adduser":
         name = args.name.strip().lower()
         if not NAME_RULE.match(name):

@@ -205,12 +205,36 @@ def cloud(*args: str, stdin: str | None = None) -> str:
     return text
 
 
+def firewall_off() -> list[str]:
+    """The kinds of network where Windows' own firewall is off. On, it blocks every port no one allowed."""
+    if not WINDOWS:
+        return []
+    import winreg
+    off = []
+    for key, name in (("StandardProfile", "Private"), ("PublicProfile", "Public"), ("DomainProfile", "Work")):
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters"
+                                                           r"\FirewallPolicy" + "\\" + key) as k:
+                if winreg.QueryValueEx(k, "EnableFirewall")[0] == 0:
+                    off.append(name)
+        except OSError:
+            pass
+    return off
+
+
 def caddyfile(domain: str, http_port: int, https_port: int, test: bool = False) -> str:
     return f"""{{
 	http_port {http_port}
 	https_port {https_port}
 	admin off
 	default_sni {domain}{chr(10) + chr(9) + "local_certs" + chr(10) + chr(9) + "skip_install_trust" if test else ""}
+	servers {{
+		protocols h1 h2
+		timeouts {{
+			read_header 15s
+			idle 5m
+		}}
+	}}
 }}
 
 http://{domain} {{
@@ -315,6 +339,7 @@ def make_app():
                 "laptop": laptop(), "awake": info.get("awake", True),
                 "paired": status.get("paired"), "other": status.get("other"), "otherHome": status.get("otherHome"),
                 "lastSync": status.get("lastSync"), "problem": status.get("problem"),
+                "firewallOff": firewall_off(),
                 "serving": status.get("serving", True), "statusAt": status.get("at") or (time.time() if on else None),
                 "now": time.time(),
                 "job": {"running": self.job.running, "code": self.job.code, "lines": len(self.job.lines)},

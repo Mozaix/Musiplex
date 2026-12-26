@@ -378,7 +378,7 @@ public class MainActivity extends Activity {
             try {
                 android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
                 return info.versionName + " (" + info.versionCode + ")";
-            } catch (Exception e) { return "4.0"; }
+            } catch (Exception e) { return "4.1"; }
         }
 
         @JavascriptInterface

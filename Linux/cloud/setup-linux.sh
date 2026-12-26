@@ -192,7 +192,7 @@ fi
 cat > /usr/local/bin/musiplex-cloud <<EOF
 #!/bin/sh
 # Accounts and invites: musiplex-cloud adduser NAME | invite | passwd NAME | deluser NAME | users
-#                       | email NAME EMAIL | google (Continue with Google) | address | pair (add a backup)
+#                       | email NAME EMAIL | google (Continue with Google) | address | pair (add a backup) | servers | unpair PORT
 [ "\$(id -u)" = 0 ] || exec sudo "\$0" "\$@"
 cd /
 exec runuser -u musiplex -- env MUSIPLEX_CLOUD_DATA=$data MUSIPLEX_HTTPS_PORT=$https_port XDG_DATA_HOME=$tls \\
@@ -225,6 +225,20 @@ ReadWritePaths=$data
 ReadOnlyPaths=$tls
 ProtectHome=true
 PrivateTmp=true
+CapabilityBoundingSet=
+PrivateDevices=true
+ProtectClock=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target
@@ -252,6 +266,13 @@ if [[ "$role" = main ]]; then
 	https_port $https_port
 	admin off
 	default_sni $domain$( [[ "${MUSIPLEX_SETUP_TEST:-}" = 1 ]] && printf '\n\tlocal_certs' )
+	servers {
+		protocols h1 h2
+		timeouts {
+			read_header 15s
+			idle 5m
+		}
+	}
 }
 
 http://$domain {
@@ -287,6 +308,20 @@ ProtectSystem=strict
 ReadWritePaths=$tls
 ProtectHome=true
 PrivateTmp=true
+UMask=0077
+PrivateDevices=true
+ProtectClock=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target
@@ -309,6 +344,10 @@ if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; t
   for p in $http_port $https_port; do [[ "$p" != 0 ]] && firewall-cmd --quiet --permanent --add-port="$p/tcp"; done
   firewall-cmd --quiet --reload
 fi
+
+# ---- the guard (4.1): from the internet, only Musiplex's own ports can be reached (firewall.py)
+say "Blocking every other port from the internet"
+bash "$dest/Linux/cloud/guard.sh" "$dest" "$http_port" "$https_port" || true
 
 # ---- a laptop: keep it awake (a server that sleeps can't play your music)
 if compgen -G "/sys/class/power_supply/BAT*" >/dev/null; then
@@ -345,11 +384,14 @@ if [[ "$role" = backup ]] && ! grep -q '"role": "backup"' "$data/node.json" 2>/d
   echo "On your first server, run:   musiplex-cloud pair"
   echo "(Android: in Termux. Linux: in a terminal.) It shows a code like 7K3Q-D2XM-9APB-40RT (no letter O: round characters are zeros)."
   ask code code "Type the code here: "
-  ask outside outside "The router's outside port for this backup [8444]: "
+  ask outside outside "The router's outside port for this backup [8444; the next free one if another backup has it]: "
   outside="${outside:-8444}"
   [[ "$outside" =~ ^[0-9]+$ ]] || die "That isn't a port number."
   echo "$outside" > "$conf/outside"
   musiplex-cloud join "$code" --port "$outside" --https-port "$https_port" --domain "$domain"
+  # Another backup may have that port already: then the first server gave this one the next free one.
+  given="$(sed -nE 's/.*"public": *"https:\/\/[^":]+:([0-9]+)".*/\1/p' "$data/node.json" 2>/dev/null | head -n 1)"
+  [ -n "$given" ] && [ "$given" != "$outside" ] && { outside="$given"; echo "$outside" > "$conf/outside"; }
 fi
 
 say "Starting it (and whenever this computer turns on)"
@@ -417,6 +459,7 @@ Set up your router:
   - Forward TCP port $outside → $lan port $https_port
 Then turn your first server off for a minute and check that the apps keep playing.
   - Logs: journalctl -u musiplex-cloud -f
+  - Every other port is blocked from the internet: sudo musiplex-firewall status   (open PORT, off)
 EOF
 else
   cat <<EOF
@@ -434,6 +477,7 @@ Check it from mobile data (Wi‑Fi off): https://$domain
   - Invite someone: sudo musiplex-cloud invite   (or Settings › Account › Invite Someone)
   - Add a backup server (an Android device or another computer): sudo musiplex-cloud pair
   - Logs: journalctl -u musiplex-cloud -f   (and -u musiplex-caddy)
+  - Every other port is blocked from the internet: sudo musiplex-firewall status   (open PORT, off)
 EOF
   [[ -f /etc/systemd/system/musiplex-awake.service ]] &&
     echo "  - This laptop stays awake while Musiplex Online runs. To let it sleep again:  sudo systemctl disable --now musiplex-awake"

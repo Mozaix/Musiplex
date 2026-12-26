@@ -683,7 +683,7 @@ final class LibraryStore {
         UserDefaults.standard.dictionary(forKey: "onlineLinks") as? [String: String] ?? [:]
 
     /// Your playlists (Apple Music, .m3u and your own), for Musiplex Online: each song by where it
-    /// goes on the server. The made-for-you mixes aren't sent: the server makes its own.
+    /// goes on the server. The made-for-you mixes go separately (`onlineMixes`).
     func onlinePlaylists() -> [(key: String, id: String?, name: String, paths: [String])] {
         playlists.map { list in
             let paths = list.tracks.compactMap { t in paths[t.id].flatMap(onlinePath) }
@@ -693,6 +693,12 @@ final class LibraryStore {
             default: return (key: list.id, id: nil, name: list.name, paths: paths)
             }
         }
+    }
+
+    /// Your Made for You mixes for Musiplex Online (4.1): the server can't make them itself, because it
+    /// doesn't have the genres looked up here.
+    func onlineMixes() -> [(mix: Mix, paths: [String])] {
+        mixes.map { mix in (mix: mix, paths: mix.trackIDs.compactMap { paths[$0].flatMap(onlinePath) }) }
     }
 
     /// Changes made to your playlists on your other devices (sent back by Musiplex Online), made

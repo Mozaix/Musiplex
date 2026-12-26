@@ -205,6 +205,8 @@ What's already in place:
   for your address.
 - **Only two ports reach the device:** 80 and 443, through your router, to Caddy. Musiplex itself,
   and each person's own music server, only listen inside the device. Caddy's admin port is off.
+  Android doesn't let an app block other apps' ports, so keep it to those two on the router. (A
+  Linux server also blocks every unused port itself: [LINUX.md › Security](LINUX.md#security).)
 - **Invite-only accounts.** Nobody can sign up without a code from you. Codes work once and expire
   after 14 days.
 - **Passwords are stored only as scrypt hashes.** Each device gets its own sign-in key, and only a
@@ -212,16 +214,16 @@ What's already in place:
   Other Devices), changing a password signs out all your other devices, and a device unused for
   six months is signed out.
 - **Guessing is slowed down.** Each wrong password from one address makes the next try wait
-  longer. After 20 wrong tries, that address is blocked for 15 minutes, and after 50 wrong tries
-  at one account from anywhere, that account is locked for 15 minutes. Wrong Listen Together codes
-  count too.
+  longer. After 20 wrong tries, that address is blocked for 15 minutes, however fast they come, and
+  after 50 wrong tries at one account from anywhere, only places that signed in to it before can
+  try for 15 minutes. Wrong Listen Together codes count too.
 - **Google sign-in uses PKCE and a nonce.** The server checks every answer is from Google and is
   meant for your app, and that the email is confirmed. The code the device gets works once, for
   three minutes, and only on the device that started the sign-in. Musiplex never sees your Google
   password.
 - **Every account is separate.** Each person has their own server process and their own folder.
   There are space limits, and the server always keeps 2 GB free.
-- **Nothing logs addresses or keys.** Pages are sent with headers that stop other sites from
+- **No keys are logged, and no addresses** except ones blocked for too many wrong tries. Pages are sent with headers that stop other sites from
   framing them or reading where links came from.
 
 What's up to you:

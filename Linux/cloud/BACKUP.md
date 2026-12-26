@@ -1,7 +1,7 @@
-# Two servers: one covers for the other
+# More than one server: they cover for each other
 
-Run Musiplex Online on two devices at home (two Android devices, two Linux computers, or one of
-each) and, if one is off, being updated or out of battery, the other takes over by itself. The
+Run Musiplex Online on two or more devices at home (Android devices, Linux computers, any mix)
+and, if one is off, being updated or out of battery, another takes over by itself. The
 apps switch to whichever one answers, and back again.
 
 A server taken out of the house (a phone server on mobile data) stops counting as home: it no
@@ -17,6 +17,9 @@ A Linux backup can instead get its own certificate, so it never needs the first 
 - **The backup** has a copy of everything: accounts, passwords, invites, everyone's songs,
   playlists and history. It answers at the same name on a second port,
   `https://yourname.duckdns.org:8444`, with the same HTTPS certificate.
+- **More backups** (4.1): add as many as you like (up to 12), the same way, each with its own
+  pairing code. The first one is on port 8444, the next on 8445, then 8446 and so on. Your first
+  server introduces them to each other, so they stay up to date even while it's off.
 - **They keep each other up to date** every 15 seconds: a song added, a playlist changed or a
   password set on either one shows up on the other. Whatever changed last wins. Each keeps 2 GB
   free and stops copying songs before that.
@@ -40,7 +43,7 @@ A Linux backup can instead get its own certificate, so it never needs the first 
    that makes its own network keeps them apart).
 
 3. **On your router**, forward one more port: **TCP 8444 → the backup's address**, to the port its
-   setup showed (usually 8443). Reserve the backup's address too, as you did for the first one.
+   setup showed (usually 8443). A second backup gets TCP 8445, a third 8446; its setup shows which. Reserve the backup's address too, as you did for the first one.
 
 If one of them later gets a new address at home (another Wi‑Fi, or the router gave it a different
 one), the other finds it again by itself. The router's port forwarding still points at the old
@@ -59,5 +62,8 @@ address, though, so reserve each one's address on the router.
   (`https://yourname.duckdns.org:8444/account/google/back`, [GOOGLE.md](GOOGLE.md) step 3).
 - The two servers talk over your home network with a long secret they made when you paired them;
   wrong secrets are slowed down like wrong passwords.
-- To stop using the backup, turn it off and remove its router rule. To pair a different one, run
-  `pair` again on your first server.
+- See all your servers: `musiplex-cloud servers` (or the Musiplex Server window).
+- To stop using a backup, run `musiplex-cloud unpair 8444` (its port) on your first server, or press
+  **Take Out** in the Musiplex Server window, then turn it off and remove its router rule. It keeps
+  its copy, but nothing new goes to it.
+- For more than one backup, update every server to 4.1 or later first.

@@ -117,8 +117,46 @@ final class Server {
             let name = Self.tailscaleName()
             await MainActor.run { self.magicDNS = name }
         }
+        openPorts()
+
+        nearby.onConnect = { [weak self] peer in
+            guard let self, !self.clients.contains(where: { $0.peer == peer }) else { return }
+            self.clients.append(Client(name: peer.displayName, conn: nil, peer: peer))
+        }
+        nearby.onDisconnect = { [weak self] peer in
+            guard let self, let client = self.clients.first(where: { $0.peer == peer }) else { return }
+            self.drop(client.id, lost: true)     // out of Bluetooth range
+        }
+        nearby.onData = { [weak self] data, peer in
+            guard let self, let client = self.clients.first(where: { $0.peer == peer }),
+                  let message = try? JSONDecoder().decode(Message.self, from: data) else { return }
+            self.handle(message, from: client.id)
+        }
+        nearby.onError = { [weak self] in
+            self?.nearbyError = "Bluetooth sharing is off: allow Musiplex in System Settings → Privacy & Security → Local Network, then reopen Musiplex."
+        }
+        nearby.start()
+    }
+
+    /// Opens Musiplex's two ports for your devices. While another program has them, it tries again every
+    /// few seconds (4.1): before, your devices couldn't connect until Musiplex was reopened.
+    private func openPorts() {
+        let busy: (Error) -> Void = { [weak self] e in
+            guard let self else { return }
+            self.error = "Couldn't start server: \(e.localizedDescription)"
+            guard self.retry == nil else { return }
+            self.http.stop()
+            self.listener?.stateUpdateHandler = nil
+            self.listener?.cancel()
+            self.listener = nil
+            self.retry = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                self?.retry = nil
+                self?.openPorts()
+            }
+        }
         do {
-            try http.start(port: Net.httpPort)
+            try http.start(port: Net.httpPort) { e in Task { @MainActor in busy(e) } }
             // No Nagle: small control messages (pause, skip) go out immediately.
             let tcp = NWProtocolTCP.Options()
             tcp.noDelay = true
@@ -141,39 +179,23 @@ final class Server {
             let listener = try NWListener(using: params, on: NWEndpoint.Port(rawValue: UInt16(Net.wsPort))!)
             listener.service = NWListener.Service(
                 name: macName, type: Net.service,
-                txtRecord: NWTXTRecord(["ip": ip ?? "", "http": "\(Net.httpPort)", "ws": "\(Net.wsPort)"]))
+                txtRecord: NWTXTRecord(["ip": address == "No network" ? "" : address, "http": "\(Net.httpPort)", "ws": "\(Net.wsPort)"]))
             listener.newConnectionHandler = { [weak self] conn in
                 MainActor.assumeIsolated { self?.accept(conn) }
             }
             listener.stateUpdateHandler = { [weak self] state in
                 MainActor.assumeIsolated {
-                    if case .failed(let e) = state { self?.error = e.localizedDescription }
+                    if case .failed(let e) = state { busy(e) }
+                    if case .ready = state, self?.retry == nil { self?.error = nil }
                 }
             }
             listener.start(queue: .main)
             self.listener = listener
         } catch {
-            self.error = "Couldn't start server: \(error.localizedDescription)"
+            busy(error)
         }
-
-        nearby.onConnect = { [weak self] peer in
-            guard let self, !self.clients.contains(where: { $0.peer == peer }) else { return }
-            self.clients.append(Client(name: peer.displayName, conn: nil, peer: peer))
-        }
-        nearby.onDisconnect = { [weak self] peer in
-            guard let self, let client = self.clients.first(where: { $0.peer == peer }) else { return }
-            self.drop(client.id, lost: true)     // out of Bluetooth range
-        }
-        nearby.onData = { [weak self] data, peer in
-            guard let self, let client = self.clients.first(where: { $0.peer == peer }),
-                  let message = try? JSONDecoder().decode(Message.self, from: data) else { return }
-            self.handle(message, from: client.id)
-        }
-        nearby.onError = { [weak self] in
-            self?.nearbyError = "Bluetooth sharing is off: allow Musiplex in System Settings → Privacy & Security → Local Network, then reopen Musiplex."
-        }
-        nearby.start()
     }
+    @ObservationIgnored private var retry: Task<Void, Never>?
 
     func libraryChanged(notify: Bool = true) {
         catalogData = (try? JSONEncoder().encode(library.catalog)) ?? Data()
@@ -238,11 +260,28 @@ final class Server {
         }
     }
 
+    /// Recent wrong PINs, by where they came from (4.1).
+    @ObservationIgnored private var pinTries: [String: [Date]] = [:]
+
+    /// The PIN has six digits, so tries are counted: after 10 wrong ones from one device (100 from
+    /// all) in 15 minutes, no PIN is taken from it for a while. Paired devices use their key.
+    private func pinOK(_ given: String?, from client: Client) -> Bool {
+        guard let given, !given.isEmpty else { return false }
+        var from = client.peer?.displayName ?? ""
+        if case .hostPort(let host, _)? = client.conn?.endpoint { from = "\(host)" }
+        let since = Date().addingTimeInterval(-900)
+        pinTries = pinTries.mapValues { $0.filter { $0 > since } }.filter { !$0.value.isEmpty }
+        guard (pinTries[from]?.count ?? 0) < 10, pinTries.values.reduce(0, { $0 + $1.count }) < 100 else { return false }
+        if given == pin { pinTries[from] = nil; return true }
+        pinTries[from, default: []].append(Date())
+        return false
+    }
+
     private func handle(_ m: Message, from id: UUID) {
         guard let i = clients.firstIndex(where: { $0.id == id }) else { return }
         switch m.type {
         case "hello":
-            guard m.token == token || m.pin == pin else {
+            guard m.token == token || pinOK(m.pin, from: clients[i]) else {
                 send(Message(type: "denied"), to: clients[i])
                 return
             }

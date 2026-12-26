@@ -108,6 +108,8 @@ final class PhoneModel {
     @ObservationIgnored private var nearbyQueue: [Track] = []
     @ObservationIgnored private var nearbyInflight: [String: Track] = [:]
     @ObservationIgnored private var rawCatalog = Catalog(tracks: [], albums: [], playlists: [])
+    /// Counts new catalogs, so Home shows new mixes even when the songs are the same (4.1).
+    private var catalogCount = 0
     /// Kept song ID → every copy of it (kept + duplicates).
     @ObservationIgnored private var copies: [String: [String]] = [:]
     /// Any copy of a song → the copy that's kept.
@@ -983,7 +985,9 @@ final class PhoneModel {
         }
         // New songs from the Mac: covers that were missing get another try.
         if save, catalog.tracks.count != rawCatalog.tracks.count { ArtCache.shared.resetMisses() }
+        learnGenres(rawCatalog.tracks + downloads.tracks + catalog.tracks)
         rawCatalog = catalog
+        catalogCount += 1
         history = catalog.history ?? history
         if save { DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.runSmartDownloads(); self?.enforceStorageLimit() } }
         appleMusic.schedule()
@@ -1013,9 +1017,50 @@ final class PhoneModel {
         return lists
     }
 
+    /// The Made for You mixes a server didn't make (4.1): an online server only knows the genres in the
+    /// songs' own tags, and many have none. This device makes the missing ones from the server's songs,
+    /// with each artist's genre as your Mac listed it.
+    @ObservationIgnored private var linkedMixCache: (key: String, lists: [Playlist])?
+    @ObservationIgnored private var artistGenres: [String: String] =
+        UserDefaults.standard.dictionary(forKey: "artistGenres") as? [String: String] ?? [:]
+    private func mixesMadeHere(besides listed: [Playlist]) -> [Playlist] {
+        guard !listed.contains(where: { $0.id.hasPrefix("auto-mix-") }), !rawCatalog.tracks.isEmpty else { return [] }
+        let have = Set(listed.map(\.id))
+        let tagged = rawCatalog.tracks.reduce(0) { $0 + ($1.genre == nil ? 0 : 1) }
+        let key = "\(Int(Date().timeIntervalSince1970 / 86400))|\(rawCatalog.tracks.count)|\(tagged)|\(artistGenres.count)|\(have.sorted().joined(separator: ","))"
+        if let c = linkedMixCache, c.key == key { return c.lists }
+        let tracks = rawCatalog.tracks.map { t -> Track in
+            guard t.genre?.isEmpty ?? true, let g = artistGenres[t.artist.lowercased()] else { return t }
+            var t = t
+            t.genre = g
+            return t
+        }
+        let lists = recommender.mixes(tracks: tracks).filter { !have.contains($0.id) }.map {
+            Playlist(id: $0.id, name: $0.name, subtitle: "auto · " + $0.subtitle, trackIDs: $0.trackIDs)
+        }
+        linkedMixCache = (key, lists)
+        return lists
+    }
+
+    /// Remembers each artist's genre from songs that have one (your Mac's list, or songs downloaded from it).
+    private func learnGenres(_ tracks: [Track]) {
+        var all = artistGenres
+        for t in tracks { if let g = t.genre, !g.isEmpty, !t.artist.isEmpty { all[t.artist.lowercased()] = g } }
+        guard all != artistGenres else { return }
+        artistGenres = all
+        UserDefaults.standard.set(all, forKey: "artistGenres")
+    }
+
     var forYou: [Playlist] {
+        _ = catalogCount
         if isLinked {
-            return rawCatalog.playlists.filter { $0.subtitle?.hasPrefix("auto") == true }
+            let listed = rawCatalog.playlists.filter { $0.subtitle?.hasPrefix("auto") == true }
+            let made = mixesMadeHere(besides: listed)
+            guard !made.isEmpty else { return listed }
+            // In the same order as on the Mac.
+            let order = ["auto-surprise", "auto-guess", "auto-mix-", "auto-discover", "auto-mood-", "auto-forgotten"]
+            func place(_ p: Playlist) -> Int { order.firstIndex { p.id.hasPrefix($0) } ?? order.count }
+            return (listed + made).enumerated().sorted { (place($0.element), $0.offset) < (place($1.element), $1.offset) }.map(\.element)
         }
         let local = downloads.tracks
         return [

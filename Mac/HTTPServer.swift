@@ -104,7 +104,7 @@ final class HTTPServer: @unchecked Sendable {
         return key == token || taskKeys.contains(key)
     }
 
-    func start(port: Int) throws {
+    func start(port: Int, onFailed: @escaping @Sendable (Error) -> Void = { _ in }) throws {
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         let params = NWParameters(tls: nil, tcp: tcp)
@@ -115,8 +115,15 @@ final class HTTPServer: @unchecked Sendable {
             conn.start(queue: self.queue)
             self.readHead(conn, Data())
         }
+        listener.stateUpdateHandler = { if case .failed(let e) = $0 { onFailed(e) } }     // the port is taken, usually
         listener.start(queue: queue)
         self.listener = listener
+    }
+
+    func stop() {
+        listener?.stateUpdateHandler = nil
+        listener?.cancel()
+        listener = nil
     }
 
     private func readHead(_ conn: NWConnection, _ buffer: Data) {

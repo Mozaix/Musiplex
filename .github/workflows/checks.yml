@@ -123,6 +123,55 @@ jobs:
           sudo musiplex-cloud users | grep owner1
           test -f /usr/share/applications/musiplex-server.desktop
           grep -q '"role": "main"' /opt/musiplex/server-info.json
+      - name: The guard blocks every unused port from the internet, and only from there (4.1)
+        run: |
+          set -eux
+          sudo musiplex-firewall status
+          systemctl is-active musiplex-firewall.timer
+          sudo nft list table inet musiplex_guard
+          # A pretend internet (198.51.100.9, 2001:db8:5::9) and a device at home (10.77.0.50), next to this computer.
+          sudo ip netns add world
+          sudo ip link add v0 type veth peer name v1 netns world
+          sudo ip addr add 10.77.0.1/24 dev v0; sudo ip -6 addr add 2001:db8:77::1/64 dev v0 nodad; sudo ip link set v0 up
+          sudo ip netns exec world sh -c 'ip link set lo up; ip link set v1 up; ip addr add 10.77.0.50/24 dev v1; ip addr add 198.51.100.9/32 dev v1
+            ip -6 addr add 2001:db8:77::50/64 dev v1 nodad; ip -6 addr add 2001:db8:5::9/128 dev v1 nodad'
+          sudo ip route add 198.51.100.9/32 dev v0; sudo ip -6 route add 2001:db8:5::9/128 dev v0
+          sudo sysctl -qw net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.v0.rp_filter=0
+          python3 -m http.server 9999 --bind :: > /dev/null 2>&1 & other=$!
+          sleep 2
+          try() { sudo ip netns exec world curl -s -k -o /dev/null -m 3 --interface "$1" "$2" && echo open || { [ $? = 28 ] && echo blocked || echo open; }; }
+          is() { got="$(try "$2" "$3")"; echo "$1: $got"; [ "$got" = "$4" ]; }
+          sudo musiplex-firewall status        # learns this home's IPv6 network
+          is "internet, Musiplex"      198.51.100.9   https://10.77.0.1/          open
+          is "internet, other program" 198.51.100.9   http://10.77.0.1:9999/      blocked
+          is "IPv6 internet, other"    2001:db8:5::9  "http://[2001:db8:77::1]:9999/" blocked
+          is "home, other program"     10.77.0.50     http://10.77.0.1:9999/      open
+          is "IPv6 home, other"        2001:db8:77::50 "http://[2001:db8:77::1]:9999/" open
+          curl -s -o /dev/null -m 3 http://127.0.0.1:9999/
+          curl -s -o /dev/null -m 10 https://github.com      # going out still works
+          sudo musiplex-firewall open 9999
+          is "opened"   198.51.100.9 http://10.77.0.1:9999/ open
+          sudo musiplex-firewall close 9999
+          is "closed"   198.51.100.9 http://10.77.0.1:9999/ blocked
+          ! sudo musiplex-firewall close 443
+          sudo musiplex-firewall off
+          is "off"      198.51.100.9 http://10.77.0.1:9999/ open
+          sudo musiplex-firewall on
+          sudo nft flush ruleset                                # another tool cleared everything
+          sudo systemctl start musiplex-firewall.service
+          is "put back" 198.51.100.9 http://10.77.0.1:9999/ blocked
+          grep -q '"active": true' /run/musiplex-firewall.json
+          # A rented server (an internet address of its own): remote sign-in stays open.
+          sudo ip addr add 203.0.113.1/24 dev v0
+          sudo python3 - <<'P'
+          import json; p = "/etc/musiplex-online/firewall.json"; c = json.load(open(p)); c["ssh"] = []; json.dump(c, open(p, "w"))
+          P
+          sudo musiplex-firewall status | grep "SSH.*22"
+          sudo ip netns del world; kill $other
+          # The services still run, locked down.
+          systemctl is-active musiplex-cloud musiplex-caddy
+          systemd-analyze security --no-pager musiplex-cloud musiplex-caddy | tail -4
+          ! sudo ss -Hlnup | grep caddy                          # no HTTP/3: that port isn't used
       - name: A backup joins it for real (HTTPS by name, as at home) and copies the accounts
         run: |
           set -eux
@@ -217,6 +266,7 @@ jobs:
           wait_job
           docker exec os curl -fsS $app/state | tee /tmp/state.json | grep -q '"installed": true'
           grep -q '"running": true' /tmp/state.json
+          grep -q '"firewall": {"on": true, "active": true' /tmp/state.json || { grep -o '"firewall".*' /tmp/state.json; docker exec os musiplex-firewall status || true; echo "::warning::the guard isn't active in this container"; }
           docker exec os test -f /usr/share/applications/musiplex-server.desktop
           docker exec os curl -fsS -H 'Content-Type: application/json' -d '{"do":"invite"}' $app/action | grep -q "Invite code"
           # Update from the app (keeps every answer)

@@ -31,6 +31,8 @@ Pick one:
   Ubuntu machine with a public address. → the steps below
 
 The security in place, and what's up to you, is listed in [ANDROID.md › Security](ANDROID.md#security).
+On Linux, every port Musiplex doesn't use is also blocked from the internet:
+[LINUX.md › Security](LINUX.md#security).
 It's the same on both.
 
 ---

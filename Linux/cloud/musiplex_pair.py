@@ -1,16 +1,21 @@
-"""Two Musiplex Online servers that cover for each other (3.2).
+"""Musiplex Online servers that cover for each other (two since 3.2, as many as you like since 4.1).
 
-A main server and a backup (any mix of Android and Linux, usually both at home) keep the same
-accounts, sign-ins, music, playlists and history. Each copies what the other has newer, every
+A main server and its backups (any mix of Android and Linux, usually all at home) keep the same
+accounts, sign-ins, music, playlists and history. Each copies what the others have newer, every
 few seconds, over HTTPS with the main server's certificate (so it's encrypted even at home).
-The apps know both addresses and switch to the other one by themselves when one stops answering.
+The apps know every address and switch to another one by themselves when one stops answering.
 
 - The main server is the one the router sends ports 80 and 443 to. Caddy gets its certificate.
-- The backup is reached on a second port of the same address (e.g. yourname.duckdns.org:8444).
-  It has no Caddy: this program serves HTTPS itself with a copy of the main server's certificate.
+- Each backup is reached on its own port of the same address (yourname.duckdns.org:8444, then
+  8445, 8446 …). It has no Caddy: this program serves HTTPS itself with a copy of the main
+  server's certificate.
+- The main server introduces its backups to each other (each two get a secret of their own), so
+  they keep copying from one another while the main server is off.
 
 Pairing:  musiplex-cloud pair            (on the main server) shows a code, good for an hour
           musiplex-cloud join CODE ...   (on the backup; the setup does this for you)
+          musiplex-cloud servers         every server of this account, and whether it's on
+          musiplex-cloud unpair PORT     (on the main server) takes a backup out, by its outside port
 
 The code holds the main server's home-network address and port and a one-time secret. After
 joining, the two use a new long secret that never leaves them.
@@ -30,6 +35,7 @@ import shutil
 import socket
 import sys
 import ssl
+import threading
 import time
 from pathlib import Path
 
@@ -41,6 +47,7 @@ import pair_code  # noqa: E402
 EVERY = 15                      # seconds between looks at the other server
 SETTLE_NS = 3_000_000_000       # files changed in the last 3 s aren't offered yet (still being written)
 GONE_LIFE = 30 * 86400          # remember deletions this long
+MOST = 12                       # backups one main server takes
 TEST = os.environ.get("MUSIPLEX_PAIR_TEST") == "1"   # allows http:// between two servers on one machine
 
 
@@ -111,6 +118,12 @@ def safe(rel: str) -> bool:
     return bool(rel) and not rel.startswith("/") and ".." not in rel.split("/") and "\\" not in rel
 
 
+def port_of(address) -> int:
+    """The port in https://name:8444 (443 when there's none)."""
+    end = str(address or "").split("://", 1)[-1].split("/", 1)[0].rpartition(":")[2]
+    return int(end) if end.isdigit() else 443
+
+
 class Node:
     """node.json: this server's own part (never copied): main or backup, its address, the other one."""
 
@@ -149,18 +162,40 @@ class Node:
 
     @property
     def peer(self) -> dict | None:
+        """The main server (on a backup), or the first backup (on the main server)."""
         p = self.db.get("peer")
         return p if p and p.get("url") and p.get("secret") else None
+
+    @property
+    def peers(self) -> list[dict]:
+        """Every other server this one copies from (4.1): `peer`, then `others`."""
+        return [p for p in [self.db.get("peer"), *(self.db.get("others") or [])] if p and p.get("url") and p.get("secret")]
+
+    def set_peers(self, peers: list[dict]):
+        """The first one stays under `peer`, where versions before 4.1 look for it."""
+        self.db["others"] = peers[1:]
+        if peers:
+            self.db["peer"] = peers[0]
+        else:
+            self.db.pop("peer", None)
+
+    @property
+    def id(self) -> str:
+        """This server's own name for itself, so joining again replaces its place instead of taking a new one."""
+        if not self.db.get("id"):
+            self.db["id"] = secrets.token_hex(8)
+            self.save()
+        return self.db["id"]
 
     def own_url(self) -> str | None:
         """How the other server reaches this one at home right now (it changes with the Wi‑Fi)."""
         port = self.db.get("https_port") if self.backup else self.db.get("lan_port")
         return lan_url(lan_ip(), port)
 
-    def moved(self, url) -> bool:
+    def moved(self, url, peer: dict | None = None) -> bool:
         """The other server says it's at a new home-network address (a new Wi‑Fi, or a new
         address from the router): use that from now on."""
-        peer = self.peer
+        peer = peer or self.peer
         if not peer or not good_lan_url(url) or url == peer["url"]:
             return False
         peer["url"] = url
@@ -208,8 +243,24 @@ def find_cert(domain: str) -> tuple[str, str] | None:
     return None
 
 
+class Link:
+    """How it's going with one other server (in memory only)."""
+
+    def __init__(self):
+        self.ok = 0.0            # last copied from it
+        self.seen = 0.0          # it last asked this one something
+        self.error = ""
+        self.via_public = False  # its home address didn't answer last time: try the public one
+        self.fails = 0
+        self.next = 0.0          # when to ask it again
+
+    @property
+    def heard(self) -> float:
+        return max(self.ok, self.seen)
+
+
 class Pair:
-    """Keeps this server and the other one the same."""
+    """Keeps this server and the others the same."""
 
     def __init__(self, cloud):
         self.cloud = cloud
@@ -223,10 +274,13 @@ class Pair:
         self.runner: web.AppRunner | None = None
         self.https_open = False
         self.cert_seen = ""
-        self.last_ok = 0.0
-        self.last_error = ""
-        self.via_public = False         # the home address didn't answer last time: try the public one
-        self.peer_seen = 0.0            # the other server last asked this one something
+        self.links: dict[str, Link] = {}
+        self.last_error = ""            # something wrong here (no room, no certificate yet, a busy port)
+        self.scanned: tuple | None = None
+        self.scanning = threading.Lock()
+
+    def link(self, peer: dict) -> Link:
+        return self.links.setdefault(peer["secret"], Link())
 
     # ---- what's here
 
@@ -262,8 +316,18 @@ class Pair:
                 files[rel] = [st.st_mtime_ns, st.st_size]
         return files
 
-    def local(self) -> tuple[dict, dict]:
-        """Files here now, and what was deleted here (noticed by comparing with the last look)."""
+    def local(self, age: float = 0) -> tuple[dict, dict]:
+        """Files here now, and what was deleted here (noticed by comparing with the last look). A look
+        from the last `age` seconds will do: with several servers asking, one look answers them all."""
+        with self.scanning:
+            if self.scanned and time.monotonic() - self.scanned[0] < age:
+                return self.scanned[1], self.scanned[2]
+            began = time.monotonic()
+            files, gone = self._look()
+            self.scanned = (began, files, gone)
+            return files, gone
+
+    def _look(self) -> tuple[dict, dict]:
         files = self.scan()
         gone = self.index["gone"]
         t = now_ns()
@@ -286,11 +350,16 @@ class Pair:
 
     async def guard(self, request) -> web.Response | None:
         self.node.load()
-        peer = self.node.peer
-        if peer and self.allowed(request, peer["secret"]):
-            self.node.moved(request.headers.get("X-Musiplex-Pair-Url"))
-            self.peer_seen = time.time()
-            return None
+        for peer in self.node.peers:
+            if self.allowed(request, peer["secret"]):
+                self.node.moved(request.headers.get("X-Musiplex-Pair-Url"), peer)
+                pid = request.headers.get("X-Musiplex-Pair-Id", "")
+                if not peer.get("id") and pid.isalnum() and len(pid) <= 32:    # paired before 4.1, updated since
+                    peer["id"] = pid
+                    self.node.save()
+                self.link(peer).seen = time.time()
+                request["peer"] = peer
+                return None
         if (wait := await self.cloud.slow_down(request)):
             return web.json_response({"error": wait}, status=429)
         self.cloud.failed(request)
@@ -300,14 +369,14 @@ class Pair:
         """The backup joining: checks the one-time code's secret, then both switch to a long one."""
         self.node.load()
         body = await self.cloud.body(request)
+        if (wait := await self.cloud.slow_down(request)):            # before looking at the code (4.1)
+            return web.json_response({"error": wait}, status=429)
         pairing = self.node.db.get("pairing") or {}
         url = str(body.get("url", ""))
         code_ok = (pairing.get("secret") and time.time() < pairing.get("until", 0)
                    and hmac.compare_digest(str(body.get("code", "")).encode(), pairing["secret"].encode())
                    and pairing.get("usedBy") in (None, url.rstrip("/")))
         if not code_ok:
-            if (wait := await self.cloud.slow_down(request)):
-                return web.json_response({"error": wait}, status=429)
             self.cloud.failed(request)
             return web.json_response({"error": "That pairing code isn't this server's current one: it's from an "
                                                "older pairing, or more than an hour old. Make a new one on this server "
@@ -322,27 +391,82 @@ class Pair:
         mine = self.public()
         if not mine:
             return web.json_response({"error": "Set this server's address first: musiplex-cloud address https://YOUR-ADDRESS"}, status=400)
+        url = url.rstrip("/")
+        pid = str(body.get("id") or "")
+        pid = pid if pid.isalnum() and len(pid) <= 32 else ""
+        # Joining again (the same device, or at the same address) keeps its place; anything else is one more.
+        rest = [p for p in self.node.peers if not (pid and p.get("id") == pid) and p["url"] != url]
+        if len(rest) >= MOST:
+            return web.json_response({"error": f"This server already has {MOST} backups. Take one out first: musiplex-cloud unpair PORT"}, status=409)
+        # Each backup has its own outside port: the one it asked for, or the next one that's free.
+        taken = {port_of(p.get("public")) for p in rest} | {443}
+        asked = port
+        while port in taken or port > 65535:
+            port = port + 1 if port < 65535 else 1024
         public = f"https://{domain_of(mine)}" + ("" if port == 443 else f":{port}")
         if TEST and body.get("public"):
             public = str(body["public"])
-        pairing["usedBy"] = url.rstrip("/")          # the same backup can try again within the hour
+        pairing["usedBy"] = url                      # the same backup can try again within the hour
         self.node.db["pairing"] = pairing
-        self.node.db.update(role="main", public=mine,
-                            peer={"url": url.rstrip("/"), "domain": domain_of(mine), "secret": secret, "public": public})
+        self.node.db.update(role="main", public=mine)
+        self.node.set_peers(rest + [{"url": url, "domain": domain_of(mine), "secret": secret, "public": public,
+                                     **({"id": pid} if pid else {})}])
         self.node.save()
+        self.list_servers(mine)
+        return web.json_response({"domain": domain_of(mine), "public": mine, "yours": public, "asked": asked})
+
+    def list_servers(self, mine: str):
+        """Every address, for the apps to switch between (copied to the backups with the accounts)."""
         s = self.accounts.settings
-        s["servers"] = [mine, public.rstrip("/")]
+        s["servers"] = [mine] + [p["public"].rstrip("/") for p in self.node.peers if p.get("public")]
         s.setdefault("id_root", str(self.data))
         self.accounts.save()
-        return web.json_response({"domain": domain_of(mine), "public": mine, "yours": public})
+
+    def cluster(self, peer: dict) -> list[dict]:
+        """The main server's other backups, for this one, with the secret those two share."""
+        if self.node.backup or not peer.get("id"):
+            return []
+        mesh = self.node.db.setdefault("mesh", {})
+        out, new = [], False
+        for p in self.node.peers:
+            if p is peer or not p.get("id") or p["id"] == peer["id"]:
+                continue
+            key = "|".join(sorted((p["id"], peer["id"])))
+            if key not in mesh:
+                mesh[key], new = secrets.token_urlsafe(48), True
+            out.append({"id": p["id"], "url": p["url"], "domain": p["domain"], "public": p.get("public"), "secret": mesh[key]})
+        if new:
+            self.node.save()
+        return out
+
+    def meet(self, cluster):
+        """On a backup: the other backups, as the main server lists them now."""
+        if not self.node.backup or not isinstance(cluster, list):
+            return
+        have = {p.get("id"): p for p in self.node.db.get("others") or []}
+        others = []
+        for c in cluster[:MOST]:
+            if not (isinstance(c, dict) and all(isinstance(c.get(k), str) for k in ("id", "url", "domain", "secret", "public"))):
+                continue
+            if len(c["secret"]) < 40 or not (TEST or good_lan_url(c["url"])) or c["domain"] != self.node.peer["domain"]:
+                continue
+            old = have.get(c["id"])
+            # It tells this one its own new address itself: the main server's may be older.
+            url = old["url"] if old and old.get("told") == c["url"] else c["url"]
+            others.append({**{k: c[k] for k in ("id", "domain", "secret", "public")}, "url": url, "told": c["url"]})
+        if others != (self.node.db.get("others") or []):
+            self.node.db["others"] = others
+            self.node.save()
+            print(f"This account has {len(others) + 2} servers now.", flush=True)
 
     async def manifest(self, request):
         if (no := await self.guard(request)):
             return no
-        files, gone = await asyncio.get_running_loop().run_in_executor(None, self.local)
+        files, gone = await asyncio.get_running_loop().run_in_executor(None, self.local, 5)
         ready = now_ns() - SETTLE_NS
-        return web.json_response({"files": {r: v for r, v in files.items() if v[0] < ready}, "gone": gone,
-                                  "free": shutil.disk_usage(self.data).free, "url": self.node.own_url()})
+        return web.json_response({"files": {r: v for r, v in list(files.items()) if v[0] < ready}, "gone": dict(gone),
+                                  "free": shutil.disk_usage(self.data).free, "url": self.node.own_url(),
+                                  **({} if self.node.backup else {"cluster": self.cluster(request["peer"])})})
 
     async def file(self, request):
         if (no := await self.guard(request)):
@@ -358,9 +482,13 @@ class Pair:
     async def cert(self, request):
         if (no := await self.guard(request)):
             return no
-        if self.node.backup:
-            return web.json_response({"error": "the backup has no certificate of its own"}, status=404)
-        found = find_cert(domain_of(self.public() or ""))
+        if self.node.backup:                # its copy, for another backup that joined while the main server is off
+            try:
+                found = tuple(f.read_text(encoding="utf-8") for f in self.node.tls)
+            except OSError:
+                found = None
+        else:
+            found = find_cert(domain_of(self.public() or ""))
         if not found:
             return web.json_response({"error": "no certificate yet"}, status=404)
         return web.json_response({"cert": found[0], "key": found[1]})
@@ -370,24 +498,28 @@ class Pair:
         s = self.cloud.who(request)
         if not s:
             return web.json_response({"error": "signed out"}, status=401)
-        self.node.load()
+        now = self.servers_now()
         peer = self.node.peer
+        link = self.link(peer) if peer else None
         return web.json_response({"paired": bool(peer), "role": "backup" if self.node.backup else "main",
-                                  "other": peer.get("public") if peer else None,
-                                  "lastSync": self.last_ok or None, "problem": self.last_error or None})
+                                  "other": peer.get("public") if peer else None, "servers": now,
+                                  "lastSync": link.ok or None if link else None,
+                                  "problem": self.last_error or (link.error if link else "") or None})
 
     def servers_now(self) -> list[dict]:
-        """This server and the other one, each with whether it's up: this one is (it's answering); the
-        other one is if it was heard from in the last minute (the backup asks every 15 s)."""
+        """Every server of this account, the main one first, each with whether it's up: this one is (it's
+        answering); another is if it was heard from in the last minute (they ask each other every 15 s)."""
         self.node.load()
-        mine = {"address": self.public() or "", "role": "backup" if self.node.backup else "main", "online": True, "here": True}
-        peer = self.node.peer
-        if not peer:
-            return [mine]
-        heard = max(self.last_ok, self.peer_seen)
-        other = {"address": peer.get("public") or "", "role": "main" if self.node.backup else "backup",
-                 "online": time.time() - heard < 60, "here": False, "seen": heard or None}
-        return [mine, other] if not self.node.backup else [other, mine]
+        backup = self.node.backup
+        mine = {"address": self.public() or "", "role": "backup" if backup else "main", "online": True, "here": True}
+        others = []
+        for i, p in enumerate(self.node.peers):
+            heard = self.link(p).heard
+            others.append({"address": p.get("public") or "", "role": "main" if backup and i == 0 else "backup",
+                           "online": time.time() - heard < 60, "here": False, "seen": heard or None})
+        if not backup:
+            return [mine, *others]
+        return others[:1] + sorted([mine, *others[1:]], key=lambda x: port_of(x["address"]))
 
     def routes(self, r):
         r.add_post("/pair/hello", self.hello)
@@ -402,22 +534,21 @@ class Pair:
         self.node.load()
         return self.node.db.get("public") or self.accounts.settings.get("public")
 
-    async def ask(self, path: str, **kw):
-        peer = self.node.peer
-        assert peer and self.http
+    async def ask(self, peer: dict, path: str, **kw):
+        assert self.http
         # At home first; when that doesn't answer (it moved to another Wi‑Fi or address), its
         # address on the internet, through the router. Whichever works tells us its new home address.
-        base = peer.get("public") if self.via_public and peer.get("public") else peer["url"]
+        base = peer.get("public") if self.link(peer).via_public and peer.get("public") else peer["url"]
         url = base.rstrip("/") + path
         extra = {} if url.startswith("http://") else {"ssl": client_ssl(), "server_hostname": peer["domain"]}
-        headers = {"X-Musiplex-Pair": peer["secret"]}
+        headers = {"X-Musiplex-Pair": peer["secret"], "X-Musiplex-Pair-Id": self.node.id}
         if not url.startswith("http://"):
             headers["Host"] = peer["domain"]           # the main server's Caddy answers only its address
         if (mine := self.node.own_url()):
             headers["X-Musiplex-Pair-Url"] = mine
         return self.http.get(url, headers=headers, **extra, **kw)
 
-    async def fetch(self, rel: str, mtime: int, size: int) -> bool | None:
+    async def fetch(self, peer: dict, rel: str, mtime: int, size: int) -> bool | None:
         """True: copied. None: it was the same as ours (only the time differed). False: didn't work."""
         target = self.data / rel
         if shutil.disk_usage(self.data).free < size + (2 << 30):      # always keep 2 GB free
@@ -427,7 +558,7 @@ class Pair:
         incoming.mkdir(parents=True, exist_ok=True)
         tmp = incoming / secrets.token_hex(8)
         try:
-            async with await self.ask("/pair/file", params={"p": rel}) as r:
+            async with await self.ask(peer, "/pair/file", params={"p": rel}) as r:
                 if r.status != 200:
                     return False
                 with open(tmp, "wb") as f:
@@ -445,15 +576,17 @@ class Pair:
         finally:
             tmp.unlink(missing_ok=True)
 
-    async def pull(self) -> set[str]:
-        """Copies what the other server has newer and removes what it deleted. Returns the
+    async def pull(self, peer: dict) -> set[str]:
+        """Copies what another server has newer and removes what it deleted. Returns the
         accounts whose files changed (their servers restart, to read them)."""
-        async with await self.ask("/pair/manifest", timeout=ClientTimeout(total=60)) as r:
+        async with await self.ask(peer, "/pair/manifest", timeout=ClientTimeout(total=60)) as r:
             if r.status != 200:
                 raise RuntimeError(f"the other server said {r.status}")
             theirs = await r.json()
-        self.node.moved(theirs.get("url"))
-        files, gone = await asyncio.get_running_loop().run_in_executor(None, self.local)
+        self.node.moved(theirs.get("url"), peer)
+        if self.node.backup and peer is self.node.peer:
+            self.meet(theirs.get("cluster"))
+        files, gone = await asyncio.get_running_loop().run_in_executor(None, self.local, 5)
         touched: set[str] = set()
         changed = False
         for rel, (mtime, size) in theirs.get("files", {}).items():
@@ -464,7 +597,8 @@ class Pair:
             mine = files.get(rel)
             if mine and mine[0] >= mtime:
                 continue
-            got = await self.fetch(rel, mtime, size)
+            got = await self.fetch(peer, rel, mtime, size)
+            self.scanned = None                            # the last look is out of date now
             if got is not False:
                 changed = True
                 gone.pop(rel, None)
@@ -477,6 +611,7 @@ class Pair:
             mine = files.get(rel)
             if mine and mine[0] < when:
                 (self.data / rel).unlink(missing_ok=True)
+                self.scanned = None
                 gone[rel] = when
                 self.index["files"].pop(rel, None)
                 touched.add(rel)
@@ -490,13 +625,18 @@ class Pair:
         return {rel.split("/")[1] for rel in touched if rel.startswith("users/") and rel.count("/") >= 2}
 
     async def get_cert(self) -> bool:
-        """The backup keeps a copy of the main server's certificate, and uses a renewed one at once."""
-        try:
-            async with await self.ask("/pair/cert", timeout=ClientTimeout(total=20)) as r:
-                if r.status != 200:
-                    return False
-                got = await r.json()
-        except Exception:
+        """The backup keeps a copy of the main server's certificate, and uses a renewed one at once.
+        With none yet and the main server off, another backup's copy does."""
+        got = None
+        for peer in self.node.peers if not self.cert_seen else self.node.peers[:1]:
+            try:
+                async with await self.ask(peer, "/pair/cert", timeout=ClientTimeout(total=20)) as r:
+                    if r.status == 200:
+                        got = await r.json()
+                        break
+            except Exception:
+                continue
+        if not got:
             return False
         cert, key = got.get("cert", ""), got.get("key", "")
         if "BEGIN CERTIFICATE" not in cert or "PRIVATE KEY" not in key or cert == self.cert_seen:
@@ -521,9 +661,13 @@ class Pair:
         if not folder:
             return
         peer = self.node.peer
+        link = self.link(peer) if peer else Link()
         status = {"role": "backup" if self.node.backup else "main", "paired": bool(peer),
                   "other": peer.get("public") if peer else None, "otherHome": peer.get("url") if peer else None,
-                  "lastSync": self.last_ok or None, "problem": self.last_error or None, "at": time.time()}
+                  "lastSync": link.ok or None, "problem": self.last_error or link.error or None, "at": time.time(),
+                  "servers": [{"address": p.get("public"), "home": p.get("url"), "role": "main" if self.node.backup and i == 0 else "backup",
+                               "online": time.time() - self.link(p).heard < 60, "lastSync": self.link(p).ok or None}
+                              for i, p in enumerate(self.node.peers)]}
         if self.node.backup and peer and self.node.db.get("https_port") and not self.https_open:
             status["serving"] = False
             status["problem"] = ("Not taking over yet: it needs a copy of the main server's certificate, which it "
@@ -540,21 +684,32 @@ class Pair:
         last_cert = 0.0
         while True:
             self.node.load()
-            if self.node.peer:
+            mine = self.public()
+            if not self.node.backup and mine and self.node.db.get("role") == "main" and "others" in self.node.db:
+                listed = [mine] + [p["public"].rstrip("/") for p in self.node.peers if p.get("public")]
+                if self.accounts.settings.get("servers") != listed:      # a backup was taken out (unpair)
+                    self.list_servers(mine)
+            self.node.load()
+            if self.node.peer and self.node.backup and time.time() - last_cert > 3600:
+                if await self.get_cert():
+                    last_cert = time.time()
+            for peer in list(self.node.peers):               # one at a time, so nothing is copied twice at once
+                link = self.link(peer)
+                if time.time() < link.next:
+                    continue
                 try:
-                    if self.node.backup and time.time() - last_cert > 3600:
-                        if await self.get_cert():
-                            last_cert = time.time()
-                    for name in await self.pull():
+                    for name in await self.pull(peer):
                         b = self.cloud.backends.get(name)
                         if b:                                  # reads the new files when it's next needed
                             self.cloud.backends.pop(name, None)
                             await b.stop()
-                    self.last_ok, self.last_error = time.time(), ""
-                    self.via_public = False
-                except Exception as e:                          # the other one is off or away: try again soon
-                    self.last_error = f"Can't reach the other server ({type(e).__name__})."
-                    self.via_public = not self.via_public       # next time, the other way
+                    link.ok, link.error, link.via_public, link.fails, link.next = time.time(), "", False, 0, 0.0
+                except Exception as e:                          # it's off or away: try again soon
+                    link.error = f"Can't reach the other server ({type(e).__name__})."
+                    link.via_public = not link.via_public       # next time, the other way
+                    link.fails += 1
+                    # One that stays off is asked once a minute, so it doesn't hold up the others.
+                    link.next = time.time() + (60 if link.fails > 8 and len(self.node.peers) > 1 else 0)
             self.write_status()
             await asyncio.sleep(EVERY)
 
@@ -678,7 +833,7 @@ async def join_async(data: Path, code: str, url: str, port: int, https_port: int
         # From here on, only that name, and asked for by name: Caddy sends a request on to Musiplex
         # only when it names the address (not the device's number).
         extra = {"ssl": client_ssl(), "server_hostname": domain, "headers": {"Host": domain}}
-    body = {"code": once, "secret": secret, "url": url, "port": port}
+    body = {"code": once, "secret": secret, "url": url, "port": port, "id": node.id}
     if TEST and os.environ.get("MUSIPLEX_PAIR_PUBLIC"):
         body["public"] = os.environ["MUSIPLEX_PAIR_PUBLIC"]
     async with ClientSession(timeout=ClientTimeout(total=30)) as http:
@@ -693,7 +848,7 @@ async def join_async(data: Path, code: str, url: str, port: int, https_port: int
             if r.status != 200:
                 raise SystemExit(got.get("error") or f"The main server said {r.status}.")
     domain, public = got["domain"], got["yours"]
-    node.db.update(role="backup", public=public, https_port=https_port,
+    node.db.update(role="backup", public=public, https_port=https_port, others=[],
                    peer={"url": main_url, "domain": domain, "secret": secret, "public": got["public"]})
     node.save()
     return public
@@ -731,4 +886,33 @@ def join_command(data: Path, code: str, url: str | None, port: int, https_port: 
     except (OSError, asyncio.TimeoutError) as e:
         raise SystemExit(f"Couldn't reach the main server ({e}). Is it on, on the same home network (a "
                          "Wi‑Fi repeater with its own network can keep them apart), and is the code right?")
+    if port_of(public) != port and not TEST:
+        print(f"Port {port} is another backup's, so this one is on port {port_of(public)}.")
     print(f"Joined. This backup will be at {public} once your router forwards that port here.")
+
+
+def servers_command(data: Path):
+    """Every server of this account, as this one knows it."""
+    node = Node(data)
+    print(f"{'This server':<14} {node.db.get('public') or '(no address yet)'}  ({'backup' if node.backup else 'main'})")
+    for i, p in enumerate(node.peers):
+        print(f"{'Main server' if node.backup and i == 0 else 'Backup':<14} {p.get('public')}  (at home: {p['url']})")
+    if not node.peers:
+        print("No backups yet. Add one: musiplex-cloud pair")
+
+
+def unpair_command(data: Path, which: str):
+    """On the main server: takes a backup out. It keeps its copy, but nothing new goes to it and the
+    apps stop using it. The running server notices by itself."""
+    node = Node(data)
+    if node.backup:
+        raise SystemExit("This is a backup server. Run unpair on your main server.")
+    port = port_of(which if ":" in which else f"x:{which}")
+    gone = [p for p in node.peers if port_of(p.get("public")) == port]
+    if not gone or not which.strip():
+        raise SystemExit("No backup has that port. See them all: musiplex-cloud servers")
+    ids = {p.get("id") for p in gone}
+    node.set_peers([p for p in node.peers if p not in gone])
+    node.db["mesh"] = {k: v for k, v in (node.db.get("mesh") or {}).items() if not ids & set(k.split("|"))}
+    node.save()
+    print(f"{gone[0].get('public')} is out. You can turn it off and remove its router rule.")

@@ -24,8 +24,8 @@ struct MenuBarPlayer: View {
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
         .preferredColorScheme(.dark)
-        .task(id: model.session.state.currentID) {
-            let id = model.session.state.currentID
+        .task(id: model.shownTrack?.id) {
+            let id = model.shownTrack?.id
             let color = await ArtCache.shared.tint(id)
             let palette = await ArtCache.shared.palette(id)
             withAnimation(.easeInOut(duration: 0.6)) { tint = color; colors = palette }
@@ -40,21 +40,19 @@ private struct NowPlayingCard: View {
     var colors: [Color]?
 
     var body: some View {
-        let session = model.session
-        let state = session.state
-        let track = model.currentTrack
+        let state = model.shownState
+        let track = model.shownTrack
         VStack(spacing: 14) {
             if let track {
                 HStack(spacing: 14) {
-                    ArtworkView(id: track.id, radius: 10)
-                        .frame(width: 72, height: 72)
+                    ShownCover(size: 72, radius: 10)
                         .shadow(color: .black.opacity(0.45), radius: 10, y: 5)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(track.title).font(.system(size: 15, weight: .bold)).foregroundStyle(.white).lineLimit(1)
                         Text(track.artist).font(.system(size: 12)).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
                         HStack(spacing: 5) {
                             Image(systemName: state.activeDevice == "mac" ? "laptopcomputer" : "iphone")
-                            Text(state.activeDevice == "mac" ? "This Mac" : model.server.name(of: state.activeDevice))
+                            Text(state.activeDevice == "mac" ? "This Mac" : model.onlineHere ? model.online.live.nowPlaying?.device ?? "" : model.server.name(of: state.activeDevice))
                                 .lineLimit(1)
                         }
                         .font(.system(size: 10, weight: .bold))
@@ -67,7 +65,7 @@ private struct NowPlayingCard: View {
                     Spacer(minLength: 0)
                 }
 
-                ScrubBar(duration: track.duration, position: { session.livePosition },
+                ScrubBar(duration: track.duration, position: { model.shownPosition },
                          onSeek: { model.send("seek", value: $0) }, playing: state.isPlaying)
 
                 HStack(spacing: 0) {
@@ -270,13 +268,13 @@ struct MenuBarIcon: View {
     @State private var art: NSImage?
 
     var body: some View {
-        let state = model.session.state
+        let state = model.shownState, id = model.shownTrack?.id
         let symbol = state.isPlaying ? "waveform" : "waveform.circle"
         Group {
             if let art { Image(nsImage: art) } else { Image(systemName: symbol) }
         }
-        .task(id: "\(state.currentID ?? "")|\(symbol)") {
-            guard let id = state.currentID, let colors = await ArtCache.shared.palette(id) else { art = nil; return }
+        .task(id: "\(id ?? "")|\(symbol)") {
+            guard let id, let colors = await ArtCache.shared.palette(id) else { art = nil; return }
             art = Self.draw(symbol, colors.map { NSColor($0) })
         }
     }

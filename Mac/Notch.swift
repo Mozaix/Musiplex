@@ -204,7 +204,7 @@ final class NotchWindow {
 
     private var collapsedFrame: NSRect {
         let f = screen.frame
-        let w = Self.collapsedWidth(notch: state.notchSize, playing: model.session.state.isPlaying && model.currentTrack != nil)
+        let w = Self.collapsedWidth(notch: state.notchSize, playing: model.shownState.isPlaying && model.shownTrack != nil)
         return NSRect(x: f.midX - w / 2, y: f.maxY - state.notchSize.height, width: w, height: state.notchSize.height)
     }
 
@@ -375,7 +375,7 @@ final class NotchController {
     /// "hide when nothing is playing" is on) so hovering still opens them.
     func refresh() {
         guard running else { return }
-        let idle = !model.session.state.isPlaying
+        let idle = !model.shownState.isPlaying
         for w in windows {
             w.state.idleHidden = idle && settings.hideWhenIdle
             w.show(true)
@@ -448,7 +448,7 @@ struct NotchView: View {
 
     var body: some View {
         let expanded = state.expanded
-        let playing = model.currentTrack != nil && model.session.state.isPlaying
+        let playing = model.shownTrack != nil && model.shownState.isPlaying
         let notch = state.notchSize
         // On displays without a real notch, the idle stand-in fades away (still hoverable).
         let ghost = !expanded && !playing && state.idleHidden && !state.hasNotch
@@ -488,8 +488,7 @@ private struct CollapsedWings: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            ArtworkView(id: model.currentTrack?.id, radius: 5)
-                .frame(width: height - 10, height: height - 10)
+            ShownCover(size: height - 10, radius: 5)
                 .frame(width: 46)
             Spacer(minLength: notchWidth)
             // Static on purpose: an endlessly animating symbol kept the whole
