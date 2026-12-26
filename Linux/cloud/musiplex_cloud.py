@@ -26,6 +26,8 @@ Linux/cloud/README.md (a computer online) or Linux/cloud/ANDROID.md (an Android 
   python3 musiplex_cloud.py google           turn on "Continue with Google" (google off: turn it off)
   python3 musiplex_cloud.py pair             a code to add a backup server (see musiplex_pair.py)
   python3 musiplex_cloud.py join CODE        make this a backup of the server that showed CODE
+  python3 musiplex_cloud.py servers          the servers that cover for each other (up to five)
+  python3 musiplex_cloud.py unpair PORT      take the backup on that outside port out of the group
 
 Changes made with these commands while the server runs are picked up straight away.
 """
@@ -54,7 +56,7 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from musiplex_pair import Pair, join_command, pair_command  # noqa: E402
+from musiplex_pair import Pair, join_command, pair_command, servers_command, unpair_command  # noqa: E402
 SERVER = HERE.parent / "musiplex_server.py"
 DATA = Path(os.environ.get("MUSIPLEX_CLOUD_DATA", Path.home() / "musiplex-cloud"))
 NAME_RULE = re.compile(r"^[a-z0-9][a-z0-9_.-]{1,23}$")
@@ -329,8 +331,8 @@ class Backend:
             env = dict(os.environ, HOME=str(self.home), XDG_CONFIG_HOME=str(self.home / "config"),
                        MUSIPLEX_FLOATERS=str(self.music / "Floaters"),
                        MUSIPLEX_FILEBOX=str(self.home / "File Box"), PYTHONUNBUFFERED="1")
-            # Two servers (main and backup) keep their data in different folders: songs get
-            # their IDs from the main server's folder names, so playlists work on both.
+            # A main server and its backups keep their data in different folders: songs get
+            # their IDs from the main server's folder names, so playlists work on all of them.
             root = self.accounts.settings.get("id_root")
             if root and Path(root) != self.accounts.data:
                 env.update(MUSIPLEX_ID_FROM=str(self.music), MUSIPLEX_ID_AS=str(Path(root) / "users" / self.name / "Music"))
@@ -408,9 +410,9 @@ class Cloud:
                 del self.failures[ip]
             for ip in [ip for ip, v in self.jam_adds.items() if t - v > 60]:
                 del self.jam_adds[ip]
-            # With a second server, a person's server here stops when nobody has used it for a
-            # while, so only the one in use writes their files (the other copies them).
-            if self.pair.node.peer:
+            # With more than one server, a person's server here stops when nobody has used it for a
+            # while, so only the one in use writes their files (the others copy them).
+            if self.pair.node.peers:
                 for name, b in list(self.backends.items()):
                     if not self.live.get(name) and t - b.used_at > 900:
                         self.backends.pop(name, None)
@@ -425,7 +427,7 @@ class Cloud:
         return b
 
     def servers(self) -> list[str]:
-        """Every address this account's data is at (main and backup), for the apps to switch between."""
+        """Every address this account's data is at (main and backups), for the apps to switch between."""
         return [x for x in self.accounts.settings.get("servers", []) if isinstance(x, str)]
 
     # ---- helpers
@@ -555,7 +557,7 @@ class Cloud:
 
     async def devices(self, request):
         """Settings › Devices: which of your devices are on now (asked in the last few minutes, or
-        connected), and whether each server (main and backup) is up. ?kind=mac|iphone|ipad|android|
+        connected), and whether each server (main and backups) is up. ?kind=mac|iphone|ipad|android|
         windows|linux|web says what the asking device is."""
         s = self.who(request)
         if not s:
@@ -1055,11 +1057,13 @@ def main():
     p.add_argument("--ip", help="this server's home-network address (found by itself)")
     j = sub.add_parser("join")
     j.add_argument("code")
-    j.add_argument("--port", type=int, default=8444, help="the router's outside port for this backup")
+    j.add_argument("--port", type=int, help="the router's outside port for this backup (the main server picks the next free one: 8444, 8445…)")
     j.add_argument("--https-port", type=int, default=8443, help="the port this backup serves HTTPS on")
     j.add_argument("--url", help="how the main server reaches this one, e.g. https://192.168.1.30:8443")
     j.add_argument("--yes", action="store_true")
     j.add_argument("--domain", help="the address this backup is set up for (the setup gives it): the main server must have that one")
+    sub.add_parser("servers")
+    sub.add_parser("unpair").add_argument("which", help="the backup's outside port, e.g. 8445")
     args = parser.parse_args()
     accounts = Accounts(Path(args.data).expanduser())
 
@@ -1071,6 +1075,10 @@ def main():
         pair_command(accounts.data, args.port, args.ip)
     elif args.cmd == "join":
         join_command(accounts.data, args.code, args.url, args.port, args.https_port, args.yes, args.domain)
+    elif args.cmd == "servers":
+        servers_command(accounts.data, accounts.settings.get("public"))
+    elif args.cmd == "unpair":
+        unpair_command(accounts.data, args.which)
     elif args.cmd == "adduser":
         name = args.name.strip().lower()
         if not NAME_RULE.match(name):

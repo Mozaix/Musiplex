@@ -401,7 +401,7 @@ final class PhoneModel {
             probing = true
             if link != .signIn, link != .nearby { link = .connecting }
             Task {
-                // The main server, or its backup when the main one doesn't answer.
+                // The main server, or a backup when the main one doesn't answer.
                 let up = await OnlineAccount.reachable(online)
                 probing = false
                 guard self.online == online, self.link != .wifi, self.socket == nil else { return }
@@ -409,7 +409,7 @@ final class PhoneModel {
                     if macFallback { macFallback = false; updateRadios() }
                     open(up)
                 } else if token != nil {
-                    // No internet, or both servers are off: your Mac instead, over Wi‑Fi, the USB
+                    // No internet, or every server is off: your Mac instead, over Wi‑Fi, the USB
                     // cable or Bluetooth (3.3.6). Online is asked again each time.
                     if !macFallback { macFallback = true; updateRadios() }
                     if link != .nearby { reconnectToMac() } else { retryLater() }
@@ -724,7 +724,7 @@ final class PhoneModel {
                 if !viaNearby, host != USBLink.host { UserDefaults.standard.set(host, forKey: "lastHost") }
             }
             if isOnline, let hosts = m.hosts, hosts.count > 1, var account = online, account.servers != hosts {
-                account.servers = hosts                     // main and backup: switch between them
+                account.servers = hosts                     // main and backups: switch between them
                 online = account
                 OnlineAccount.save(account)
             }

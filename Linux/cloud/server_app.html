@@ -109,9 +109,9 @@ a{color:var(--accent)}
     <input id="code" type="text" autocomplete="off" spellcheck="false" class="mono" placeholder="7K3Q-D2XM-9APB-40RT">
     <p class="sub">There's no letter O in pairing codes: every round character is the number zero (typing O works too). Lower case and missing dashes are fine.</p>
     <label for="outside">The router's outside port for this backup</label>
-    <input id="outside" type="number" value="8444" min="1" max="65535">
-    <p class="sub">Keep 8444 unless your first server already uses it for something else. Your router sends this port to this computer (that's set up at the end).</p>
-    <p class="sub">Both servers have to be on the same home network. A Wi‑Fi repeater that makes its own network keeps them apart.</p>
+    <input id="outside" type="number" placeholder="The next free one" min="1" max="65535">
+    <p class="sub">Leave it empty: your first server gives each backup its own port (8444, then 8445, 8446 and 8447). Your router sends this port to this computer (that's set up at the end).</p>
+    <p class="sub">All your servers have to be on the same home network. A Wi‑Fi repeater that makes its own network keeps them apart.</p>
   </div>
 
   <div class="card laptopOnly hidden">
@@ -191,7 +191,7 @@ a{color:var(--accent)}
   </div>
 
   <div class="card" id="cPair">
-    <h2>The other server</h2>
+    <h2>Your other servers</h2>
     <div id="pairText" class="sub"></div>
     <div class="row mainOnly"><button id="bPair">Add a Backup</button></div>
   </div>
@@ -293,7 +293,7 @@ function renderStatus() {
   if (s.lan && s.lanAtSetup && s.lan !== s.lanAtSetup) {
     notes += `<div class="note">This computer's home address is now <b>${esc(s.lan)}</b>, but your router sends Musiplex to <b>${esc(s.lanAtSetup)}</b> (its address at setup). ` +
       `Either give this computer ${esc(s.lanAtSetup)} again in the router's fixed-address (DHCP reservation) list, or change the router's port forwarding to ${esc(s.lan)}. ` +
-      `If you're on a Wi‑Fi repeater with its own network, connect to your main Wi‑Fi instead. At home, the two servers find each other's new address by themselves.</div>`;
+      `If you're on a Wi‑Fi repeater with its own network, connect to your main Wi‑Fi instead. At home, your servers find each other's new address by themselves.</div>`;
   }
   if (s.awake === false && s.laptop) notes += `<div class="note">This laptop can go to sleep, and a sleeping server can't play your music.</div>`;
   $("#stNotes").innerHTML = notes;
@@ -304,10 +304,13 @@ function renderStatus() {
   if (!s.statusAt) p = s.service ? "Checking…" : "The server is off.";
   else if (!s.paired) p = main ? "No backup yet. A backup (an Android device or another computer at home) keeps a copy of everything and takes over when this one is off." : "Not joined yet.";
   else {
-    const other = main ? "Your backup" : "Your first server";
+    const others = s.others || [{address: s.other, role: main ? "backup" : "main", online: !s.problem, lastSync: s.lastSync}];
+    const mainOff = !main && others.some(o => o.role === "main" && !o.online);
     if (!main && s.serving === false) p = `<b>This backup isn't serving yet.</b> ${esc(s.problem || "")} Last copied: ${ago(s.lastSync, s.now)}.`;
-    else p = s.problem ? `${other} (${esc(s.other)}) isn't answering. Last copied: ${ago(s.lastSync, s.now)}. ${main ? "" : "If your first server is off, this one is serving everyone."}`
-                  : `${other} (${esc(s.other)}) answers. Last copied: ${ago(s.lastSync, s.now)}.`;
+    else p = others.map(o => `${o.role === "main" ? "Your first server" : others.length > 1 || !main ? "A backup" : "Your backup"} (${esc(o.address)}) ` +
+        `${o.online ? "answers" : "isn't answering"}. Last copied: ${o.lastSync ? ago(o.lastSync, s.now) : "not yet"}.`).join("<br>") +
+      (mainOff ? "<br>While your first server is off, the backups serve everyone." : "") + (s.trouble ? `<br><b>${esc(s.trouble)}</b>` : "");
+    $("#bPair").classList.toggle("hidden", main && others.length >= 4);          // five servers at most
   }
   $("#pairText").innerHTML = p;
 }

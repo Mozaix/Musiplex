@@ -148,6 +148,12 @@ jobs:
           cat /tmp/join2.txt
           grep -q "someone-else.duckdns.org" /tmp/join2.txt
           ! sudo test -f /tmp/c/node.json
+          # A second backup joins too, on the next free outside port (up to five servers in all).
+          sudo mkdir -p /tmp/d
+          sudo MUSIPLEX_PAIR_CA=/tmp/ca.crt $py /opt/musiplex/Linux/cloud/musiplex_cloud.py --data /tmp/d \
+            join "$code2" --https-port 9445 --domain ci-music.duckdns.org | tee /tmp/join3.txt
+          grep -q "ci-music.duckdns.org:8445" /tmp/join3.txt
+          test "$(sudo musiplex-cloud servers | grep -c '^backup')" = 2
           # The backup runs, gets the certificate and copies the accounts: owner1 signs in there.
           sudo MUSIPLEX_PAIR_CA=/tmp/ca.crt nohup $py /opt/musiplex/Linux/cloud/musiplex_cloud.py --data /tmp/b --port 8790 serve > /tmp/backup.log 2>&1 &
           for i in $(seq 1 60); do

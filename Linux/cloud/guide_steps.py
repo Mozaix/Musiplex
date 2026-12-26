@@ -71,7 +71,7 @@ step("Sign in everywhere",
      "iPhone and iPad: menu › Musiplex Online. Mac: Settings › Musiplex Online, then Send My Library (songs and playlists). Windows and Linux: Settings › Musiplex Online, then Send My Library. Android: Settings › Musiplex Online. Any browser: open your address. To add someone: Settings › Account › Invite Someone.",
      sc("phone", "Musiplex › Musiplex Online", ("field", "yourname-music.duckdns.org"), ("field", "Name or email"), ("field", "Password"), ("btn", "Sign In")))
 step("Add a backup server (optional)",
-     "A second Android device or a Linux computer at home can keep a copy of everything and take over by itself when this one is off. On this server, paste the line below: it shows a pairing code. On the other device, run its setup, type 2 (a backup) and then the code. Then forward one more port on the router: TCP 8444 → the backup's address and the port its setup shows.",
+     "A second Android device or a Linux computer at home can keep a copy of everything and take over by itself when this one is off. On this server, paste the line below: it shows a pairing code. On the other device, run its setup, type 2 (a backup) and then the code. Then forward one more port on the router: the one its setup shows (TCP 8444 for the first backup) → the backup's address. You can add up to four backups this way.",
      sc("terminal", "Termux", ("cmd", "musiplex-cloud pair"), ("out", "Pairing code for your backup server (works for an hour):"), ("hl", "7K3Q-D2XM-9APB-40RT"), ("out", "On the backup, choose \"a backup for my first server\"")),
      command="musiplex-cloud pair")
 step("Keep it up to date",
@@ -114,7 +114,7 @@ step("Sign in everywhere",
      "iPhone and iPad: menu › Musiplex Online. Mac: Settings › Musiplex Online, then Send My Library (songs and playlists). Windows and Linux: menu › Musiplex Online, then Settings › Send My Library. Android: menu › Musiplex Online. Any browser: open your address. To add someone: Settings › Account › Invite Someone.",
      sc("phone", "Musiplex › Musiplex Online", ("field", "yourname-music.duckdns.org"), ("field", "Name or email"), ("field", "Password"), ("btn", "Sign In")))
 step("Add a backup server (optional)",
-     "An Android device or another Linux computer at home can keep a copy of everything and take over by itself when this one is off. Open Musiplex Server here and press Add a Backup: it shows a pairing code. On the other one, run its setup, choose a backup and type the code. Then forward one more port on the router: TCP 8444 → the backup's address and the port it shows. Both have to be on the same home network.",
+     "An Android device or another Linux computer at home can keep a copy of everything and take over by itself when this one is off. Open Musiplex Server here and press Add a Backup: it shows a pairing code. On the other one, run its setup, choose a backup and type the code. Then forward one more port on the router: the one it shows (TCP 8444 for the first backup) → the backup's address. You can add up to four backups this way, all on the same home network.",
      sc("browser", "Musiplex Server", ("btn", "Add a Backup"), ("out", "Type this on the backup (works for an hour):"), ("hl", "7K3Q-D2XM-9APB-40RT")),
      command="sudo musiplex-cloud pair")
 step("Your server's app",

@@ -8,7 +8,8 @@
 # Run it again at any time to update Musiplex; your accounts, songs and settings stay.
 #
 # It asks whether this is your first Musiplex server or a backup for it (3.2): a backup keeps a
-# copy of everything and takes over by itself when the first one is off (musiplex_pair.py).
+# copy of everything and takes over by itself when the first one is off (musiplex_pair.py). There can
+# be up to four backups.
 set -euo pipefail
 
 say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
@@ -81,7 +82,7 @@ fi
 
 if [ "$role" = backup ]; then
   # The backup has no Caddy: Musiplex serves HTTPS itself, with a copy of the first server's
-  # certificate, on its own port. The router sends a second outside port (8444) to it.
+  # certificate, on its own port. The router sends an outside port of its own (8444, 8445…) to it.
   free_port() {
     "$py" - "$1" <<'PY'
 import socket, sys
@@ -161,6 +162,7 @@ cat > "$PREFIX/bin/musiplex-cloud" <<EOF
 #!$PREFIX/bin/sh
 # Accounts and invites: musiplex-cloud adduser NAME | invite | passwd NAME | deluser NAME | users
 #                       | email NAME EMAIL | google (Continue with Google) | address | pair (add a backup)
+#                       | servers | unpair PORT (take a backup out)
 exec $py $app/Linux/cloud/musiplex_cloud.py --data $data "\$@"
 EOF
 chmod 755 "$PREFIX/bin/musiplex-cloud"
@@ -171,11 +173,15 @@ elif ! grep -q '"role": "backup"' "$data/node.json" 2>/dev/null; then
   echo "On your first server, in Termux (or a terminal on Linux), run:   musiplex-cloud pair"
   echo "It shows a code like 7K3Q-D2XM-9APB-40RT (no letter O: round characters are zeros)."
   read -rp "Type the code here: " code
-  read -rp "The router's outside port for this backup [8444]: " outside
-  outside="${outside:-8444}"
-  [[ "$outside" =~ ^[0-9]+$ ]] || die "That isn't a port number."
+  echo "Each backup has its own outside port on the router (8444, then 8445, 8446 and 8447)."
+  read -rp "The router's outside port for this backup [the next free one]: " outside
+  [[ "$outside" =~ ^[0-9]*$ ]] || die "That isn't a port number."
+  musiplex-cloud join "$code" ${outside:+--port "$outside"} --https-port "$https_port" --domain "$domain"
+  # The one your first server gave it.
+  outside="$("$py" -c 'import json,sys
+from urllib.parse import urlsplit
+print(urlsplit(json.load(open(sys.argv[1]))["public"]).port or 443)' "$data/node.json")"
   echo "$outside" > "$conf/outside"
-  musiplex-cloud join "$code" --port "$outside" --https-port "$https_port" --domain "$domain"
 fi
 
 say "Keeping it running (termux-services), and starting it when the device turns on (Termux:Boot)"
@@ -265,6 +271,6 @@ Check it from mobile data (Wi‑Fi off): https://$domain
   - Sign in on your devices: ANDROID.md, step 7.
   - Invite someone: musiplex-cloud invite   (or Settings › Account › Invite Someone)
   - Continue with Google: GOOGLE.md
-  - Add a backup server (another Android device or a Linux computer): musiplex-cloud pair
+  - Add a backup server (another Android device or a Linux computer; up to four): musiplex-cloud pair
   - Logs: tail $PREFIX/var/log/sv/musiplex-online/current   (and musiplex-caddy)
 EOF

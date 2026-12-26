@@ -6,7 +6,7 @@
 # download runs this for you; from a copy of the repo:  sudo bash Linux/cloud/setup-linux.sh
 #
 # It asks whether this is your first Musiplex server or a backup for it: a backup keeps a copy of
-# everything and takes over by itself when the first one is off (musiplex_pair.py).
+# everything and takes over by itself when the first one is off (musiplex_pair.py). Up to four backups.
 # Run it again at any time to update Musiplex; your accounts, songs and settings stay.
 #
 # The Musiplex Server app (server_app.py) runs it for you with its answers in a file:
@@ -193,6 +193,7 @@ cat > /usr/local/bin/musiplex-cloud <<EOF
 #!/bin/sh
 # Accounts and invites: musiplex-cloud adduser NAME | invite | passwd NAME | deluser NAME | users
 #                       | email NAME EMAIL | google (Continue with Google) | address | pair (add a backup)
+#                       | servers | unpair PORT (take a backup out)
 [ "\$(id -u)" = 0 ] || exec sudo "\$0" "\$@"
 cd /
 exec runuser -u musiplex -- env MUSIPLEX_CLOUD_DATA=$data MUSIPLEX_HTTPS_PORT=$https_port XDG_DATA_HOME=$tls \\
@@ -345,11 +346,15 @@ if [[ "$role" = backup ]] && ! grep -q '"role": "backup"' "$data/node.json" 2>/d
   echo "On your first server, run:   musiplex-cloud pair"
   echo "(Android: in Termux. Linux: in a terminal.) It shows a code like 7K3Q-D2XM-9APB-40RT (no letter O: round characters are zeros)."
   ask code code "Type the code here: "
-  ask outside outside "The router's outside port for this backup [8444]: "
-  outside="${outside:-8444}"
-  [[ "$outside" =~ ^[0-9]+$ ]] || die "That isn't a port number."
+  echo "Each backup has its own outside port on the router (8444, then 8445, 8446 and 8447)."
+  ask outside outside "The router's outside port for this backup [the next free one]: "
+  [[ "$outside" =~ ^[0-9]*$ ]] || die "That isn't a port number."
+  musiplex-cloud join "$code" ${outside:+--port "$outside"} --https-port "$https_port" --domain "$domain"
+  # The one your first server gave it.
+  outside="$("$py" -c 'import json,sys
+from urllib.parse import urlsplit
+print(urlsplit(json.load(open(sys.argv[1]))["public"]).port or 443)' "$data/node.json")"
   echo "$outside" > "$conf/outside"
-  musiplex-cloud join "$code" --port "$outside" --https-port "$https_port" --domain "$domain"
 fi
 
 say "Starting it (and whenever this computer turns on)"
@@ -432,7 +437,7 @@ Check it from mobile data (Wi‑Fi off): https://$domain
 
   - Sign in on your devices: in Musiplex, menu › Musiplex Online, type $domain.
   - Invite someone: sudo musiplex-cloud invite   (or Settings › Account › Invite Someone)
-  - Add a backup server (an Android device or another computer): sudo musiplex-cloud pair
+  - Add a backup server (an Android device or another computer; up to four): sudo musiplex-cloud pair
   - Logs: journalctl -u musiplex-cloud -f   (and -u musiplex-caddy)
 EOF
   [[ -f /etc/systemd/system/musiplex-awake.service ]] &&

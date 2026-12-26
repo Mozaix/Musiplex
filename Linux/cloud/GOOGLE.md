@@ -46,7 +46,7 @@ without `https://`.
    https://YOUR-ADDRESS/account/google/back
    ```
 
-   With a backup server ([BACKUP.md](BACKUP.md)), add its address as a second URI:
+   With backup servers ([BACKUP.md](BACKUP.md)), add each one's address as another URI (8444, 8445…):
    `https://YOUR-ADDRESS:8444/account/google/back`.
 
 4. Click **Create**. Copy the **Client ID** and **Client secret** now. Google may not show the

@@ -1,8 +1,8 @@
-# Two servers: one covers for the other
+# Two to five servers that cover for each other
 
-Run Musiplex Online on two devices at home (two Android devices, two Linux computers, or one of
-each) and, if one is off, being updated or out of battery, the other takes over by itself. The
-apps switch to whichever one answers, and back again.
+Run Musiplex Online on two or more devices at home (Android devices, Linux computers, a Raspberry
+Pi, in any mix, up to five) and, if one is off, being updated or out of battery, another takes over
+by itself. The apps switch to whichever one answers, and back again.
 
 A server taken out of the house (a phone server on mobile data) stops counting as home: it no
 longer moves your address to wherever it is, so the one still at home keeps serving everyone.
@@ -14,14 +14,18 @@ A Linux backup can instead get its own certificate, so it never needs the first 
 
 - **Your first server** is the one you already set up ([ANDROID.md](ANDROID.md) or
   [LINUX.md](LINUX.md)). It keeps your address, `https://yourname.duckdns.org`.
-- **The backup** has a copy of everything: accounts, passwords, invites, everyone's songs,
-  playlists and history. It answers at the same name on a second port,
-  `https://yourname.duckdns.org:8444`, with the same HTTPS certificate.
+- **Each backup** (up to four) has a copy of everything: accounts, passwords, invites, everyone's
+  songs, playlists and history. It answers at the same name on a port of its own, with the same
+  HTTPS certificate: `https://yourname.duckdns.org:8444` for the first backup, then 8445, 8446 and
+  8447. Your first server gives out the ports, so two backups never get the same one.
 - **They keep each other up to date** every 15 seconds: a song added, a playlist changed or a
-  password set on either one shows up on the other. Whatever changed last wins. Each keeps 2 GB
+  password set on either one shows up on the others, also while your first server is off. Whatever changed last wins. Each keeps 2 GB
   free and stops copying songs before that.
 
 ## Add a backup
+
+Do this once for each backup. Every backup joins your **first server**, never another backup. To have
+more than one backup, update Musiplex on your first server first (4.0 and older only know one).
 
 1. **On your first server**, run:
 
@@ -39,11 +43,12 @@ A Linux backup can instead get its own certificate, so it never needs the first 
    Linux and Linux, or one of each. Both have to be on the same home network (a Wi‑Fi repeater
    that makes its own network keeps them apart).
 
-3. **On your router**, forward one more port: **TCP 8444 → the backup's address**, to the port its
-   setup showed (usually 8443). Reserve the backup's address too, as you did for the first one.
+3. **On your router**, forward one more port: **the outside port its setup showed (TCP 8444 for
+   the first backup, 8445 for the second…) → the backup's address**, to the port it showed there
+   (usually 8443). Reserve the backup's address too, as you did for the first one.
 
 If one of them later gets a new address at home (another Wi‑Fi, or the router gave it a different
-one), the other finds it again by itself. The router's port forwarding still points at the old
+one), the others find it again by itself. The router's port forwarding still points at the old
 address, though, so reserve each one's address on the router.
 
 4. **Try it.** Turn the first server off for a minute: your apps keep playing from the backup.
@@ -56,8 +61,11 @@ address, though, so reserve each one's address on the router.
 - You never need to sign in at the backup's address: the apps learn it when you sign in on your
   first server.
 - **Continue with Google** on the backup: add its address to Google too
-  (`https://yourname.duckdns.org:8444/account/google/back`, [GOOGLE.md](GOOGLE.md) step 3).
-- The two servers talk over your home network with a long secret they made when you paired them;
-  wrong secrets are slowed down like wrong passwords.
-- To stop using the backup, turn it off and remove its router rule. To pair a different one, run
-  `pair` again on your first server.
+  (`https://yourname.duckdns.org:8444/account/google/back`, and the same with each other backup's port; [GOOGLE.md](GOOGLE.md) step 3).
+- The servers talk over your home network, each two with a long secret of their own; wrong secrets are slowed down like wrong passwords.
+- **See the group:** `musiplex-cloud servers` lists every server, with its address and outside port.
+- **Take a backup out:** on your first server, run `musiplex-cloud unpair 8444` (its outside port;
+  with `sudo` on Linux), then turn that backup off and remove its router rule. Its place is free for
+  another one. Its copy of your music stays on it.
+- A backup that still has an older Musiplex (4.0 or before) keeps working: it copies through your
+  first server only, so it doesn't get changes while that one is off. Update it when you can.

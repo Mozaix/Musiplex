@@ -1812,7 +1812,7 @@ struct LinkSheet: View {
                 } footer: {
                     Text(model.online == nil
                          ? "Your Mac shows as online when it's on the same Wi‑Fi, plugged in or connected. Sign in to Musiplex Online to see your servers and all your devices."
-                         : "Updated every minute. Server 1 is your main server and Server 2 its backup. A device is online when it's used Musiplex in the last few minutes.")
+                         : "Updated every minute. Server 1 is your main server; the others are its backups. A device is online when it's used Musiplex in the last few minutes.")
                 }
                 .task {
                     while !Task.isCancelled {

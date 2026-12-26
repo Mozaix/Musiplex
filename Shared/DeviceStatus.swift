@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Settings › Your Devices (3.3.5): which of your servers and devices are on right now: Musiplex
-/// Online's main server and its backup, the Mac, phones, iPads, computers and browsers signed in.
+/// Online's main server and its backups, the Mac, phones, iPads, computers and browsers signed in.
 struct DeviceStatus: Identifiable, Equatable {
     enum Kind: String { case server, mac, iphone, ipad, android, windows, linux, web, other }
 
@@ -52,8 +52,8 @@ struct DeviceStatus: Identifiable, Equatable {
 }
 
 enum YourDevices {
-    /// Asks Musiplex Online (the main server, else its backup) which of your devices are on. Asking
-    /// also tells it this device is on. When neither server answers, both show as offline.
+    /// Asks Musiplex Online (the main server, else a backup) which of your devices are on. Asking
+    /// also tells it this device is on. When no server answers, all of them show as offline.
     static func online(_ account: OnlineAccount, token: String, kind: String) async -> [DeviceStatus] {
         var json: [String: Any]?
         for origin in account.addresses {
@@ -85,10 +85,12 @@ enum YourDevices {
             if s["here"] as? Bool == true { detail += " · in use" }
             out.append(DeviceStatus(id: "server-\(i)", name: "Server \(i + 1)", kind: .server, online: on, detail: detail))
         }
-        // Paired since this device last asked: the other address, as the account lists it.
+        // Joined since this device last asked: the other address, as the account lists it.
         if servers.count == 1, account.addresses.count > 1 {
-            out.append(DeviceStatus(id: "server-1", name: "Server 2", kind: .server, online: false,
-                                    detail: "Backup server · " + host(account.addresses[1])))
+            for (i, address) in account.addresses.enumerated().dropFirst() {
+                out.append(DeviceStatus(id: "server-\(i)", name: "Server \(i + 1)", kind: .server, online: false,
+                                        detail: "Backup server · " + host(address)))
+            }
         }
         for d in json["devices"] as? [[String: Any]] ?? [] {
             let name = d["name"] as? String ?? "A device"

@@ -4,7 +4,7 @@
 Before setup, it asks the setup's questions in a window and runs setup-linux.sh for you (the
 computer asks for your password once, in its own password box). After setup, it's in the app
 menu as "Musiplex Server": is it running, which one it is (first server or backup), whether the
-other server answers, and buttons to restart it, invite someone, add a backup or update it.
+other servers answer, and buttons to restart it, invite someone, add a backup or update it.
 
 The server itself is a background service: it runs whether this window is open or not, and starts
 when the computer turns on.
@@ -221,6 +221,8 @@ class App:
             "paired": status.get("paired"),
             "other": status.get("other"),
             "otherHome": status.get("otherHome"),
+            "others": status.get("others"),
+            "trouble": status.get("trouble"),
             "lastSync": status.get("lastSync"),
             "problem": status.get("problem"),
             "serving": status.get("serving", True),
@@ -265,9 +267,9 @@ class App:
                                  "7K3Q-D2XM-9APB-40RT, from Add a Backup (or musiplex-cloud pair) on your first server."
                                  if typed else "Type the pairing code from your first server (Add a Backup, or musiplex-cloud pair).")
             keep["code"] = code
-            outside = str(a.get("outside", "") or "8444").strip()
-            if not outside.isdigit() or not 0 < int(outside) < 65536:
-                raise ValueError("The outside port is a number, like 8444.")
+            outside = str(a.get("outside", "") or "").strip()       # empty: the first server picks the next free one
+            if outside and (not outside.isdigit() or not 0 < int(outside) < 65536):
+                raise ValueError("The outside port is a number, like 8444. Leave it empty to get the next free one.")
             keep["outside"] = outside
         for k, v in keep.items():
             if "\n" in v or "\r" in v:
