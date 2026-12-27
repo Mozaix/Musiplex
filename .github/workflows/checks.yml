@@ -107,7 +107,9 @@ jobs:
             http://127.0.0.1:8780/account/login | grep -q token
           sudo musiplex-cloud pair | grep -E '[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}'
           sudo musiplex-cloud users | grep owner1
-          read -r h s < /etc/musiplex-online/ports; test "$s" = 443
+          read -r h s < /etc/musiplex-online/ports
+          # 443, unless the test machine itself uses it (GitHub's have a proxy there now): then the next one.
+          want=443; sudo ss -Hltnp 'sport = :443' | grep -v caddy | grep -q . && want=444; test "$s" = "$want"
           # The Mac's playlists (Send My Library) get through to the owner's own server.
           t=$(curl -fsS -X POST -H 'Content-Type: application/json' -d '{"user":"owner1","password":"test-pass-111","device":"ci2"}' \
             http://127.0.0.1:8780/account/login | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
