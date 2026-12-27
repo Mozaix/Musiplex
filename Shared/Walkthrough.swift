@@ -15,7 +15,7 @@ struct WalkthroughPage: Identifiable {
 /// don't go unnoticed) and any time from Help (Mac), the sidebar (iPhone) or the ? button (iPad).
 enum Walkthrough {
     /// Bump when the tour changes enough to show it again.
-    static let version = "4.2"
+    static let version = "4.3"
     private static let key = "walkthroughSeen"
 
     static var isDue: Bool { UserDefaults.standard.string(forKey: key) != version }
@@ -32,11 +32,11 @@ enum Walkthrough {
                         text: "Your music library and player, and the server your iPhone, iPad, Android and Apple Watch play from. Here's a quick look around.",
                         points: ["Drag music onto the window, or use Import Files or Folder… (⌘O).",
                                  "Songs saved to Documents → Songs → Floaters show up by themselves. File them into playlists from Settings → Floating."]),
-        WalkthroughPage(symbol: "musiplex", title: "A new look", isNew: true,
-                        text: "Your covers stand on a shelf, the app takes the colors of the song that's playing, and the player is a record that spins.",
-                        points: ["Edit Home, at the top right of Home, picks what Home shows and in which order.",
-                                 "Settings → iPhone App puts Musiplex on your iPhone and renews it for 7 more days with one button.",
-                                 "Musiplex has a new logo: a record with an M on its label."]),
+        WalkthroughPage(symbol: "musiplex", title: "New in 4.3", isNew: true,
+                        text: "Six looks and three logos to choose from, a real ad blocker in the browser, and Siri that answers.",
+                        points: ["Settings → Look & Logo changes the design and the logo, any time.",
+                                 "Browser: ads, trackers and pop-ups are blocked. The shield turns that off and on.",
+                                 "Settings → iPhone App has a step-by-step guide for putting Musiplex on an iPhone."]),
         WalkthroughPage(symbol: "sparkles", title: "For You",
                         text: "Musiplex learns what you play, on every device.",
                         points: ["Surprise (in the sidebar) picks the next song as it plays.",
@@ -99,11 +99,11 @@ enum Walkthrough {
                             points: ["It finds your Mac by itself: home Wi‑Fi, Bluetooth when there's no Wi‑Fi, or a USB cable to the Mac.",
                                      "Away from home, turn on Tailscale on both and it still connects.",
                                      "The pill at the top shows how you're connected. Tap it to pair or change Mac."]),
-            WalkthroughPage(symbol: "musiplex", title: "A new look", isNew: true,
-                            text: "Your covers stand on a shelf, the app takes the colors of the song that's playing, and the player is a record that spins.",
-                            points: ["Edit Home, at the bottom of Home, picks what Home shows and in which order.",
-                                     "The button by the song’s name switches between the words and the big record.",
-                                     "Settings → This App shows until when Musiplex works, if you put it on from your Mac."]),
+            WalkthroughPage(symbol: "musiplex", title: "New in 4.3", isNew: true,
+                            text: "Six looks and three logos to choose from, a real ad blocker in the browser, and Siri that answers.",
+                            points: ["Settings → Look & Logo changes the design and the logo, any time.",
+                                     "Siri: “Play something on Musiplex” now waits for your server, and says why if it can’t play.",
+                                     "Browser: ads, trackers and pop-ups are blocked. The shield turns that off and on."]),
             WalkthroughPage(symbol: phone ? "sidebar.left" : "rectangle.split.3x1.fill", title: "Finding your way",
                             text: phone ? "Everything is in the new sidebar. Tap the menu button at the top left, or swipe in from the left edge."
                                         : "The tabs at the top take you around.",
@@ -158,8 +158,19 @@ struct WalkthroughView: View {
     let pages: [WalkthroughPage]
     let done: () -> Void
     @State private var index = 0
+    /// Before the tour, on a device where nobody has picked a look yet.
+    @State private var picking = Looks.shared.isDue
 
     var body: some View {
+        Group {
+            if picking { LookWelcome { if pages.isEmpty { finish() } else { withAnimation { picking = false } } } } else { tour }
+        }
+        .foregroundStyle(Theme.text)
+        .background(Theme.bg.ignoresSafeArea())
+        .preferredColorScheme(Theme.scheme)
+    }
+
+    private var tour: some View {
         VStack(spacing: 0) {
             HStack {
                 Text(pages.count > 1 ? "\(index + 1) of \(pages.count)" : "What's new in \(Walkthrough.version)").font(.caption.weight(.semibold)).foregroundStyle(Theme.dim)
@@ -187,7 +198,7 @@ struct WalkthroughView: View {
 
             HStack(spacing: 6) {
                 ForEach(pages.count > 1 ? Array(pages.indices) : [], id: \.self) { i in
-                    Circle().fill(i == index ? Color.white : Color.white.opacity(0.25)).frame(width: 6, height: 6)
+                    Circle().fill(i == index ? Theme.text : Theme.text.opacity(0.25)).frame(width: 6, height: 6)
                 }
             }
             .padding(.bottom, 16)
@@ -202,7 +213,7 @@ struct WalkthroughView: View {
                     if index < pages.count - 1 { withAnimation { index += 1 } } else { finish() }
                 } label: {
                     Text(index < pages.count - 1 ? "Next" : "Done")
-                        .font(.headline).foregroundStyle(.black)
+                        .font(.headline).foregroundStyle(Theme.ink)
                         .padding(.horizontal, 28).padding(.vertical, 11)
                         .background(Theme.accent, in: Capsule())
                 }
@@ -211,9 +222,6 @@ struct WalkthroughView: View {
             }
             .padding(.horizontal, 24).padding(.bottom, 22)
         }
-        .foregroundStyle(.white)
-        .background(Theme.bg.ignoresSafeArea())
-        .preferredColorScheme(.dark)
     }
 
     private func pageView(_ page: WalkthroughPage) -> some View {
@@ -231,7 +239,7 @@ struct WalkthroughView: View {
                 if page.isNew {
                     Text("NEW").font(.caption2.weight(.heavy))
                         .padding(.horizontal, 7).padding(.vertical, 3)
-                        .background(Theme.accent, in: Capsule()).foregroundStyle(.black)
+                        .background(Theme.accent, in: Capsule()).foregroundStyle(Theme.ink)
                 }
             }
             .multilineTextAlignment(.center)
@@ -248,7 +256,7 @@ struct WalkthroughView: View {
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(Theme.text.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
         }
         .padding(.horizontal, 28)

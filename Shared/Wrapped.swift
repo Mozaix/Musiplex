@@ -102,9 +102,9 @@ struct WrappedView: View {
 
     var body: some View {
         if scrolls {
-            ScrollView { column }.background(Theme.bg).foregroundStyle(.white)
+            ScrollView { column }.background(Theme.bg).foregroundStyle(Theme.text)
         } else {
-            column.foregroundStyle(.white)
+            column.foregroundStyle(Theme.text)
         }
     }
 
@@ -115,7 +115,7 @@ struct WrappedView: View {
                         Spacer()
                         Button(action: close) {
                             Image(systemName: "xmark").font(.system(size: 14, weight: .bold))
-                                .frame(width: 32, height: 32).background(.white.opacity(0.12), in: Circle())
+                                .frame(width: 32, height: 32).background(Theme.raised, in: Circle())
                         }
                         .buttonStyle(.plain)
                     }

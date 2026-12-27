@@ -136,7 +136,7 @@ struct PhoneSidebar: View {
             }
             .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 12)
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(Theme.text)
         .frame(maxHeight: .infinity, alignment: .top)
         .background {
             UnevenRoundedRectangle(bottomTrailingRadius: 34, topTrailingRadius: 34, style: .continuous)
@@ -148,7 +148,7 @@ struct PhoneSidebar: View {
                 }
                 .clipShape(UnevenRoundedRectangle(bottomTrailingRadius: 34, topTrailingRadius: 34, style: .continuous))
                 .overlay(UnevenRoundedRectangle(bottomTrailingRadius: 34, topTrailingRadius: 34, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.08)))
+                    .strokeBorder(Theme.text.opacity(0.08)))
                 .shadow(color: .black.opacity(0.5 * progress), radius: 24, x: 8)
                 .ignoresSafeArea()
         }
@@ -173,7 +173,7 @@ struct PhoneSidebar: View {
                 Spacer(minLength: 4)
                 if let b = badge(t) {
                     Text(b).font(.caption.weight(.semibold)).monospacedDigit()
-                        .foregroundStyle(on ? Color.white.opacity(0.85) : Theme.dim)
+                        .foregroundStyle(on ? Theme.text.opacity(0.85) : Theme.dim)
                 }
             }
             .padding(.horizontal, 12).frame(height: 48)
@@ -298,7 +298,7 @@ struct PhoneRail: View {
                 .accessibilityLabel(t.label)
                 .accessibilityAddTraits(t == tab ? .isSelected : [])
             }
-            Divider().overlay(Color.white.opacity(0.1)).padding(.horizontal, 14).padding(.vertical, 4)
+            Divider().overlay(Theme.text.opacity(0.1)).padding(.horizontal, 14).padding(.vertical, 4)
             ScrollView {
                 LazyVStack(spacing: 8) {
                     ForEach(model.shownPlaylists) { list in
@@ -321,7 +321,7 @@ struct PhoneRail: View {
             .accessibilityLabel("Hide the menu")
             .padding(.bottom, 6)
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(Theme.text)
         .frame(width: Self.width)
         .frame(maxHeight: .infinity)
         .background {

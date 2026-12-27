@@ -13,6 +13,19 @@ Turn a Mac, Windows PC or Linux computer into a music server, and play from it o
 
 Devices find the Mac over home Wi‑Fi automatically, over Bluetooth when there's no Wi‑Fi, and through [Tailscale](https://tailscale.com) when you're away from home.
 
+## Six looks, three logos
+
+The first time Musiplex opens, it asks which look you like. Change it any time in **Settings → Look & Logo**; each device keeps its own.
+
+- **Glass:** see-through panels over the colors of the song that's playing.
+- **Quiet Dark:** calm graphite with one accent.
+- **Daylight:** bright and clean, and dark when your device is. Pages are tabs along the top.
+- **Studio:** dense lists with sortable columns, and a meter for a progress bar.
+- **Poster:** big type on one flat color from the cover.
+- **Record Shelf:** covers on a wooden shelf, and a record that spins.
+
+The logo is a record, bars or a pulse. On iPhone and Android it's the icon on the Home Screen too (on Android it changes when you leave the app); on the Mac, the one in the Dock while Musiplex is open.
+
 ## Videos
 
 - **[See it in action](https://github.com/Mozaix/Musiplex/releases/download/v2.6/Musiplex-Demo.mp4)** (1 min): the library, search, the queue, choosing a speaker, the phone app, the notch, the mini player and Workload.
@@ -31,8 +44,27 @@ Everything is on the [latest release](https://github.com/Mozaix/Musiplex/release
 | `Musiplex-…-Linux.tar.gz` | Linux server | Unpack and run `./install.sh` in the `Linux` folder. See [Linux/README.md](Linux/README.md). |
 | `Musiplex-…-Android.apk` | Android phones | Open it on the phone and allow installing from your browser or Files app. Android 8 or newer. |
 | `Musiplex-…-iOS-unsigned.ipa` | iPhone / iPad / Watch | Unsigned: sideload with AltStore or Sideloadly, or build it from Xcode (below). |
+| *From the Mac app* | iPhone / iPad / Watch | **Settings → iPhone App → Install on iPhone**. See [Install on an iPhone with one button](#install-on-an-iphone-with-one-button). |
 | `Workload-…-Android.apk` | Workload on Android | School tasks; syncs through your Musiplex server. |
 | `Workload-…-iOS-unsigned.ipa` | Workload on iPhone / iPad | Unsigned: sideload like Musiplex. |
+
+### Install on an iPhone with one button
+
+The Mac app builds Musiplex with Xcode, signs it with **your** Apple account and puts it on the iPhone. The iPhone doesn't need to have Musiplex already, and it doesn't have to use the same Apple account as the Mac. The button is in **Settings → iPhone App** on the Mac; **First time? Show me how** next to it shows these steps.
+
+Once per Mac:
+
+1. Get **Xcode** from the Mac App Store (free, large) and open it once.
+2. In Xcode, open **Settings → Accounts** and add your Apple account. A free one is enough.
+
+Once per iPhone:
+
+3. Connect it with a cable, unlock it and tap **Trust**.
+4. On the iPhone, turn on **Settings → Privacy & Security → Developer Mode**. It restarts.
+5. In Musiplex on the Mac, press **Install on iPhone**.
+6. On the iPhone, open **Settings → General → VPN & Device Management**, tap your Apple account and **Trust**.
+
+With a free Apple account, Apple lets the app run for 7 days and allows three apps like this per iPhone. Press the button again to renew it; that also works over Wi‑Fi. A paid Apple Developer account makes it a year. Apple only allows a download that needs no Mac through the App Store or TestFlight, which Musiplex isn't in.
 
 **Pairing:** a phone asks for the server's 6‑digit PIN once. It's in Musiplex's Settings on the Mac, and in the Musiplex window on Windows and Linux.
 
@@ -50,9 +82,14 @@ Everything is on the [latest release](https://github.com/Mozaix/Musiplex/release
 - **Downloads** for offline listening (Sync downloads every song), with offline Surprise.
 - **Lock screen and notification player** with artwork, seek bar and buttons (headphone and Bluetooth buttons work too), shown whenever something plays on any of your devices.
 - **Widgets:** Now Playing (song, artwork, controls) and Play Music (Play Something / Continue). Long-press the app icon for the same two shortcuts.
+- **Google Assistant:** "Hey Google, play *a song, artist, album or playlist* on Musiplex", or just "play Musiplex". Pause, next and the rest work while something is on. Phones with **Gemini** instead of the Assistant only start music in the apps Google supports there; opening Musiplex and controlling what's playing still work.
 - **Focus mode** keeps the apps you pick closed. See [Focus mode](#focus-mode).
 - **Updates:** Settings → Updates downloads a new version and Android installs it over this one, as long as both were signed with the same key. If they weren't, it says so and links to the release page.
 - Pick your server from the list (same Wi‑Fi) or type its address (its Tailscale `100.x.y.z` address when you're away).
+
+**The built-in browser** (Mac, iPhone, Android, Windows) blocks ads, trackers and pop-ups with [EasyList](https://easylist.to), which each device downloads itself once a week. The shield turns it off for sites that need it (on Windows, the **Ads blocked** button).
+
+**Siri** on iPhone: "Play something on Musiplex", "Play music on Musiplex", "Stop Musiplex". All the commands are in the Shortcuts app, under Musiplex.
 
 ---
 
@@ -163,7 +200,7 @@ Follow these in order.
 
 ## Keep the iPhone app going (free Apple account)
 
-An app you put on your iPhone with a free Apple account stops opening after 7 days. On the Mac, **Settings → iPhone App → Install on iPhone** (later **Refresh for 7 More Days**) gets a new certificate, builds Musiplex and puts it on the iPhone, over the cable or the same Wi‑Fi; your downloads and sign‑in stay. It can also do that by itself in the last two days. You need Xcode with your Apple account signed in, this project's folder on the Mac, and Developer Mode on the iPhone. The iPhone app shows its last day in its Settings.
+An app you put on your iPhone with a free Apple account stops opening after 7 days. On the Mac, **Settings → iPhone App → Install on iPhone** (later **Refresh for 7 More Days**) gets a new certificate, builds Musiplex and puts it on the iPhone, over the cable or the same Wi‑Fi; your downloads and sign‑in stay. It can also do that by itself in the last two days. You need Xcode with your Apple account signed in, and Developer Mode on the iPhone; Musiplex downloads its own source from GitHub. The iPhone app shows its last day in its Settings.
 
 ## Last.fm
 
@@ -228,7 +265,7 @@ Musiplex has a built-in browser that opens at a home page you set. The **⌂ Hom
 | **Windows** | **Browser** in the sidebar, or in Settings | Musiplex's own browser, with Microsoft Edge's engine. Downloads go to Floaters, and ads are blocked |
 | **Linux** | **Browser** in the sidebar, or in Settings | Opens a new window of Chromium or Brave (or your default browser) at the home page |
 | **iPhone / iPad** | **Browser** in the iPhone's sidebar, or the globe at the top on iPad | Musiplex's own browser, with ads blocked |
-| **Android** | **Browser** in the ☰ menu | Musiplex's own browser. Downloads go to the phone's Downloads folder |
+| **Android** | **Browser** in the ☰ menu | Musiplex's own browser, with ads blocked. Downloads go to the phone's Downloads folder |
 
 - **Home page:** set it in `Shared/BrowserHome.swift` (Mac, iPhone, iPad) and `BROWSER_HOME` in `Client/musiplex.html` (Windows, Linux, Android).
 - **Focus mode:** on computers, Focus blocks its websites in every browser. On the iPhone, iPad and Android, the built-in browser doesn't open them while Focus is on.

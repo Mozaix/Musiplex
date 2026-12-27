@@ -42,7 +42,7 @@ public final class Widgets {
 
     /** Opens the app and does this (Play Something / Continue start the music). */
     static PendingIntent open(Context ctx, String action, int code) {
-        Intent i = new Intent(ctx, MainActivity.class).putExtra("action", action)
+        Intent i = new Intent(ctx, PlayerActivity.class).putExtra("action", action)
                 .setAction("com.musiplex.android.OPEN." + action)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         return PendingIntent.getActivity(ctx, code, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);

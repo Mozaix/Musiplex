@@ -34,17 +34,16 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDel
     /// The page's memory (its WebKit process), in MB.
     private(set) var memoryMB: Double = 0
     private(set) var downloads: [Download] = []
-    var blockAds = UserDefaults.standard.object(forKey: "browserBlockAds") as? Bool ?? true {
-        didSet {
-            UserDefaults.standard.set(blockAds, forKey: "browserBlockAds")
-            applyRules()
-            webView?.reload()
+    var blockAds: Bool {
+        get { AdBlock.shared.on }
+        set {
+            AdBlock.shared.on = newValue
+            if let webView { AdBlock.shared.apply(to: webView); webView.reload() }
         }
     }
 
     @ObservationIgnored private var observers: [NSKeyValueObservation] = []
     @ObservationIgnored private var memoryTimer: Timer?
-    @ObservationIgnored fileprivate var rules: WKContentRuleList?
     @ObservationIgnored private var destinations: [ObjectIdentifier: UUID] = [:]
 
     var overLimit: Bool { memoryMB > Self.limitMB }
@@ -82,8 +81,7 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDel
                     self.address = url.absoluteString
                 } },
         ]
-        applyRules()
-        goHome()
+        AdBlock.shared.open(web) { [weak self] in self?.goHome() }
 
         memoryTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.measure() }
@@ -154,27 +152,6 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDel
         return result == 0 ? usage.ri_phys_footprint : nil
     }
 
-    // MARK: Ad blocking
-
-    private func applyRules() {
-        guard let controller = webView?.configuration.userContentController else { return }
-        controller.removeAllContentRuleLists()
-        guard blockAds else { return }
-        if let rules {
-            controller.add(rules)
-            return
-        }
-        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "musiplex-adblock-1",
-                                                                encodedContentRuleList: BrowserHome.adRules) { [weak self] list, _ in
-            Task { @MainActor in
-                guard let self, let list else { return }
-                self.rules = list
-                if self.blockAds { self.webView?.configuration.userContentController.add(list) }
-            }
-        }
-    }
-
-
     // MARK: WKNavigationDelegate
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
@@ -210,11 +187,28 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDel
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if navigationAction.targetFrame == nil, let url = navigationAction.request.url,
-           navigationAction.navigationType == .linkActivated {
-            webView.load(URLRequest(url: url))
+           url.scheme?.hasPrefix("http") == true {
+            if blockAds, navigationAction.navigationType != .linkActivated || AdBlock.isAd(url) { stopped(url) } else { webView.load(URLRequest(url: url)) }
         }
         return nil
     }
+
+    /// A pop-up the page opened by itself (no link was clicked): it stays shut, and you can still open it.
+    private(set) var popup: URL?
+
+    private func stopped(_ url: URL) {
+        popup = url
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(6))
+            if self.popup == url { self.popup = nil }
+        }
+    }
+
+    func openPopup() {
+        if let popup { webView?.load(URLRequest(url: popup)) }
+        popup = nil
+    }
+
 
     // MARK: Downloads → Floaters
 
@@ -283,7 +277,7 @@ extension Browser {
             try? await Task.sleep(for: .seconds(12))
             lines.append("title: \(title)")
             lines.append(String(format: "page memory: %.0f MB (limit %.0f, over: %@)", memoryMB, Browser.limitMB, overLimit ? "yes" : "no"))
-            lines.append("ad rules compiled: \(rules != nil)")
+            lines.append("ad rules: \(AdBlock.shared.count)")
             go("https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3")
             for _ in 0..<60 where !(downloads.first?.done ?? false) && !(downloads.first?.failed ?? false) {
                 try? await Task.sleep(for: .seconds(1))
@@ -325,7 +319,7 @@ struct BrowserView: View {
                         .onSubmit { browser.go(browser.address); addressFocused = false }
                 }
                 .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(Color.white.opacity(0.08), in: Capsule())
+                .background(Theme.text.opacity(0.08), in: Capsule())
                 .overlay(alignment: .bottom) {
                     if browser.loading {
                         GeometryReader { geo in
@@ -339,7 +333,7 @@ struct BrowserView: View {
 
                 Button { showDownloads.toggle() } label: {
                     Image(systemName: "arrow.down.circle")
-                        .foregroundStyle(browser.downloads.contains { !$0.done && !$0.failed } ? Theme.accent : .white)
+                        .foregroundStyle(browser.downloads.contains { !$0.done && !$0.failed } ? Theme.accent : Theme.text)
                         .overlay(alignment: .topTrailing) {
                             if !browser.downloads.isEmpty {
                                 Circle().fill(Theme.accent).frame(width: 6, height: 6).offset(x: 3, y: -2)
@@ -350,9 +344,9 @@ struct BrowserView: View {
                 .help("Downloads (saved to Documents › Songs › Floaters)")
                 .popover(isPresented: $showDownloads, arrowEdge: .bottom) { downloadsList(browser) }
 
-                Toggle(isOn: $browser.blockAds) { Image(systemName: "shield.lefthalf.filled") }
+                Toggle(isOn: $browser.blockAds) { Image(systemName: browser.blockAds ? "shield.lefthalf.filled" : "shield.slash") }
                     .toggleStyle(.button)
-                    .help(browser.blockAds ? "Blocking ads and trackers" : "Ads allowed")
+                    .help(browser.blockAds ? "Blocking ads, trackers and pop-ups (\(AdBlock.shared.count.formatted()) rules). Click to allow them" : "Ads allowed. Click to block them")
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(Theme.panel)
@@ -370,6 +364,10 @@ struct BrowserView: View {
             }
 
             WebViewHost(browser: browser)
+                .overlay(alignment: .top) {
+                    if let popup = browser.popup { PopupNote(url: popup) { browser.openPopup() } }
+                }
+                .animation(.spring(duration: 0.3), value: browser.popup)
         }
         .frame(minWidth: 720, minHeight: 480)
         .background(Theme.bg)
@@ -390,8 +388,8 @@ struct BrowserView: View {
         Text(browser.memoryMB > 0 ? "\(Int(browser.memoryMB)) MB" : "— MB")
             .font(.system(size: 11, weight: .semibold)).monospacedDigit()
             .padding(.horizontal, 8).padding(.vertical, 4)
-            .background((browser.overLimit ? Color.orange : Color.white).opacity(0.15), in: Capsule())
-            .foregroundStyle(browser.overLimit ? .orange : .white)
+            .background((browser.overLimit ? Color.orange : Theme.text).opacity(0.15), in: Capsule())
+            .foregroundStyle(browser.overLimit ? .orange : Theme.text)
             .help("Memory used by this page. Closing the browser frees it.")
     }
 

@@ -475,7 +475,7 @@ struct NotchView: View {
         .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: expanded ? 28 : 12, bottomTrailingRadius: expanded ? 28 : 12,
                                           style: .continuous))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(.dark).environment(\.colorScheme, .dark)
     }
 }
 

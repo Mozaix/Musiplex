@@ -20,7 +20,7 @@ final class AppModel {
     var search = ""
     var showQueue = false
     /// The feature tour: shown once per release, and from Help → Musiplex Walkthrough.
-    var showWalkthrough = Walkthrough.isDue
+    var showWalkthrough = Walkthrough.isDue || Looks.shared.isDue
     /// The Android or Linux server guide, when it's open.
     var serverGuide: ServerKind?
     /// A part of Settings to scroll to when it opens ("server": Your Own Server).
@@ -667,8 +667,9 @@ struct MusiplexApp: App {
         Window("Musiplex", id: "main") {
             RootView()
                 .environment(model)
+                .task { Looks.shared.applyLogo() }
                 .frame(minWidth: 980, minHeight: 640)
-                .preferredColorScheme(.dark)
+                .looked()
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1240, height: 800)
@@ -698,14 +699,14 @@ struct MusiplexApp: App {
         Window("Browser", id: "browser") {
             BrowserView()
                 .environment(model)
-                .preferredColorScheme(.dark)
+                .looked()
         }
         .defaultSize(width: 1100, height: 760)
 
         Window("Now Playing", id: "mini") {
             MiniPlayerView()
                 .environment(model)
-                .preferredColorScheme(.dark)
+                .looked()
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)

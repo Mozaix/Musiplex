@@ -302,9 +302,9 @@ struct LyricsView: View {
     }
 
     private func lineColor(_ i: Int, _ now: Int?) -> Color {
-        guard store.lyrics?.timed == true else { return .white.opacity(0.85) }
-        guard let now else { return .white.opacity(0.4) }
-        return i == now ? .white : i < now ? .white.opacity(0.32) : .white.opacity(0.45)
+        guard store.lyrics?.timed == true else { return Theme.text.opacity(0.85) }
+        guard let now else { return Theme.text.opacity(0.4) }
+        return i == now ? Theme.text : i < now ? Theme.text.opacity(0.32) : Theme.text.opacity(0.45)
     }
 
     private func message(_ text: String, symbol: String?) -> some View {

@@ -10,7 +10,7 @@ struct MadeForYouView: View {
         let mixes = model.library.mixes
         VStack(alignment: .leading, spacing: 22) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Made for You").font(.system(size: 26, weight: .bold))
+                Text("Made for You").pageTitle()
                 Text("New every day from what you play. Discover Weekly changes on Mondays.")
                     .font(.callout).foregroundStyle(Theme.dim)
             }
@@ -18,7 +18,7 @@ struct MadeForYouView: View {
                 Text("Play some music first: mixes appear once Musiplex knows what you like.")
                     .foregroundStyle(Theme.dim)
             } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 190, maximum: 240), spacing: 16)], alignment: .leading, spacing: 16) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: MixSleeve.width + 20, maximum: MixSleeve.width + 80), spacing: 16)], alignment: .leading, spacing: 16) {
                     ForEach(Array(mixes.enumerated()), id: \.element.id) { i, mix in
                         MixCard(mix: mix, index: i) {
                             model.search = ""

@@ -416,7 +416,7 @@ struct NotchFocus: View {
                     TextField("youtube.com or 1.2.3.4", text: $newDomain)
                         .textFieldStyle(.plain).font(.system(size: 12))
                         .padding(.horizontal, 8).padding(.vertical, 5)
-                        .background(Color.white.opacity(badDomain ? 0.18 : 0.08),
+                        .background(Theme.text.opacity(badDomain ? 0.18 : 0.08),
                                     in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                         .onSubmit(add)
                     Button(action: add) { Image(systemName: "plus") }
@@ -515,7 +515,7 @@ struct NotchFocus: View {
             }
         }
         .padding(.horizontal, 8).padding(.vertical, 4)
-        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .background(Theme.text.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 
     private func add() {

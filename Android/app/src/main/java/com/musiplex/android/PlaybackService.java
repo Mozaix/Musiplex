@@ -49,6 +49,9 @@ public class PlaybackService extends Service {
     private WifiManager.WifiLock wifi;
     private final Handler main = new Handler(Looper.getMainLooper());
 
+    /** Nothing is playing. */
+    static boolean quiet() { return instance == null || !now.optBoolean("playing"); }
+
     /** Called by the page (via MainActivity) whenever the song or play state changes. */
     static void update(Context ctx, JSONObject np) {
         now = np;
@@ -102,14 +105,16 @@ public class PlaybackService extends Service {
         instance = this;
         session = new MediaSession(this, "Musiplex");
         session.setCallback(new MediaSession.Callback() {
-            @Override public void onPlay() { MainActivity.remote(PlaybackService.this, "toggle", null); }
-            @Override public void onPause() { MainActivity.remote(PlaybackService.this, "toggle", null); }
+            @Override public void onPlay() { MainActivity.remote(PlaybackService.this, "play", null); }
+            @Override public void onPause() { MainActivity.remote(PlaybackService.this, "pause", null); }
+            /** Google Assistant, while Musiplex is open: "play Daft Punk on Musiplex". */
+            @Override public void onPlayFromSearch(String query, android.os.Bundle extras) { MainActivity.remote(PlaybackService.this, "search", query == null ? "" : query); }
             @Override public void onSkipToNext() { MainActivity.remote(PlaybackService.this, "next", null); }
             @Override public void onSkipToPrevious() { MainActivity.remote(PlaybackService.this, "prev", null); }
             @Override public void onSeekTo(long pos) { MainActivity.remote(PlaybackService.this, "seek", String.valueOf(pos / 1000.0)); }
             @Override public void onStop() { MainActivity.remote(PlaybackService.this, "pause", null); }
         });
-        session.setSessionActivity(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
+        session.setSessionActivity(PendingIntent.getActivity(this, 0, new Intent(this, PlayerActivity.class),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
         session.setActive(true);
     }
@@ -147,7 +152,7 @@ public class PlaybackService extends Service {
         session.setPlaybackState(new PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
                         | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SEEK_TO
-                        | PlaybackState.ACTION_STOP)
+                        | PlaybackState.ACTION_STOP | PlaybackState.ACTION_PLAY_FROM_SEARCH)
                 .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, position,
                         playing ? 1f : 0f, SystemClock.elapsedRealtime())
                 .build());

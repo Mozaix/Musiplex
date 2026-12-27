@@ -1,9 +1,15 @@
+import AppIntents
 import Foundation
 import Observation
 import UIKit
 
 /// Lets background downloads finish while the app is suspended.
 final class PhoneAppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        MusiplexShortcuts.updateAppShortcutParameters()     // Siri learns the phrases again after each install
+        return true
+    }
+
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
                      completionHandler: @escaping () -> Void) {
         BackgroundEvents.handler = completionHandler

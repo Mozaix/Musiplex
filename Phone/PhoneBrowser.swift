@@ -31,8 +31,7 @@ final class PhoneBrowserModel: NSObject, WKNavigationDelegate, WKUIDelegate, WKD
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
-        web.isOpaque = false
-        web.backgroundColor = UIColor(Theme.bg)
+        web.underPageBackgroundColor = UIColor(Theme.bg)      // the page itself stays white unless it says otherwise
         observers = [
             web.observe(\.canGoBack, options: [.initial, .new]) { [weak self] w, _ in
                 MainActor.assumeIsolated { self?.canGoBack = w.canGoBack } },
@@ -47,13 +46,7 @@ final class PhoneBrowserModel: NSObject, WKNavigationDelegate, WKUIDelegate, WKD
                     if let url = w.url { self?.address = url.absoluteString }
                 } },
         ]
-        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "musiplex-adblock-1",
-                                                                encodedContentRuleList: BrowserHome.adRules) { [weak self] list, _ in
-            Task { @MainActor in
-                if let list { self?.web.configuration.userContentController.add(list) }
-            }
-        }
-        goHome()
+        AdBlock.shared.open(web) { [weak self] in self?.goHome() }
     }
 
     func goHome() { go(BrowserHome.url) }
@@ -173,10 +166,32 @@ final class PhoneBrowserModel: NSObject, WKNavigationDelegate, WKUIDelegate, WKD
     /// Links that open a new window open here instead.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
-            webView.load(URLRequest(url: url))
+        if navigationAction.targetFrame == nil, let url = navigationAction.request.url, url.scheme?.hasPrefix("http") == true {
+            if AdBlock.shared.on, navigationAction.navigationType != .linkActivated || AdBlock.isAd(url) { stopped(url) } else { webView.load(URLRequest(url: url)) }
         }
         return nil
+    }
+
+    /// A pop-up the page opened by itself (no link was clicked): it stays shut, and you can still open it.
+    private(set) var popup: URL?
+
+    private func stopped(_ url: URL) {
+        popup = url
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(6))
+            if self.popup == url { self.popup = nil }
+        }
+    }
+
+    func openPopup() {
+        if let popup { web.load(URLRequest(url: popup)) }
+        popup = nil
+    }
+
+    func toggleAds() {
+        AdBlock.shared.on.toggle()
+        AdBlock.shared.apply(to: web)
+        web.reload()
     }
 
     private func showBlocked(_ host: String) {
@@ -202,7 +217,7 @@ struct PhoneBrowserView: View {
             }
         }
         .background(Theme.bg.ignoresSafeArea())
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(Theme.scheme)
         .task { if browser == nil { browser = PhoneBrowserModel() } }
     }
 
@@ -247,6 +262,10 @@ struct PhoneBrowserView: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
+            .overlay(alignment: .top) {
+                if let popup = browser.popup { PopupNote(url: popup) { browser.openPopup() } }
+            }
+            .animation(.spring(duration: 0.3), value: browser.popup)
             .animation(.spring(duration: 0.3), value: browser.blocked)
             .overlay(alignment: .bottom) {
                 if let s = browser.saving {
@@ -277,6 +296,7 @@ struct PhoneBrowserView: View {
                 browser.reloadOrStop()
             }
             toolButton("house", "Home", enabled: true) { browser.goHome() }
+            toolButton(AdBlock.shared.on ? "shield.lefthalf.filled" : "shield.slash", AdBlock.shared.on ? "Ads are blocked. Allow them" : "Ads are allowed. Block them", enabled: true) { browser.toggleAds() }
         }
         .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 4)
         .background(Theme.panel.ignoresSafeArea(edges: .bottom))

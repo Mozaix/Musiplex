@@ -145,7 +145,7 @@ struct ServerGuideView: View {
                     screen
                     Text("Step \(index + 1) of \(steps.count)").font(.caption.weight(.semibold)).foregroundStyle(Theme.accent)
                     Text(step.title).font(.title2.bold())
-                    Text(step.body).font(.body).foregroundStyle(.white.opacity(0.85)).fixedSize(horizontal: false, vertical: true)
+                    Text(step.body).font(.body).foregroundStyle(Theme.text.opacity(0.85)).fixedSize(horizontal: false, vertical: true)
                     if let command = step.command { commandBox(command) }
                     if let link = step.link, let url = URL(string: link) {
                         Link(destination: url) {
@@ -161,7 +161,7 @@ struct ServerGuideView: View {
             }
             controls
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(Theme.text)
         .background(Theme.bg.ignoresSafeArea())
         #if os(macOS)
         .frame(minWidth: 560, idealWidth: 640, minHeight: 680, idealHeight: 760)
@@ -207,7 +207,7 @@ struct ServerGuideView: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 if scene.kind == .browser || scene.kind == .router {
-                    ForEach(0..<3) { _ in Circle().fill(.white.opacity(0.25)).frame(width: 7, height: 7) }
+                    ForEach(0..<3) { _ in Circle().fill(Theme.text.opacity(0.25)).frame(width: 7, height: 7) }
                 }
                 Image(systemName: symbol(scene.kind)).font(.caption2)
                 Text(scene.bar).font(.caption.weight(.semibold)).lineLimit(1)
@@ -215,7 +215,7 @@ struct ServerGuideView: View {
             }
             .foregroundStyle(terminal ? Color.green.opacity(0.9) : Theme.dim)
             .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(.white.opacity(0.06))
+            .background(Theme.text.opacity(0.06))
             VStack(alignment: .leading, spacing: terminal ? 4 : 9) {
                 ForEach(Array(scene.lines.enumerated()), id: \.offset) { i, line in
                     if i < shown || (i == shown && line.style == .cmd && typed > 0) {
@@ -232,7 +232,7 @@ struct ServerGuideView: View {
             .frame(maxWidth: .infinity, minHeight: 190, alignment: .topLeading)
         }
         .background(terminal ? Color.black : Theme.panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.12)))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.text.opacity(0.12)))
         .shadow(color: Theme.accent.opacity(0.18), radius: 18, y: 6)
         .animation(.easeOut(duration: 0.25), value: shown)
         .accessibilityElement(children: .combine)
@@ -279,7 +279,7 @@ struct ServerGuideView: View {
             Text(line.text).font(terminal ? mono : .callout).foregroundStyle(.white.opacity(0.5))
         case .hl:
             Text(line.text).font(terminal ? mono.weight(.semibold) : .callout.weight(.semibold))
-                .foregroundStyle(terminal ? Color.yellow : .white)
+                .foregroundStyle(terminal ? Color.yellow : Theme.text)
                 .padding(.horizontal, terminal ? 0 : 8).padding(.vertical, terminal ? 0 : 6)
                 .background(terminal ? Color.clear : Theme.accent.opacity(0.28), in: RoundedRectangle(cornerRadius: 8))
                 .overlay(terminal ? nil : RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.accent))
@@ -291,10 +291,10 @@ struct ServerGuideView: View {
                 .background(Theme.accent, in: Capsule())
                 .scaleEffect(tapping && pointing ? 0.94 : 1)
         case .field:
-            Text(line.text).font(.callout).foregroundStyle(.white.opacity(0.75))
+            Text(line.text).font(.callout).foregroundStyle(Theme.text.opacity(0.75))
                 .frame(maxWidth: 320, alignment: .leading)
                 .padding(.horizontal, 10).padding(.vertical, 7)
-                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                .background(Theme.text.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
         case .big:
             Text(line.text).font(.title.bold())
         }
@@ -327,7 +327,7 @@ struct ServerGuideView: View {
             ForEach(steps.indices, id: \.self) { i in
                 GeometryReader { g in
                     ZStack(alignment: .leading) {
-                        Capsule().fill(.white.opacity(0.15))
+                        Capsule().fill(Theme.text.opacity(0.15))
                         Capsule().fill(Theme.gradient)
                             .frame(width: g.size.width * (i < index ? 1 : i > index ? 0 : progress))
                     }

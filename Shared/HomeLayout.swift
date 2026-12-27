@@ -144,12 +144,12 @@ struct HomeLayoutEditor: View {
     /// Home in miniature.
     private var preview: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Capsule().fill(.white.opacity(0.5)).frame(width: 54, height: 5).padding(.bottom, 2)
+            Capsule().fill(Theme.text.opacity(0.5)).frame(width: 54, height: 5).padding(.bottom, 2)
             ForEach(layout.shown) { part in
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
                     .fill(Theme.accent.opacity(0.28))
                     .frame(height: part.weight)
-                    .overlay { Image(systemName: part.symbol).font(.system(size: 9, weight: .bold)).foregroundStyle(.white.opacity(0.85)) }
+                    .overlay { Image(systemName: part.symbol).font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.text.opacity(0.85)) }
                     .transition(.opacity.combined(with: .scale(scale: 0.9)))
             }
             if layout.shown.isEmpty {
@@ -160,7 +160,7 @@ struct HomeLayoutEditor: View {
         .padding(10)
         .frame(height: 220, alignment: .top)
         .background(Theme.bg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.14)) }
+        .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.text.opacity(0.14)) }
         .clipped()
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: layout)
         .accessibilityHidden(true)

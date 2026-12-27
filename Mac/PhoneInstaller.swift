@@ -296,6 +296,7 @@ private enum Tools {
 /// Settings › iPhone App.
 struct PhoneAppCard: View {
     @State private var phone = PhoneInstaller.shared
+    @State private var guide = false
 
     var body: some View {
         SettingsCard(title: "iPhone App", symbol: "iphone.gen3") {
@@ -315,6 +316,9 @@ struct PhoneAppCard: View {
                     }
                 }
                 PhoneInstallProgress()
+                Button { guide = true } label: { Label("First time? Show me how", systemImage: "list.number") }
+                    .buttonStyle(.link).tint(Theme.accent)
+                    .sheet(isPresented: $guide) { PhoneInstallGuide { guide = false } }
                 Toggle("Refresh by itself in the last two days, when the iPhone is near and not playing", isOn: $phone.automatic)
                     .toggleStyle(.switch)
                 Text("Apps you put on an iPhone with a free Apple account stop opening after 7 days. This renews Musiplex and updates it to this Mac's version. Your downloads and sign-in stay; Musiplex on the iPhone closes for a moment. It uses Xcode and the Apple account you signed in to there.")
@@ -322,6 +326,57 @@ struct PhoneAppCard: View {
             }
         }
         .task { await phone.look() }
+    }
+}
+
+/// How to put Musiplex on an iPhone from this Mac, from nothing: six steps once, then one button.
+struct PhoneInstallGuide: View {
+    let close: () -> Void
+    private struct Step { let title: String, text: String; var button: String? = nil; var url: String? = nil }
+    private let steps = [
+        Step(title: "Get Xcode", text: "Apple's free app that builds apps for iPhone. It's a big download, so give it time. Open it once, accept Apple's terms and let it install iOS when it asks (or later: Xcode › Settings › Components).",
+             button: "Open the App Store", url: "macappstore://apps.apple.com/app/id497799835"),
+        Step(title: "Sign in to Xcode", text: "Xcode › Settings › Accounts › + › Apple ID. Your normal Apple account is fine and it's free. It doesn't have to be the one on the iPhone."),
+        Step(title: "Connect the iPhone", text: "Plug it into this Mac with a cable, unlock it, and tap Trust when it asks. You need the cable only this once: after that the same Wi‑Fi is enough."),
+        Step(title: "Turn on Developer Mode", text: "On the iPhone: Settings › Privacy & Security › Developer Mode, at the very bottom. It restarts and asks once more. (Not in the list? Open Xcode with the iPhone plugged in, then look again.)"),
+        Step(title: "Press Install on iPhone", text: "Back here, in Settings › iPhone App. Keep the iPhone unlocked. The first time takes a few minutes, because this Mac builds the app."),
+        Step(title: "Trust yourself", text: "If the iPhone says Untrusted Developer: Settings › General › VPN & Device Management › your Apple account › Trust. Then open Musiplex."),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Musiplex on your iPhone").font(.title2.bold())
+                        Text("Six steps the first time. After that it's one button.").foregroundStyle(Theme.dim)
+                    }
+                    ForEach(Array(steps.enumerated()), id: \.offset) { i, step in
+                        HStack(alignment: .top, spacing: 14) {
+                            Text("\(i + 1)").font(.headline.monospacedDigit()).foregroundStyle(Theme.ink)
+                                .frame(width: 28, height: 28).background(Theme.accent, in: Circle())
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(step.title).font(.headline)
+                                Text(step.text).font(.callout).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+                                if let button = step.button, let url = step.url.flatMap(URL.init) { Link(button, destination: url).font(.callout.weight(.semibold)).tint(Theme.accent) }
+                            }
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("Good to know", systemImage: "info.circle").font(.headline)
+                        Text("With a free Apple account the app works for 7 days. Press Refresh before then, or leave “Refresh by itself” on: this Mac renews it when the iPhone is near. An iPhone can have three such apps at a time. Everyone who wants Musiplex on their iPhone does this with their own Mac, or brings the iPhone to yours. On Android it's just one file to tap.")
+                            .font(.callout).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .padding(24)
+            }
+            HStack { Spacer(); Button("Done", action: close).buttonStyle(PillButton(filled: true)).keyboardShortcut(.defaultAction) }
+                .padding(.horizontal, 24).padding(.vertical, 14)
+        }
+        .frame(width: 600, height: 640)
+        .foregroundStyle(Theme.text).background(Theme.bg).preferredColorScheme(Theme.scheme)
     }
 }
 

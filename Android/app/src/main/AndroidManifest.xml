@@ -44,14 +44,15 @@
         android:theme="@android:style/Theme.Material.NoActionBar">
 
         <activity
-            android:name=".MainActivity"
+            android:name=".PlayerActivity"
             android:exported="true"
             android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
             android:windowSoftInputMode="adjustResize">
+            <!-- Google Assistant: "Hey Google, play Daft Punk on Musiplex" -->
             <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
+                <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
             <!-- Share a song to Musiplex: it goes to Floaters. -->
             <intent-filter>
@@ -67,9 +68,49 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="musiplex" android:host="signin" />
             </intent-filter>
-            <!-- Long-press the app icon: Play Something / Continue -->
-            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- The three logos: the icon on the home screen is one of these (see PlayerActivity). Long-press it: Play Something / Continue.
+             The first keeps the name the app's screen had until 4.2, so icons already on home screens stay. -->
+        <activity-alias
+            android:name=".MainActivity"
+            android:targetActivity=".PlayerActivity"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias
+            android:name=".LogoBars"
+            android:targetActivity=".PlayerActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_bars"
+            android:roundIcon="@mipmap/ic_bars">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias
+            android:name=".LogoPulse"
+            android:targetActivity=".PlayerActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_pulse"
+            android:roundIcon="@mipmap/ic_pulse">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
 
         <activity
             android:name=".BrowserActivity"

@@ -25,7 +25,7 @@ struct MiniPlayerView: View {
                 VStack(spacing: 3) {
                     Text(track?.title ?? "Nothing playing").font(.system(size: 16, weight: .bold)).lineLimit(1)
                     Text(track?.artist ?? "Pick a song in Musiplex").font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.75)).lineLimit(1)
+                        .foregroundStyle(Theme.text.opacity(0.75)).lineLimit(1)
                 }
                 .frame(maxWidth: .infinity)
 
@@ -39,8 +39,8 @@ struct MiniPlayerView: View {
                     Spacer()
                     Button { model.send("toggle") } label: {
                         Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 20, weight: .bold)).foregroundStyle(.black)
-                            .frame(width: 50, height: 50).background(Theme.accent, in: Circle())
+                            .font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.playInk)
+                            .frame(width: 50, height: 50).background(Theme.play, in: Theme.round(50))
                     }
                     .buttonStyle(.plain)
                     Spacer()
@@ -70,7 +70,7 @@ struct MiniPlayerView: View {
             }
         }
         .frame(height: 520)
-        .foregroundStyle(.white)
+        .foregroundStyle(Theme.text)
         .background(GlowView(id: model.onlineHere ? model.online.live.localArtID : state.currentID))
         .background(FloatingWindow())
     }
@@ -78,9 +78,9 @@ struct MiniPlayerView: View {
     private func small(_ name: String, active: Bool, help: String = "", action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: name).font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(active ? .white : .white.opacity(0.6))
+                .foregroundStyle(active ? Theme.text : Theme.text.opacity(0.6))
                 .frame(width: 32, height: 32)
-                .background(active ? Color.white.opacity(0.18) : .clear, in: Circle())
+                .background(active ? Theme.text.opacity(0.18) : .clear, in: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)

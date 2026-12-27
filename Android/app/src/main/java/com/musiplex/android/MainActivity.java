@@ -81,7 +81,7 @@ public class MainActivity extends Activity {
         if (current != null) {
             current.js(call);
         } else {
-            Intent i = new Intent(ctx, MainActivity.class).putExtra("action", action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            Intent i = new Intent(ctx, PlayerActivity.class).putExtra("action", action).putExtra("value", value).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             try { ctx.startActivity(i); } catch (Exception ignored) {}
         }
     }
@@ -105,10 +105,10 @@ public class MainActivity extends Activity {
         super.onCreate(saved);
         current = this;
         floaters = new Floaters(this);
-        getWindow().setStatusBarColor(Color.parseColor("#1f1611"));
-        getWindow().setNavigationBarColor(Color.parseColor("#1f1611"));
+        android.content.SharedPreferences was = getSharedPreferences("look", MODE_PRIVATE);
+        bars(was.getInt("bg", Color.parseColor("#16202b")), was.getBoolean("light", false));
         web = new WebView(this);
-        web.setBackgroundColor(Color.parseColor("#1f1611"));
+        web.setBackgroundColor(was.getInt("bg", Color.parseColor("#16202b")));
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -161,6 +161,22 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
         }
+    }
+
+    /** The phone's own bars take the look's color; on a bright one their symbols are dark. */
+    private void bars(int bg, boolean light) {
+        getWindow().setStatusBarColor(bg);
+        getWindow().setNavigationBarColor(bg);
+        android.view.View v = getWindow().getDecorView();
+        int dark = android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        v.setSystemUiVisibility(light ? v.getSystemUiVisibility() | dark : v.getSystemUiVisibility() & ~dark);
+    }
+
+    /** The phone went dark or bright: the Daylight look follows. */
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration c) {
+        super.onConfigurationChanged(c);
+        js("window.onDay && window.onDay()");
     }
 
     @Override
@@ -247,6 +263,13 @@ public class MainActivity extends Activity {
             js("window.googleBack && window.googleBack(" + quoted(back.getQueryParameter("code")) + "," + quoted(back.getQueryParameter("error"))
                     + "," + (back.getQueryParameter("linked") != null) + ")");
             intent.setData(null);
+            return;
+        }
+        if (intent != null && android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH.equals(intent.getAction())) {
+            // Google Assistant: "play … on Musiplex" (4.3). Nothing named means just play.
+            String q = intent.getStringExtra(android.app.SearchManager.QUERY);
+            js("window.remote && window.remote(\"search\"," + JSONObject.quote(q == null ? "" : q) + ")");
+            intent.setAction(null);
             return;
         }
         String action = intent == null ? null : intent.getStringExtra("action");
@@ -389,6 +412,25 @@ public class MainActivity extends Activity {
     // ---- what the page can call
 
     private class Bridge {
+        /** Whether the phone is in its bright mode (the page can't tell by itself in here). */
+        @JavascriptInterface
+        public boolean isDay() {
+            return (getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK) != android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        }
+
+        /** The look that was picked (4.3): its page color and accent, whether it's a bright one, and the logo. */
+        @JavascriptInterface
+        public void look(String bg, String accent, boolean light, String logo) {
+            main.post(() -> {
+                try {
+                    int b = Color.parseColor(bg.length() == 4 ? "#" + bg.charAt(1) + bg.charAt(1) + bg.charAt(2) + bg.charAt(2) + bg.charAt(3) + bg.charAt(3) : bg);
+                    getSharedPreferences("look", MODE_PRIVATE).edit().putInt("bg", b).putInt("accent", Color.parseColor(accent)).putBoolean("light", light).putString("logo", logo).apply();
+                    bars(b, light);
+                    web.setBackgroundColor(b);
+                } catch (Exception ignored) {}
+            });
+        }
+
         /** Plain GET (the song list), answered with window.onFetched(id, status, text). */
         @JavascriptInterface
         public void get(final String id, final String url) {
@@ -416,7 +458,7 @@ public class MainActivity extends Activity {
             try {
                 android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
                 return info.versionName + " (" + info.versionCode + ")";
-            } catch (Exception e) { return "4.2"; }
+            } catch (Exception e) { return "4.3"; }
         }
 
         @JavascriptInterface

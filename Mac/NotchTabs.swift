@@ -636,7 +636,7 @@ struct CrossfadePicker: View {
                         .font(.system(size: 10, weight: .semibold))
                         .padding(.horizontal, 7).padding(.vertical, 4)
                         .background(on ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color.white.opacity(0.1)), in: Capsule())
-                        .foregroundStyle(on ? .black : .white)
+                        .foregroundStyle(on ? Theme.ink : .white)
                 }
                 .buttonStyle(.plain)
             }

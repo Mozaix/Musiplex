@@ -19,6 +19,10 @@ struct SettingsView: View {
             .frame(maxWidth: 760)
             SettingsCard(title: "Server", symbol: "antenna.radiowaves.left.and.right") { DevicesCard() }
             PhoneAppCard()
+            SettingsCard(title: "Look & Logo", symbol: "paintpalette.fill") {
+                LookPicker()
+                Text("The logo shows inside Musiplex, and in the Dock while Musiplex is open.").font(.caption).foregroundStyle(Theme.dim)
+            }
             SettingsCard(title: "Home Page", symbol: "rectangle.3.group") { HomeLayoutEditor() }
             FocusCard()
             PlaybackCard()
@@ -122,10 +126,10 @@ struct VersionHistoryCard: View {
                                 if open.contains(version.number) { open.remove(version.number) } else { open.insert(version.number) }
                             }
                         }
-                        if version.number != shown.last?.number { Divider().overlay(Color.white.opacity(0.06)) }
+                        if version.number != shown.last?.number { Divider().overlay(Theme.text.opacity(0.06)) }
                     }
                     if history.count > 5 {
-                        Divider().overlay(Color.white.opacity(0.06))
+                        Divider().overlay(Theme.text.opacity(0.06))
                         Button {
                             withAnimation(.easeInOut(duration: 0.2)) { showAll.toggle() }
                         } label: {
@@ -229,7 +233,7 @@ private struct ChangeDetail: View {
                 HStack(spacing: 6) {
                     Text(change.kind == .removed || change.kind == .deleted ? "−" : "+")
                         .font(.caption.weight(.bold).monospaced()).foregroundStyle(color).frame(width: 14)
-                    Text(song).font(.caption).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+                    Text(song).font(.caption).foregroundStyle(Theme.text.opacity(0.85)).lineLimit(1)
                 }
             }
             if change.songs.count > 60 {
@@ -294,7 +298,7 @@ struct RemoteAccessCard: View {
                 Toggle("Keep this Mac awake while Musiplex is open", isOn: $remote.keepAwake)
                 Text("Closing the lid of a MacBook still puts it to sleep unless it's plugged in with an external display. To serve music with the lid closed, run “sudo pmset -a disablesleep 1” in Terminal once (undo with 0).")
                     .font(.caption).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
-                Divider().overlay(Color.white.opacity(0.06))
+                Divider().overlay(Theme.text.opacity(0.06))
                 HStack {
                     Text("Pairing PIN").foregroundStyle(Theme.dim)
                     Spacer()
@@ -968,7 +972,7 @@ struct FocusCard: View {
                     item(Image(systemName: FocusMode.isIP(d) ? "number" : "globe"), d) { focus.removeDomain(d) }
                 }
 
-                Divider().overlay(Color.white.opacity(0.06))
+                Divider().overlay(Theme.text.opacity(0.06))
                 HStack {
                     Text("Apps").font(.subheadline.weight(.semibold))
                     Spacer()
@@ -983,7 +987,7 @@ struct FocusCard: View {
                     }
                 }
 
-                Divider().overlay(Color.white.opacity(0.06))
+                Divider().overlay(Theme.text.opacity(0.06))
                 HStack {
                     Text(focus.helperInstalled
                          ? "Website blocker installed. It also keeps blocked apps closed if Musiplex quits."

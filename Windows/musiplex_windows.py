@@ -450,9 +450,86 @@ AD_HOSTS = (
     "pushwoosh.com", "a-ads.com", "coinzilla.com", "bidvertiser.com", "adcash.com")
 
 
-def blocked(host: str) -> bool:
-    host = (host or "").lower()
-    return any(host == d or host.endswith("." + d) for d in AD_HOSTS)
+class AdList:
+    """The browser's ad blocker (4.3), like the Mac's: EasyList, the list most ad blockers use. This PC gets it
+    itself, once a week, and keeps two things from it: the addresses of advertisers, and the names of ad boxes to
+    hide. Until it's there, the short list above does it."""
+
+    URL = "https://easylist.to/easylist/easylist.txt"
+
+    def __init__(self):
+        self.hosts, self.free, self.hide = set(AD_HOSTS), set(), ""
+        self.started = False
+
+    def start(self):
+        if not self.started:
+            self.started = True
+            threading.Thread(target=self._load, daemon=True).start()
+
+    def _load(self):
+        file = APPDATA / "easylist.txt"
+        try:
+            old = time.time() - file.stat().st_mtime > 7 * 86400
+            self.read(file.read_text("utf-8", "ignore"))
+        except OSError:
+            old = True
+        if not old:
+            return
+        try:
+            with urllib.request.urlopen(urllib.request.Request(self.URL, headers={"User-Agent": "Mozilla/5.0"}), timeout=30) as r:
+                text = r.read().decode("utf-8", "ignore")
+            if self.read(text):
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(text, "utf-8")
+        except Exception:
+            self.started = False        # no internet: next time the browser opens
+
+    @staticmethod
+    def host(rule: str) -> str | None:
+        """"ads.example.com^$third-party" -> the host; None for rules about part of a site, or only some of it."""
+        host, cut, rest = rule.partition("^")
+        if not cut or rest not in ("", "$third-party", "$popup", "$third-party,popup", "$popup,third-party", "$all"):
+            return None
+        return host if "." in host and all(c in "abcdefghijklmnopqrstuvwxyz0123456789.-" for c in host) else None
+
+    def read(self, text: str) -> bool:
+        lines = text.splitlines()
+        # Boxes that must stay on some sites are left alone everywhere: this blocker doesn't know one site from another.
+        shown = {line.split("#@#", 1)[1] for line in lines if "#@#" in line}
+        hosts, free, css = set(AD_HOSTS), set(), []
+        for line in lines:
+            if line.startswith("##"):
+                s = line[2:]
+                if s not in shown and ":-abp" not in s and "{" not in s and not s.startswith("+js"):
+                    css.append(s + "{display:none!important}")
+            elif line.startswith("||"):
+                hosts.add(self.host(line[2:]))
+            elif line.startswith("@@||"):
+                free.add(self.host(line[4:]))
+        hosts.discard(None)
+        free.discard(None)
+        if len(hosts) < 1000:
+            return False
+        self.hosts, self.free = hosts, free
+        self.hide = ("(function(){if(window.__mpx)return;window.__mpx=1;var s=document.createElement('style');s.textContent="
+                     + json.dumps("\n".join(css)) + ";(document.head||document.documentElement).appendChild(s)})()")
+        return True
+
+    def blocks(self, host: str, page: str = "") -> bool:
+        """Whether this address belongs to an advertiser; `page` is the site you're on (its own parts are never blocked)."""
+        host, page = (host or "").lower(), (page or "").lower().removeprefix("www.")
+        if not host or page and (host == page or host.endswith("." + page) or page.endswith("." + host)):
+            return False
+        while "." in host:
+            if host in self.free:
+                return False
+            if host in self.hosts:
+                return True
+            host = host.partition(".")[2]
+        return False
+
+
+ad_list = AdList()
 
 
 class Browser:
@@ -489,6 +566,8 @@ class Browser:
             return
         p = prefs_raw()
         ads_on = p.get("adblock", True)
+        ad_list.start()
+        self.blocking, self.site = ads_on, ""
         dark, panel, text = Color.FromArgb(18, 18, 24), Color.FromArgb(28, 28, 34), Color.FromArgb(240, 240, 245)
         form = Form()
         form.Text = "Musiplex Browser"
@@ -512,7 +591,7 @@ class Browser:
         bar.Controls.Add(address)
         ads = button("Ads blocked" if ads_on else "Ads allowed", 0, 104)
         floaters = button("Floaters", 0, 82)
-        status = Label(); status.ForeColor = Color.FromArgb(163, 138, 255); status.AutoSize = False
+        status = Label(); status.ForeColor = Color.FromArgb(166, 227, 255); status.AutoSize = False
         status.Size = Size(220, 30); status.TextAlign = ContentAlignment.MiddleLeft
         status.Font = Font("Segoe UI", 9, FontStyle.Bold)
         bar.Controls.Add(status)
@@ -547,9 +626,33 @@ class Browser:
                 core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All)
 
                 def request(s, ev):
-                    if prefs_raw().get("adblock", True) and blocked(Uri(ev.Request.Uri).Host):
+                    if self.blocking and ad_list.blocks(Uri(ev.Request.Uri).Host, self.site):
                         ev.Response = core.Environment.CreateWebResourceResponse(None, 403, "Blocked", "")
                 core.WebResourceRequested += request
+            except Exception:
+                pass
+
+            def starting(s, ev):
+                try:
+                    self.site = Uri(ev.Uri).Host
+                except Exception:
+                    self.site = ""
+
+            def content(s, ev):
+                if self.blocking and ad_list.hide:
+                    core.ExecuteScriptAsync(ad_list.hide)
+
+            def new_window(s, ev):
+                """A link you clicked opens here; a window the page opens by itself doesn't."""
+                ev.Handled = True
+                if self.blocking and (not ev.IsUserInitiated or ad_list.blocks(Uri(ev.Uri).Host, self.site)):
+                    status.Text = "Pop-up blocked"
+                elif ev.Uri.startswith(("http://", "https://")):
+                    core.Navigate(ev.Uri)
+            try:
+                core.NavigationStarting += starting
+                core.DOMContentLoaded += content
+                core.NewWindowRequested += new_window
             except Exception:
                 pass
 
@@ -592,6 +695,7 @@ class Browser:
         def toggle_ads(s, e):
             on = not prefs_raw().get("adblock", True)
             save_pref_raw("adblock", on)
+            self.blocking = on
             ads.Text = "Ads blocked" if on else "Ads allowed"
             if view.CoreWebView2:
                 view.CoreWebView2.Reload()
@@ -731,7 +835,7 @@ def main():
     api = Api()
     srv.ui_hook = lambda what: api.toggle_mini() if what == "mini" else api.show_main()
     main_win = webview.create_window("Musiplex", URL + "app", width=1180, height=760, min_size=(420, 520),
-                                     hidden=background, background_color="#1f1611", js_api=api)
+                                     hidden=background, background_color="#16202b", js_api=api)
     windows["main"] = main_win
 
     def closing():

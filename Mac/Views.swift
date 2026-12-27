@@ -5,13 +5,14 @@ struct RootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Sidebar()
+            if Theme.topTabs { TopTabs() }
+            HStack(spacing: Theme.floats ? 8 : 0) {
+                if !Theme.topTabs { Sidebar() }
                 MainView()
                 if model.showQueue { QueuePanel() }
             }
-            .padding(.horizontal, 5)
-            .padding(.top, 5)
+            .padding(.horizontal, Theme.floats ? 5 : 0)
+            .padding(.top, Theme.floats ? 5 : 0)
             PlayerBar()
         }
         .foregroundStyle(Theme.text)
@@ -35,9 +36,9 @@ struct RootView: View {
         .sheet(item: Binding(get: { model.serverGuide }, set: { model.serverGuide = $0 })) { kind in
             ServerGuideView(kind: kind) { model.serverGuide = nil }
         }
-        .sheet(isPresented: Binding(get: { model.showWalkthrough }, set: { model.showWalkthrough = $0; if !$0 { Walkthrough.markSeen() } })) {
+        .sheet(isPresented: Binding(get: { model.showWalkthrough }, set: { model.showWalkthrough = $0; if !$0 { Walkthrough.markSeen(); Looks.shared.done() } })) {
             WalkthroughView(pages: Walkthrough.shown(Walkthrough.pages)) { model.showWalkthrough = false }
-                .frame(width: 640, height: 560)
+                .frame(width: 660, height: 620)
         }
         .overlay(alignment: .bottom) {
             if let toast = model.toast {
@@ -197,7 +198,7 @@ struct Sidebar: View {
                                 .frame(maxWidth: .infinity, alignment: collapsed ? .center : .leading)
                                 .help(list.name)
                                 .padding(.horizontal, collapsed ? 0 : 8).padding(.vertical, 4)
-                                .foregroundStyle(selected ? .white : Theme.dim)
+                                .foregroundStyle(selected ? Theme.text : Theme.dim)
                                 .background(selected ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                                 .contentShape(Rectangle())
                             }
@@ -240,7 +241,7 @@ struct Sidebar: View {
         }
         .padding(collapsed ? 6 : 10)
         .frame(width: collapsed ? 68 : CGFloat(width))
-        .glass(17)
+        .side(.trailing, 17)
         // Drag the edge to make it any width; drag it far left to fold it down to icons.
         .overlay(alignment: .trailing) {
             Color.clear.frame(width: 8).contentShape(Rectangle())
@@ -277,8 +278,8 @@ struct Sidebar: View {
             .frame(maxWidth: .infinity, alignment: collapsed ? .center : .leading)
             .help(title)
             .padding(.horizontal, 10).padding(.vertical, 8)
-            .foregroundStyle(selected ? .white : Theme.dim)
-            .background(selected ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .foregroundStyle(selected ? Theme.text : Theme.dim)
+            .background(selected ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: min(11, Theme.style.corner), style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -293,7 +294,7 @@ struct Sidebar: View {
             tap()
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: icon).font(.system(size: 12, weight: .bold)).foregroundStyle(.black)
+                Image(systemName: icon).font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.ink)
                     .frame(width: collapsed ? 34 : 26, height: collapsed ? 34 : 26)
                     .background(Theme.accent, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 if !collapsed {
@@ -307,7 +308,7 @@ struct Sidebar: View {
             .frame(maxWidth: .infinity, alignment: collapsed ? .center : .leading)
             .help(title)
             .padding(.horizontal, collapsed ? 0 : 8).padding(.vertical, 4)
-            .foregroundStyle(selected ? .white : Theme.dim)
+            .foregroundStyle(selected ? Theme.text : Theme.dim)
             .background(selected ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .contentShape(Rectangle())
         }
@@ -335,6 +336,76 @@ struct Sidebar: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Daylight and Poster: the sidebar's pages as tabs along the top, with your playlists and the rest in menus.
+struct TopTabs: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+    @AppStorage(ServerLinks.key) private var serverLinks = true
+
+    var body: some View {
+        let library = model.library
+        HStack(spacing: 4) {
+            LogoMark(size: 26).padding(.trailing, 8)
+            tab("Home", .home); tab("Songs", .songs); tab("Albums", .albums); tab("Artists", .artists)
+            menu("For You") {
+                Button("Surprise", systemImage: "sparkles") { go(.playlist("auto-surprise")); model.startSurprise() }
+                Button("Guess", systemImage: "wand.and.stars") { go(.playlist("auto-guess")) }
+                Button("Made for You", systemImage: "square.grid.2x2.fill") { go(.playlist("auto-made")) }
+                Button(Wrapped.isOpen() ? "Wrapped \(String(Wrapped.year()))" : "Your Stats", systemImage: "chart.bar.fill") { go(.playlist("auto-stats")) }
+            }
+            menu("Playlists") {
+                Button("New Playlist…", systemImage: "plus") { model.newPlaylist() }
+                Divider()
+                ForEach(library.playlists) { list in Button(list.name) { go(.playlist(list.id)) } }
+            }
+            Spacer(minLength: 12)
+            icon("slider.vertical.3", "Sound") { go(.sound) }
+            icon("safari", "Open the browser") { openWindow(id: "browser") }
+            icon("gearshape.fill", "Settings") { go(.settings) }
+            Menu {
+                Button(model.online.account.map { "Musiplex Online · \($0.user)" } ?? "Musiplex Online", systemImage: "cloud.fill") { go(.settings) }
+                if ServerLinks.visible(on: serverLinks, owner: model.online.account?.owner == true) {
+                    ForEach(ServerKind.allCases) { kind in Button(kind.title) { model.settingsFocus = "server"; go(.settings) } }
+                }
+                Divider()
+                if !library.appleMusicConnected { Button("Connect Apple Music", systemImage: "applelogo") { model.connectAppleMusic() } }
+                Button("Import Files or Folder…", systemImage: "plus") { model.importPanel() }
+                ForEach(library.sources, id: \.self) { source in
+                    Menu((source as NSString).lastPathComponent) {
+                        Button("Show in Finder") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: source) }
+                        Button("Remove from Library") { library.remove(source: source) }
+                    }
+                }
+            } label: { Image(systemName: "ellipsis").frame(width: 30, height: 30) }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Servers, imports and folders")
+        }
+        .padding(.leading, 88).padding(.trailing, 16).frame(height: 52)
+        .side(.bottom, 0)
+    }
+
+    private func go(_ route: Route) { model.search = ""; model.route = route }
+
+    private func tab(_ title: String, _ route: Route) -> some View {
+        let on = model.route == route && model.search.isEmpty
+        return Button { go(route) } label: {
+            Text(title).fontWeight(on ? .bold : .semibold).foregroundStyle(on ? Theme.accent : Theme.dim)
+                .padding(.horizontal, 11).padding(.vertical, 8).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func menu(_ title: String, @ViewBuilder _ items: () -> some View) -> some View {
+        Menu(content: items) { Text(title).fontWeight(.semibold) }
+            .menuStyle(.borderlessButton).fixedSize().tint(Theme.dim).padding(.horizontal, 8)
+    }
+
+    private func icon(_ name: String, _ help: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) { Image(systemName: name).frame(width: 30, height: 30).contentShape(Rectangle()) }
+            .buttonStyle(.plain).foregroundStyle(Theme.dim).help(help).accessibilityLabel(help)
     }
 }
 
@@ -486,7 +557,7 @@ struct MainView: View {
         let library = model.library
         if !model.search.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Results").font(.system(size: 26, weight: .bold))
+                Text("Results").pageTitle()
                 if model.searchResults.isEmpty {
                     Text("Nothing matches “\(model.search)”.").foregroundStyle(Theme.dim)
                 } else {
@@ -500,7 +571,7 @@ struct MainView: View {
             case .songs:
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(alignment: .firstTextBaseline) {
-                        Text("Songs").font(.system(size: 26, weight: .bold))
+                        Text("Songs").pageTitle()
                         Text("\(library.tracks.count)").font(.title3).foregroundStyle(Theme.dim)
                         Spacer()
                         SortFilterMenu(sort: $songSort, genre: $songGenre,
@@ -508,17 +579,17 @@ struct MainView: View {
                         DuplicateButtons()
                     }
                     if library.tracks.isEmpty { EmptyLibrary() } else {
-                        TrackList(tracks: SongSort.list(library.tracks, sort: songSort, genre: songGenre, model.recommender))
+                        TrackList(tracks: SongSort.list(library.tracks, sort: songSort, genre: songGenre, model.recommender), sort: $songSort)
                     }
                 }
             case .albums:
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("Albums").font(.system(size: 26, weight: .bold))
+                    Text("Albums").pageTitle()
                     if library.albums.isEmpty { EmptyLibrary() } else { AlbumGrid(albums: library.albums) }
                 }
             case .artists:
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("Artists").font(.system(size: 26, weight: .bold))
+                    Text("Artists").pageTitle()
                     if library.artists.isEmpty { EmptyLibrary() } else { ArtistGrid(artists: library.artists) }
                 }
             case .album(let id):
@@ -578,8 +649,15 @@ struct HomeView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 26) {
+            if Theme.look == .poster {
+                let track = model.shownTrack
+                PosterHero(title: track?.title ?? greeting, line: track?.artist ?? "Pick a song to start",
+                           artID: model.onlineHere ? model.online.live.localArtID : track?.id, playing: model.shownState.isPlaying,
+                           toggle: { model.send("toggle") }, next: { model.send("next") })
+                    .padding(.top, 6)
+            }
             HStack {
-                Text(greeting).font(.system(size: 30, weight: .bold))
+                if Theme.look != .poster { Text(greeting).pageTitle(30) }
                 Spacer()
                 Button { editing = true } label: { Label("Edit Home", systemImage: "rectangle.3.group") }
                     .buttonStyle(.borderless).foregroundStyle(Theme.dim).help("Choose what Home shows and in which order")
@@ -606,7 +684,7 @@ struct HomeView: View {
         case .mixes:
             if !library.mixes.isEmpty {
                 section("Made for You") {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 240), spacing: 16)], alignment: .leading, spacing: 24) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: MixSleeve.width + 10, maximum: MixSleeve.width + 80), spacing: 16)], alignment: .leading, spacing: 24) {
                         ForEach(Array(library.mixes.enumerated()), id: \.element.id) { i, mix in
                             MixCard(mix: mix, index: i) { model.route = .playlist(mix.id) } play: {
                                 if let list = library.forYou.first(where: { $0.id == mix.id }) { model.play(list.tracks) }
@@ -644,7 +722,7 @@ struct HomeView: View {
 
     private func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(title).font(.title2.bold())
+            Text(title).sectionTitle(20)
             content()
         }
     }
@@ -756,8 +834,8 @@ struct PillButton: ButtonStyle {
         configuration.label
             .font(.callout.weight(.semibold))
             .padding(.horizontal, 20).padding(.vertical, 10)
-            .foregroundStyle(filled ? .black : .white)
-            .background(filled ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.raised), in: Capsule())
+            .foregroundStyle(filled ? Theme.ink : Theme.text)
+            .background(filled ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.raised), in: Theme.pill)
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
     }
 }
@@ -777,7 +855,7 @@ struct QuickTile: View {
             }
         }
         .background(hover ? Theme.raised : .clear)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Theme.corner(12), style: .continuous))
         .glass(12)
         .contentShape(Rectangle())
         .onHover { hover = $0 }
@@ -794,10 +872,10 @@ struct PlayCircle: View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: size * 0.4, weight: .bold))
-                .foregroundStyle(.black)
+                .foregroundStyle(Theme.playInk)
                 .frame(width: size, height: size)
-                .background(Theme.accent, in: Circle())
-                .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
+                .background(Theme.play, in: Theme.round(size))
+                .shadow(color: .black.opacity(0.28), radius: 6, y: 3)
         }
         .buttonStyle(.plain)
     }
@@ -846,8 +924,8 @@ struct Card: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ArtworkView(id: artID, radius: round ? 400 : 4)
-                .shadow(color: .black.opacity(0.4), radius: 7, y: 5)
+            ArtworkView(id: artID, radius: round ? 400 : Theme.cover)
+                .coverShadow()
                 .overlay(alignment: .bottomTrailing) {
                     PlayCircle(size: 44, action: play)
                         .padding(8)
@@ -880,12 +958,12 @@ struct CollectionView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             HStack(alignment: .bottom, spacing: 22) {
-                ArtworkView(id: artID, radius: round ? 400 : 5)
+                ArtworkView(id: artID, radius: round ? 400 : Theme.cover)
                     .frame(width: 200, height: 200)
                     .shadow(color: .black.opacity(0.5), radius: 20, y: 10)
                 VStack(alignment: .leading, spacing: 8) {
                     Text(kind).font(.caption.weight(.semibold))
-                    Text(title).font(.system(size: 46, weight: .heavy)).lineLimit(2).minimumScaleFactor(0.5)
+                    Text(title).pageTitle(44).lineLimit(2).minimumScaleFactor(0.5)
                     HStack(spacing: 6) {
                         if let subtitle { Text(subtitle).fontWeight(.semibold) }
                         Text("\(subtitle == nil ? "" : "· ")\(tracks.count) songs · \(timeString(tracks.reduce(0) { $0 + $1.duration }))")
@@ -992,9 +1070,13 @@ struct TrackList: View {
     /// Set when showing one of your playlists, so rows can be removed from it.
     var playlistID: String? = nil
 
+    /// Studio's columns, when the page can be sorted by them.
+    var sort: Binding<String>? = nil
+
     var body: some View {
         let state = model.session.state
         LazyVStack(spacing: 0) {
+            if Theme.look == .studio, let sort { columns(sort) }
             ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
                 TrackRow(index: index, track: track, current: state.currentID == track.id,
                          playing: state.isPlaying, playlistID: playlistID) {
@@ -1003,6 +1085,29 @@ struct TrackList: View {
             }
         }
         .padding(.horizontal, -12)
+    }
+
+    private func columns(_ sort: Binding<String>) -> some View {
+        func column(_ by: SongSort, _ title: String) -> some View {
+            Button { sort.wrappedValue = by.rawValue } label: {
+                HStack(spacing: 4) {
+                    Text(title)
+                    if sort.wrappedValue == by.rawValue { Image(systemName: "chevron.down").font(.system(size: 8, weight: .heavy)) }
+                }
+                .foregroundStyle(sort.wrappedValue == by.rawValue ? Theme.accent : Theme.dim)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).help("Sort by \(title.lowercased())")
+        }
+        return HStack(spacing: 14) {
+            Color.clear.frame(width: 72, height: 1)
+            column(.title, "Title").frame(maxWidth: .infinity, alignment: .leading)
+            column(.artist, "Artist").frame(maxWidth: .infinity, alignment: .leading)
+            column(.album, "Album").frame(maxWidth: .infinity, alignment: .leading)
+            column(.length, "Time").frame(width: 56, alignment: .trailing)
+        }
+        .font(.caption.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 8)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.edge).frame(height: 1) }
     }
 }
 
@@ -1031,19 +1136,22 @@ struct TrackRow: View {
                 }
             }
             .frame(width: 30)
-            ArtworkView(id: track.id, radius: 4).frame(width: 40, height: 40)
+            let dense = Theme.look == .studio
+            ArtworkView(id: track.id, radius: 4).frame(width: dense ? 28 : 40, height: dense ? 28 : 40)
             VStack(alignment: .leading, spacing: 2) {
-                Text(track.title).foregroundStyle(current ? Theme.accent : .white).lineLimit(1)
-                Text(track.artist).font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
+                Text(track.title).foregroundStyle(current ? Theme.accent : Theme.text).lineLimit(1)
+                if !dense { Text(track.artist).font(.caption).foregroundStyle(Theme.dim).lineLimit(1) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            if dense { Text(track.artist).font(.callout).foregroundStyle(Theme.dim).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading) }
             Text(track.album).font(.callout).foregroundStyle(Theme.dim).lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text(timeString(track.duration)).font(.callout.monospacedDigit()).foregroundStyle(Theme.dim)
                 .frame(width: 56, alignment: .trailing)
         }
-        .padding(.horizontal, 12).padding(.vertical, 6)
-        .background(hover ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .padding(.horizontal, 12).padding(.vertical, Theme.look == .studio ? 3 : 6)
+        .background(hover || (current && Theme.look == .studio) ? Theme.raised : Theme.look == .studio && index % 2 == 1 ? Theme.text.opacity(0.025) : .clear,
+                    in: RoundedRectangle(cornerRadius: min(6, Theme.style.corner), style: .continuous))
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .onTapGesture(count: 2, perform: play)
@@ -1100,7 +1208,7 @@ struct QueuePanel: View {
         }
         .frame(width: 280)
         .frame(maxHeight: .infinity)
-        .glass(17)
+        .side(.leading, 17)
         .transition(.move(edge: .trailing))
     }
 
@@ -1113,7 +1221,7 @@ struct QueuePanel: View {
         HStack(spacing: 10) {
             ArtworkView(id: track.id, radius: 4).frame(width: 38, height: 38)
             VStack(alignment: .leading, spacing: 2) {
-                Text(track.title).font(.callout).foregroundStyle(highlight ? Theme.accent : .white).lineLimit(1)
+                Text(track.title).font(.callout).foregroundStyle(highlight ? Theme.accent : Theme.text).lineLimit(1)
                 Text(track.artist).font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
             }
             Spacer(minLength: 0)
@@ -1189,7 +1297,7 @@ struct SurpriseView: View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .bottom, spacing: 22) {
                 Image(systemName: "sparkles")
-                    .font(.system(size: 64, weight: .bold)).foregroundStyle(.black)
+                    .font(.system(size: 64, weight: .bold)).foregroundStyle(Theme.ink)
                     .frame(width: 180, height: 180)
                     .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .shadow(color: .black.opacity(0.4), radius: 20, y: 10)

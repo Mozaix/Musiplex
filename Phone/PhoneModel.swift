@@ -171,8 +171,7 @@ final class PhoneModel {
         LiveControl.handler = { [unowned self] in send(Command(action: $0)) }
         SoundTuning.shared.pauseMusic = { [unowned self] in send(Command(action: "pause")) }
         WidgetPlay.handler = { [unowned self] mode in
-            await readyForSiri()
-            if mode == "last" { playLastAlbum() } else { startSurprise() }
+            _ = await playForSiri { mode == "last" ? self.playLastAlbum() : self.startSurprise() }
         }
         watch.onCommand = { [unowned self] in send($0) }
         watch.onResend = { [unowned self] in publish() }
@@ -1124,14 +1123,68 @@ final class PhoneModel {
 
     // MARK: Siri
 
-    /// Siri may start the app in the background: connect, and wait a moment for it.
-    func readyForSiri() async {
-        if link != .wifi, link != .nearby { reconnect() }
-        var waited = 0
-        while link == .searching || link == .connecting, waited < 40 {
-            try? await Task.sleep(for: .milliseconds(100))
-            waited += 1
+    /// Siri, Shortcuts and the widgets: connect, start the music, and stay awake until it really plays. iOS puts
+    /// an app that makes no sound back to sleep, before a server far away has answered. Tells whether it plays.
+    func playForSiri(_ start: () -> Void) async -> Bool {
+        let night = UIApplication.shared.beginBackgroundTask(withName: "siri")
+        defer { UIApplication.shared.endBackgroundTask(night) }
+        await readyForSiri()
+        // You asked this device: with nothing playing, the sound comes from here, not from a Mac somewhere else.
+        if isLinked, isOnline, !macFallback, !session.state.isPlaying, !session.isAudibleHere {
+            send(Command(action: "device", text: deviceID))
         }
+        activateAudio()
+        start()
+        if await plays(within: 8) { return true }
+        // The server didn't get to it: what's on this device plays without it.
+        guard isLinked, session.isAudibleHere || !session.state.isPlaying, !downloads.tracks.isEmpty else { return false }
+        dropped()
+        start()
+        return await plays(within: 3)
+    }
+
+    private func plays(within seconds: Double) async -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if session.state.isPlaying, session.state.currentID != nil, !session.isAudibleHere || session.core.isSounding { return true }
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+        return false
+    }
+
+    /// Siri may start the app in the background, or wake it with a connection that died in its sleep.
+    func readyForSiri() async {
+        if link == .wifi, let socket, await !Self.answers(socket) { dropped() }
+        if !isLinked { reconnect() }
+        // With songs on this device there's something to play without the server, so wait less for it.
+        let end = Date().addingTimeInterval(downloads.tracks.isEmpty ? 12 : 6)
+        while !isLinked, link != .needsPIN, link != .signIn, Date() < end {
+            try? await Task.sleep(for: .milliseconds(100))
+            if link == .offline, !probing { reconnect() }
+        }
+    }
+
+    /// Whether the other end of a connection still answers, within two seconds.
+    private static func answers(_ socket: URLSessionWebSocketTask) async -> Bool {
+        await withCheckedContinuation { done in
+            let once = Once()
+            socket.sendPing { error in if once.first() { done.resume(returning: error == nil) } }
+            Task { try? await Task.sleep(for: .seconds(2)); if once.first() { done.resume(returning: false) } }
+        }
+    }
+
+    private final class Once: @unchecked Sendable {
+        private let lock = NSLock()
+        private var used = false
+        func first() -> Bool { lock.withLock { defer { used = true }; return !used } }
+    }
+
+    /// Why nothing plays, for Siri to say.
+    var siriTrouble: String {
+        if link == .signIn { return "Open Musiplex and sign in to your server first." }
+        if link == .needsPIN { return "Open Musiplex and connect it to your Mac first." }
+        if !isLinked { return "Musiplex can't reach your server, and there are no downloaded songs to play on this \(deviceWord)." }
+        return "Musiplex is connected, but the music didn't start. Open Musiplex and try again."
     }
 
     private var lastSaved: String?

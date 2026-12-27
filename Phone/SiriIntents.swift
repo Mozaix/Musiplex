@@ -5,6 +5,12 @@ import Foundation
 // Siri needs the app's name in the phrase (a plain "play music" always goes to
 // Apple Music), so each command has a few ways to say it.
 
+/// Siri says why, instead of doing nothing.
+struct SiriTrouble: Error, CustomLocalizedStringResourceConvertible {
+    let text: String
+    var localizedStringResource: LocalizedStringResource { "\(text)" }
+}
+
 /// Surprise: songs picked for you (from the Mac when connected, otherwise from downloads).
 struct PlaySomethingIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "Play Something"
@@ -13,8 +19,7 @@ struct PlaySomethingIntent: AudioPlaybackIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         let model = PhoneModel.shared
-        await model.readyForSiri()
-        model.startSurprise()
+        guard await model.playForSiri({ model.startSurprise() }) else { throw SiriTrouble(text: model.siriTrouble) }
         return .result()
     }
 }
@@ -27,8 +32,7 @@ struct PlayMusicIntent: AudioPlaybackIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         let model = PhoneModel.shared
-        await model.readyForSiri()
-        model.playLastAlbum()
+        guard await model.playForSiri({ model.playLastAlbum() }) else { throw SiriTrouble(text: model.siriTrouble) }
         return .result()
     }
 }
@@ -40,6 +44,7 @@ struct CloseMusiplexIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        await PhoneModel.shared.readyForSiri()
         PhoneModel.shared.stopForSiri()
         // Give the pause a moment to reach the Mac, then quit for real.
         Task { @MainActor in

@@ -23,7 +23,7 @@ struct MenuBarPlayer: View {
         // un-styled text turns black on the dark background).
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(.dark).environment(\.colorScheme, .dark)
         .task(id: model.shownTrack?.id) {
             let id = model.shownTrack?.id
             let color = await ArtCache.shared.tint(id)
@@ -191,7 +191,7 @@ private struct DeviceList: View {
                             .font(.system(size: 12, weight: .semibold))
                             .frame(width: 26, height: 26)
                             .background(on ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color.white.opacity(0.08)), in: Circle())
-                            .foregroundStyle(on ? .black : .white)
+                            .foregroundStyle(on ? Theme.ink : .white)
                         Text(device.id == "mac" ? "This Mac" : device.name)
                             .font(.system(size: 12, weight: on ? .semibold : .medium))
                             .foregroundStyle(on ? .white : .white.opacity(0.85))

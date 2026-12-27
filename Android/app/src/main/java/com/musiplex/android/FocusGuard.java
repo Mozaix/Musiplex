@@ -164,7 +164,7 @@ public class FocusGuard extends AccessibilityService {
         }
         performGlobalAction(GLOBAL_ACTION_HOME);
         try {
-            startActivity(new Intent(this, MainActivity.class).putExtra("action", "focus").putExtra("value", name)
+            startActivity(new Intent(this, PlayerActivity.class).putExtra("action", "focus").putExtra("value", name)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
         } catch (Exception ignored) {
         }

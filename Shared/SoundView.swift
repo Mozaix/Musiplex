@@ -215,7 +215,7 @@ struct SoundView: View {
                 .tint(Theme.accent)
             }
             if s.fixOn || !s.fix.isZero {
-                Divider().overlay(Color.white.opacity(0.08))
+                Divider().overlay(Theme.text.opacity(0.08))
                 Toggle(isOn: Binding(get: { s.fixOn }, set: { on in tuning.change { $0.fixOn = on } })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Left–right fix").font(.callout.weight(.semibold))
@@ -333,7 +333,7 @@ struct SoundCard<Content: View>: View {
 private struct AnswerButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .overlay(Color.white.opacity(configuration.isPressed ? 0.18 : 0).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)))
+            .overlay(Theme.text.opacity(configuration.isPressed ? 0.18 : 0).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)))
             .scaleEffect(configuration.isPressed ? 0.95 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
@@ -348,8 +348,8 @@ private struct CheckMarker: View {
             Text("L").font(.caption.weight(.bold))
             GeometryReader { g in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.1)).frame(height: 6)
-                    Rectangle().fill(Color.white.opacity(0.3)).frame(width: 1, height: 14).offset(x: g.size.width / 2)
+                    Capsule().fill(Theme.text.opacity(0.1)).frame(height: 6)
+                    Rectangle().fill(Theme.text.opacity(0.3)).frame(width: 1, height: 14).offset(x: g.size.width / 2)
                     Circle().fill(Theme.gradient).frame(width: 16, height: 16)
                         .offset(x: (g.size.width - 16) * CGFloat((offset / EarCheck.maxOffset + 1) / 2))
                 }
@@ -377,8 +377,8 @@ private struct EQBand: View {
                 let h = g.size.height
                 let y = CGFloat((12 - value) / 24) * h
                 ZStack(alignment: .top) {
-                    Capsule().fill(Color.white.opacity(0.08)).frame(width: 6, height: h)
-                    Rectangle().fill(Color.white.opacity(0.25)).frame(width: 12, height: 1).offset(y: h / 2)
+                    Capsule().fill(Theme.text.opacity(0.08)).frame(width: 6, height: h)
+                    Rectangle().fill(Theme.text.opacity(0.25)).frame(width: 12, height: 1).offset(y: h / 2)
                     Capsule().fill(Theme.gradient)
                         .frame(width: 6, height: max(2, abs(y - h / 2)))
                         .offset(y: min(y, h / 2))
@@ -418,7 +418,7 @@ private struct LevelBar: View {
             Text(label).font(.caption.weight(.bold)).foregroundStyle(Theme.dim).frame(width: 12)
             GeometryReader { g in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.08))
+                    Capsule().fill(Theme.text.opacity(0.08))
                     Capsule().fill(Theme.gradient).frame(width: g.size.width * k)
                 }
             }

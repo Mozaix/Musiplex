@@ -52,6 +52,9 @@ final class PlayerCore {
         }
     }
 
+    /// Sound is really coming out, not still loading.
+    var isSounding: Bool { player.timeControlStatus == .playing }
+
     var isBuffering: Bool { player.timeControlStatus == .waitingToPlayAtSpecifiedRate }
 
     /// - Parameters:

@@ -22,16 +22,6 @@ extension Image {
 }
 #endif
 
-enum Theme {
-    static let bg = Color(red: 0.122, green: 0.086, blue: 0.067)
-    static let panel = Color(red: 0.173, green: 0.125, blue: 0.102)
-    static let raised = Color(red: 1, green: 0.957, blue: 0.894).opacity(0.1)
-    static let accent = Color(red: 0.949, green: 0.698, blue: 0.235)
-    static let accent2 = Color(red: 0.91, green: 0.388, blue: 0.227)
-    static let dim = Color(red: 0.984, green: 0.953, blue: 0.902).opacity(0.68)
-    static let gradient = LinearGradient(colors: [accent, accent2], startPoint: .topLeading, endPoint: .bottomTrailing)
-}
-
 /// In-memory artwork cache in front of a platform-specific loader.
 ///
 /// Covers are decoded off the main thread, at most 600 px, so drawing them never
@@ -198,10 +188,16 @@ struct ArtworkView: View {
     var radius: CGFloat = 6
     @State private var image: PlatformImage?
 
+    /// Round stays round; Poster's covers are square, and Studio's nearly.
+    private var corner: CGFloat {
+        guard radius < 40 else { return radius }
+        return Theme.look == .poster ? 0 : Theme.look == .studio ? min(radius, 3) : radius
+    }
+
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                LinearGradient(colors: [Color.white.opacity(0.13), Color.white.opacity(0.05)],
+                LinearGradient(colors: [Theme.text.opacity(0.13), Theme.text.opacity(0.06)],
                                startPoint: .top, endPoint: .bottom)
                 if let image {
                     Image(platform: image).resizable().scaledToFill()
@@ -209,11 +205,11 @@ struct ArtworkView: View {
                 } else {
                     Image(systemName: "music.note")
                         .font(.system(size: max(10, geo.size.width * 0.36), weight: .medium))
-                        .foregroundStyle(.white.opacity(0.3))
+                        .foregroundStyle(Theme.text.opacity(0.3))
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
-            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         }
         .aspectRatio(1, contentMode: .fit)
         .task(id: id) { await load() }
@@ -254,14 +250,19 @@ struct ScrubBar: View {
                 GeometryReader { geo in
                     let frac = duration > 0 ? CGFloat(min(max(pos / duration, 0), 1)) : 0
                     ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.16))
-                        Capsule().fill(active ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Theme.accent))
-                            .frame(width: max(0, geo.size.width * frac))
-                        Circle().fill(.white).frame(width: 12, height: 12)
+                        if Theme.look == .studio {
+                            MeterTicks().fill(Theme.edge)
+                            MeterTicks().fill(Theme.accent).mask(alignment: .leading) { Rectangle().frame(width: max(0, geo.size.width * frac)) }
+                        } else {
+                            Capsule().fill(Theme.text.opacity(0.16))
+                            Capsule().fill(active ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Theme.accent))
+                                .frame(width: max(0, geo.size.width * frac))
+                        }
+                        Circle().fill(Theme.look == .daylight ? Theme.accent : .white).frame(width: 12, height: 12)
                             .offset(x: geo.size.width * frac - 6)
                             .opacity(active ? 1 : 0)
                     }
-                    .frame(height: showTimes ? 4 : 6)
+                    .frame(height: Theme.look == .studio ? 12 : showTimes ? 4 : 6)
                     .frame(maxHeight: .infinity)
                     .contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 0)
@@ -337,5 +338,14 @@ final class NowPlayingBridge {
         #if os(macOS)
         center.playbackState = playing ? .playing : .paused
         #endif
+    }
+}
+
+/// Studio's progress bar: a row of thin ticks, like a level meter.
+private struct MeterTicks: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path(), x = rect.minX
+        while x < rect.maxX { p.addRect(CGRect(x: x, y: rect.minY, width: 2, height: rect.height)); x += 5 }
+        return p
     }
 }

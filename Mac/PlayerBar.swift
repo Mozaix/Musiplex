@@ -30,7 +30,7 @@ struct PlayerBar: View {
             // Click the song to see the queue.
             Button { withAnimation(.easeOut(duration: 0.2)) { model.showQueue.toggle() } } label: {
                 HStack(spacing: 12) {
-                    RecordView(id: track?.id, playing: state.isPlaying).frame(width: 62, height: 62)
+                    RecordView(id: track?.id, playing: state.isPlaying, small: true).frame(width: 62, height: 62)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(track?.title ?? "Nothing playing").font(.callout.weight(.semibold)).lineLimit(1)
                         Text(track?.artist ?? "Pick a song to start").font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
@@ -65,9 +65,9 @@ struct PlayerBar: View {
                     Button { model.send("toggle") } label: {
                         Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(.black)
+                            .foregroundStyle(Theme.playInk)
                             .frame(width: 36, height: 36)
-                            .background(Theme.accent, in: Circle())
+                            .background(Theme.play, in: Theme.round(36))
                     }
                     .buttonStyle(.plain)
                     icon("forward.fill") { model.send("next") }
@@ -122,15 +122,15 @@ struct PlayerBar: View {
         }
         .padding(.leading, 10).padding(.trailing, 20)
         .frame(height: 80)
-        .glass(26)
-        .padding(.horizontal, 5).padding(.vertical, 6)
+        .side(.top, Theme.look == .glass ? 40 : 26)
+        .padding(.horizontal, Theme.floats ? 5 : 0).padding(.vertical, Theme.floats ? 6 : 0)
         .overlay(alignment: .top) {
             if state.activeDevice != "mac" {
                 Text("Playing on \(model.server.name(of: state.activeDevice)) · this Mac is mirroring, muted")
                     .font(.caption2.weight(.semibold))
                     .padding(.horizontal, 10).padding(.vertical, 3)
                     .background(Theme.accent, in: Capsule())
-                    .foregroundStyle(.black)
+                    .foregroundStyle(Theme.ink)
                     .offset(y: -2)
             }
         }
@@ -192,7 +192,7 @@ struct PlayerBar: View {
                 Spacer()
                 if selected { Image(systemName: "speaker.wave.2.fill").font(.caption) }
             }
-            .foregroundStyle(selected ? Theme.accent : .white)
+            .foregroundStyle(selected ? Theme.accent : Theme.text)
             .padding(.vertical, 6)
             .contentShape(Rectangle())
         }
@@ -258,7 +258,7 @@ struct OnlinePlayerBar: View {
         if let now = live.nowPlaying {
             HStack(spacing: 16) {
                 HStack(spacing: 12) {
-                    OnlineRecord(live: live).frame(width: 62, height: 62)
+                    OnlineRecord(live: live, small: true).frame(width: 62, height: 62)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(now.song.title).font(.callout.weight(.semibold)).lineLimit(1)
                         Text(now.song.artist).font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
@@ -273,8 +273,8 @@ struct OnlinePlayerBar: View {
                         icon("backward.fill", "Previous song") { live.send("prev") }
                         Button { live.send("toggle") } label: {
                             Image(systemName: live.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 15, weight: .bold)).foregroundStyle(.black)
-                                .frame(width: 36, height: 36).background(Theme.accent, in: Circle())
+                                .font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.playInk)
+                                .frame(width: 36, height: 36).background(Theme.play, in: Theme.round(36))
                         }
                         .buttonStyle(.plain)
                         icon("forward.fill", "Next song") { live.send("next") }
@@ -310,8 +310,8 @@ struct OnlinePlayerBar: View {
             }
             .padding(.leading, 10).padding(.trailing, 20)
             .frame(height: 80)
-            .glass(26)
-            .padding(.horizontal, 5).padding(.vertical, 6)
+            .side(.top, Theme.look == .glass ? 40 : 26)
+            .padding(.horizontal, Theme.floats ? 5 : 0).padding(.vertical, Theme.floats ? 6 : 0)
         }
     }
 
@@ -377,14 +377,15 @@ struct ShownCover: View {
 /// The record for a song another device plays: it turns when the cover is on this Mac.
 struct OnlineRecord: View {
     let live: OnlineLive
+    var small = false
 
     var body: some View {
         if let id = live.localArtID {
-            RecordView(id: id, playing: live.isPlaying)
+            RecordView(id: id, playing: live.isPlaying, small: small)
         } else {
-            Disc {
-                AsyncImage(url: live.artURL) { $0.resizable().scaledToFill() } placeholder: { Theme.panel }
-            }
+            let cover = AsyncImage(url: live.artURL) { $0.resizable().scaledToFill() } placeholder: { Theme.panel }
+            if Theme.look == .shelf { Disc { cover } }
+            else { cover.clipShape(RoundedRectangle(cornerRadius: small && Theme.look == .glass ? 400 : small ? min(Theme.cover, 8) : Theme.cover * 1.4, style: .continuous)) }
         }
     }
 }

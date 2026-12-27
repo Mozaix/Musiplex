@@ -20,6 +20,7 @@ import android.webkit.CookieManager;
 import android.webkit.URLUtil;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -32,15 +33,18 @@ import android.widget.Toast;
 /**
  * Musiplex's built-in browser (like the Mac's and Windows'): back, forward, reload, home and an
  * address bar. It opens at the home page set in the Musiplex page (BROWSER_HOME). While Focus
- * is on, its websites don't open here either. Downloads go to the phone's Downloads folder.
+ * is on, its websites don't open here either. Ads, trackers and pop-ups are blocked (AdBlock). Downloads go to the phone's Downloads folder.
  */
 public class BrowserActivity extends Activity {
-    private static final int BG = Color.parseColor("#1f1611"), PANEL = Color.parseColor("#2c201a"),
-            FIELD = Color.parseColor("#48362a"), TEXT = Color.parseColor("#fbf3e6"), ACCENT = Color.parseColor("#f2b23c");
+    private static final int BG = Color.parseColor("#15171b"), PANEL = Color.parseColor("#1e2126"),
+            FIELD = Color.parseColor("#33373e"), TEXT = Color.parseColor("#f3f4f6");
     private WebView web;
     private EditText address;
     private ProgressBar bar;
-    private TextView back, forward, reload;
+    private TextView back, forward, reload, shield;
+    /** The site on the screen; read from WebView's own threads. */
+    private volatile String page;
+    private volatile boolean blocking;
     private String home = "https://www.google.com";
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -69,7 +73,7 @@ public class BrowserActivity extends Activity {
         address = new EditText(this);
         address.setSingleLine(true);
         address.setTextColor(TEXT);
-        address.setHintTextColor(Color.parseColor("#b9ab99"));
+        address.setHintTextColor(Color.parseColor("#a9aeb8"));
         address.setHint("Search or enter a site");
         address.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         address.setImeOptions(EditorInfo.IME_ACTION_GO);
@@ -95,12 +99,22 @@ public class BrowserActivity extends Activity {
         top.addView(forward);
         top.addView(reload);
         top.addView(homeButton);
+        blocking = AdBlock.on(this);
+        AdBlock.start(this);
+        shield = button("⛨", "Ad blocker", v -> {
+            blocking = !blocking;
+            AdBlock.set(this, blocking);
+            Toast.makeText(this, blocking ? "Ads, trackers and pop-ups are blocked" : "Ads are allowed", Toast.LENGTH_SHORT).show();
+            refresh();
+            web.reload();
+        });
+        top.addView(shield);
         top.addView(address, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         root.addView(top, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(100);
-        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(getSharedPreferences("look", MODE_PRIVATE).getInt("accent", Color.parseColor("#a6e3ff"))));
         bar.setVisibility(View.GONE);
         root.addView(bar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(3)));
 
@@ -113,10 +127,22 @@ public class BrowserActivity extends Activity {
         s.setUseWideViewPort(true);
         s.setBuiltInZoomControls(true);
         s.setDisplayZoomControls(false);
-        s.setSupportMultipleWindows(false);       // links that open a new window open here
+        s.setSupportMultipleWindows(true);        // onCreateWindow: links open here, pop-ups don't open
+        s.setJavaScriptCanOpenWindowsAutomatically(false);
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
         web.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                if (!blocking || request.isForMainFrame() || !AdBlock.blocks(request.getUrl(), page)) return null;
+                return new WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
+            }
+
+            @Override
+            public void onPageCommitVisible(WebView view, String url) {
+                if (blocking && !AdBlock.hideScript().isEmpty()) view.evaluateJavascript(AdBlock.hideScript(), null);
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri u = request.getUrl();
@@ -140,6 +166,7 @@ public class BrowserActivity extends Activity {
                     if (view.canGoBack()) view.goBack(); else view.loadUrl("about:blank");
                     return;
                 }
+                page = site(url);
                 if (!address.hasFocus()) address.setText(url);
                 refresh();
             }
@@ -156,6 +183,29 @@ public class BrowserActivity extends Activity {
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
+            /** A page wants a new window. A link you tapped opens here; one the page opened by itself doesn't. */
+            @Override
+            public boolean onCreateWindow(WebView view, boolean dialog, boolean tapped, android.os.Message answer) {
+                WebView hidden = new WebView(BrowserActivity.this);       // only to learn where it wants to go
+                hidden.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest to) {
+                        Uri u = to.getUrl();
+                        v.post(v::destroy);
+                        if (!"http".equals(u.getScheme()) && !"https".equals(u.getScheme())) return true;
+                        if (blocking && (!tapped || AdBlock.blocks(u, page))) {
+                            Toast.makeText(BrowserActivity.this, "Pop-up blocked", Toast.LENGTH_SHORT).show();
+                        } else {
+                            web.loadUrl(u.toString());
+                        }
+                        return true;
+                    }
+                });
+                ((WebView.WebViewTransport) answer.obj).setWebView(hidden);
+                answer.sendToTarget();
+                return true;
+            }
+
             @Override
             public void onProgressChanged(WebView view, int p) {
                 bar.setProgress(p);
@@ -228,8 +278,14 @@ public class BrowserActivity extends Activity {
         web.loadUrl(url);
     }
 
+    private static String site(String url) {
+        String h = Uri.parse(url).getHost();
+        return h == null ? null : h.toLowerCase(java.util.Locale.ROOT).replaceFirst("^(www|m)\\.", "");
+    }
+
     private void refresh() {
         if (web == null) return;
+        shield.setAlpha(blocking ? 1f : 0.35f);
         back.setAlpha(web.canGoBack() ? 1f : 0.35f);
         forward.setAlpha(web.canGoForward() ? 1f : 0.35f);
     }

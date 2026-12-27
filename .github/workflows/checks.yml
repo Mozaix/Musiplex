@@ -15,6 +15,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - name: The pages' scripts can be read (one missing bracket and nothing shows)
+        run: |
+          cat > /tmp/pages.py <<'P'
+          import re, subprocess, sys
+          for page in ("Client/musiplex.html", "Client/jam.html"):
+              for code in re.findall(r"<script>(.*?)</script>", open(page, encoding="utf-8").read(), re.S):
+                  open("/tmp/page.js", "w", encoding="utf-8").write(code)
+                  if subprocess.run(["node", "--check", "/tmp/page.js"]).returncode: sys.exit(page + " is broken")
+          P
+          python3 /tmp/pages.py
       - name: Website blocker
         run: |
           set -eux

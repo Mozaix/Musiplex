@@ -12,8 +12,7 @@ struct MusiplexPhoneApp: App {
         WindowGroup {
             PhoneRoot()
                 .environment(model)
-                .preferredColorScheme(.dark)
-                .tint(Theme.accent)
+                .looked()
         }
         .onChange(of: phase) { _, new in model.setActive(new == .active) }
     }
@@ -83,7 +82,7 @@ struct PhoneRoot: View {
     @State private var confirmDeleteAll = false
     @State private var syncResult: (removed: Int, added: Int)?
     @State private var reordering = false
-    @State private var showWalkthrough = Walkthrough.isDue
+    @State private var showWalkthrough = Walkthrough.isDue || Looks.shared.isDue
     @State private var menuOpen = false
     @AppStorage("sidebarRail") private var railOn = false
     @State private var showBrowser = false
@@ -401,14 +400,14 @@ struct PhoneRoot: View {
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity).padding(.vertical, 11)
                             .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Theme.text)
                     }
                     Button { reordering = true } label: {
                         Label("Rearrange", systemImage: "arrow.up.arrow.down")
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity).padding(.vertical, 11)
                             .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Theme.text)
                     }
                     .disabled(model.playlists.count < 2 || !model.isLinked)
                 }
@@ -527,7 +526,7 @@ struct PhoneRoot: View {
                 }
                 .padding(.horizontal, 12).padding(.vertical, 7)
                 .background(Theme.raised, in: Capsule())
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.text)
             }
         }
         .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, PhoneTab.usesSidebar ? 10 : 14)
@@ -837,7 +836,7 @@ struct DownloadAllBanner: View {
         let missing = model.isLinked ? model.missing.count : 0
         if busy > 0 {
             HStack(spacing: 12) {
-                ProgressView().tint(.white)
+                ProgressView().tint(Theme.text)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Downloading \(busy) song\(busy == 1 ? "" : "s")…").font(.subheadline.weight(.semibold))
                     Group {
@@ -863,7 +862,7 @@ struct DownloadAllBanner: View {
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity).padding(.vertical, 11)
                     .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(Theme.ink)
             }
             .padding(.horizontal, 16).padding(.bottom, 10)
         }
@@ -894,8 +893,8 @@ struct AlbumTile: View {
         let tracks = model.tracks(list)
         let done = !tracks.isEmpty && tracks.allSatisfy { model.isDownloaded($0.id) }
         VStack(alignment: .leading, spacing: 0) {
-            ArtworkView(id: list.trackIDs.first, radius: 4)
-                .shadow(color: .black.opacity(0.4), radius: 7, y: 5)
+            ArtworkView(id: list.trackIDs.first, radius: Theme.cover)
+                .coverShadow()
                 .overlay(alignment: .bottomTrailing) {
                     if done {
                         Image(systemName: "checkmark.circle.fill").font(.title3)
@@ -959,14 +958,14 @@ struct CollectionScreen: View {
                     HStack(spacing: 12) {
                         Button { model.play(tracks, at: 0) } label: {
                             Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity).padding(.vertical, 11)
-                                .background(Theme.gradient, in: Capsule()).foregroundStyle(.black)
+                                .background(Theme.gradient, in: Capsule()).foregroundStyle(Theme.ink)
                         }
                         Button {
                             if !model.session.state.shuffle { model.send("shuffle") }
                             model.play(tracks, at: Int.random(in: 0..<max(tracks.count, 1)))
                         } label: {
                             Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity).padding(.vertical, 11)
-                                .background(Theme.raised, in: Capsule()).foregroundStyle(.white)
+                                .background(Theme.raised, in: Capsule()).foregroundStyle(Theme.text)
                         }
                     }
                     .font(.subheadline.weight(.semibold))
@@ -1063,7 +1062,7 @@ struct PhoneRow: View {
                         Image(systemName: "waveform").symbolEffect(.variableColor.iterative)
                             .font(.caption).foregroundStyle(Theme.accent)
                     }
-                    Text(track.title).lineLimit(1).foregroundStyle(current ? Theme.accent : .white)
+                    Text(track.title).lineLimit(1).foregroundStyle(current ? Theme.accent : Theme.text)
                 }
                 Text(track.artist).font(.footnote).foregroundStyle(Theme.dim).lineLimit(1)
             }
@@ -1073,7 +1072,7 @@ struct PhoneRow: View {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent)
                 } else if let progress {
                     ZStack {
-                        Circle().stroke(Color.white.opacity(0.15), lineWidth: 3)
+                        Circle().stroke(Theme.text.opacity(0.15), lineWidth: 3)
                         Circle().trim(from: 0, to: max(0.03, progress))
                             .stroke(Theme.accent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                             .rotationEffect(.degrees(-90))
@@ -1126,7 +1125,7 @@ struct MiniPlayer: View {
         let track = model.currentTrack
         let audible = model.isLinked ? state.activeDevice : model.deviceID
         HStack(spacing: 12) {
-            RecordView(id: track?.id, playing: state.isPlaying)
+            RecordView(id: track?.id, playing: state.isPlaying, small: true)
                 .matchedGeometryEffect(id: "art", in: space)
                 .frame(width: 48, height: 48)
             VStack(alignment: .leading, spacing: 2) {
@@ -1144,14 +1143,26 @@ struct MiniPlayer: View {
             }
         }
         .buttonStyle(.plain)
-        .foregroundStyle(.white)
+        .foregroundStyle(Theme.text)
         .padding(.leading, 8).padding(.trailing, 14).padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(Theme.edge))
-        .shadow(color: .black.opacity(0.3), radius: 14, y: 6)
+        .modifier(MiniPlayerPanel())
         .frame(maxWidth: 640)
         .padding(.horizontal, 10).padding(.bottom, 6)
         .contentShape(Rectangle())
+    }
+}
+
+/// The mini player's panel: a see-through pill where panels float, else a solid card.
+private struct MiniPlayerPanel: ViewModifier {
+    func body(content: Content) -> some View {
+        if Theme.floats {
+            content.background(.ultraThinMaterial, in: Capsule()).overlay(Capsule().strokeBorder(Theme.edge))
+                .shadow(color: .black.opacity(0.3), radius: 14, y: 6)
+        } else {
+            let shape = RoundedRectangle(cornerRadius: Theme.style.corner, style: .continuous)
+            content.background(Theme.panel, in: shape).overlay(shape.strokeBorder(Theme.edge))
+                .shadow(color: .black.opacity(0.22), radius: 12, y: 5)
+        }
     }
 }
 
@@ -1212,7 +1223,13 @@ struct PhoneHome: View {
     }
 
     var body: some View {
-        Text(PhoneTab.greeting).font(.title2.bold()).padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 12)
+        if Theme.look == .poster, let track = model.currentTrack {
+            PosterHero(title: track.title, line: track.artist, artID: track.id, playing: model.session.state.isPlaying,
+                       toggle: { model.send("toggle") }, next: { model.send("next") }, size: 58)
+                .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 20)
+        } else {
+            Text(PhoneTab.greeting).pageTitle(22).padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 12)
+        }
         if let ends = AppExpiry.mine, ends.timeIntervalSinceNow < 2 * 86400 {
             // Put on with a free Apple account: it stops opening after 7 days (4.2).
             Label("Musiplex stops opening on \(AppExpiry.line(ends)). On your Mac, open Musiplex and press Refresh.", systemImage: "clock.badge.exclamationmark")
@@ -1248,7 +1265,7 @@ struct PhoneHome: View {
                                 .multilineTextAlignment(.leading)
                             Spacer(minLength: 0)
                         }
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.corner(12), style: .continuous))
                         .glass(12)
                         .contentShape(Rectangle())
                     }
@@ -1318,8 +1335,8 @@ struct PhoneHome: View {
 
     private func cover(_ id: String?, _ title: String, _ line: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            ArtworkView(id: id, radius: 4).frame(width: 140, height: 140)
-                .shadow(color: .black.opacity(0.4), radius: 7, y: 5)
+            ArtworkView(id: id, radius: Theme.cover).frame(width: 140, height: 140)
+                .coverShadow()
             ShelfBoard()
             Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).padding(.top, 9).padding(.bottom, 2)
             Text(line).font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
@@ -1329,7 +1346,7 @@ struct PhoneHome: View {
 
     private func heading(_ title: String, _ tab: PhoneTab?) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(title).font(.title3.bold())
+            Text(title).sectionTitle(20)
             Spacer()
             if let tab {
                 Button("See All") { openTab(tab) }.font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
@@ -1348,7 +1365,7 @@ struct HomeLayoutSheet: View {
             HomeLayoutEditor().navigationTitle("Edit Home").navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("Done") { dismiss() } }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(Theme.scheme)
     }
 }
 
@@ -1362,7 +1379,7 @@ struct MadeForYouRow: View {
         let mixes = model.forYou.filter { $0.id != "auto-surprise" && $0.id != "auto-guess" }
         if model.isLinked || !mixes.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Made for you").font(.title3.bold()).padding(.horizontal, 16)
+                Text("Made for you").sectionTitle(20).padding(.horizontal, 16)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 14) {
                         ForEach(Array(mixes.enumerated()), id: \.element.id) { i, mix in
@@ -1372,7 +1389,7 @@ struct MadeForYouRow: View {
                                               artID: mix.trackIDs.first, index: i)
                                     ShelfBoard()
                                 }
-                                .frame(width: 156)
+                                .frame(width: MixSleeve.width - 4)
                             }
                             .buttonStyle(.plain)
                         }
@@ -1391,10 +1408,12 @@ struct MadeForYouRow: View {
                                         Text("One playlist from you and a friend").font(.caption2.weight(.semibold)).lineLimit(2)
                                             .multilineTextAlignment(.leading)
                                     }
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Theme.text)
                                     .padding(12)
-                                    .frame(width: 156, height: 156, alignment: .leading)
-                                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                    .frame(width: 156, alignment: .leading)
+                                    .frame(height: Theme.look == .shelf || Theme.look == .poster ? 156 : nil)
+                                    .frame(maxHeight: Theme.look == .shelf || Theme.look == .poster ? nil : .infinity)
+                                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.look == .shelf ? 4 : Theme.style.corner, style: .continuous))
                                     ShelfBoard()
                                 }
                             }
@@ -1491,7 +1510,7 @@ struct PhoneQueueView: View {
         HStack(spacing: 12) {
             ArtworkView(id: track.id, radius: 6).frame(width: 44, height: 44)
             VStack(alignment: .leading, spacing: 2) {
-                Text(track.title).lineLimit(1).foregroundStyle(highlight ? Theme.accent : .white)
+                Text(track.title).lineLimit(1).foregroundStyle(highlight ? Theme.accent : Theme.text)
                 Text(track.artist).font(.footnote).foregroundStyle(Theme.dim).lineLimit(1)
             }
             Spacer(minLength: 0)
@@ -1574,7 +1593,7 @@ struct NowPlayingView: View {
             VStack(spacing: 22) {
                 // Grabber: tap it (or swipe down anywhere) to shrink back to the mini player.
                 Button(action: close) {
-                    Capsule().fill(Color.white.opacity(0.35)).frame(width: 40, height: 5)
+                    Capsule().fill(Theme.text.opacity(0.35)).frame(width: 40, height: 5)
                         .frame(maxWidth: .infinity, minHeight: 28)
                         .contentShape(Rectangle())
                 }
@@ -1630,7 +1649,7 @@ struct NowPlayingView: View {
                     Spacer()
                     Button { withAnimation(.spring(duration: 0.4)) { showLyrics.toggle() } } label: {
                         Image(systemName: "music.mic").font(.title2)
-                            .foregroundStyle(showLyrics ? Theme.accent : .white)
+                            .foregroundStyle(showLyrics ? Theme.accent : Theme.text)
                     }
                     .accessibilityLabel(showLyrics ? "Hide lyrics" : "Show lyrics")
                     .padding(.trailing, 6)
@@ -1647,14 +1666,14 @@ struct NowPlayingView: View {
                                         visualizer: $visualizer)
                     } label: {
                         Image(systemName: "ellipsis.circle").font(.title2)
-                            .foregroundStyle(state.sleepAt != nil || state.jam != nil ? Theme.accent : .white)
+                            .foregroundStyle(state.sleepAt != nil || state.jam != nil ? Theme.accent : Theme.text)
                     }
                     .accessibilityLabel("More")
                     .padding(.trailing, 6)
                     if model.isOnline, let mac = model.devices.first(where: { $0.kind == "mac" }) {
                         // Split (3.3.8): your Mac leaves, so it and this phone each play their own music.
                         Button { model.splitFromMac() } label: {
-                            Image(systemName: "rectangle.split.2x1").font(.title2).foregroundStyle(.white)
+                            Image(systemName: "rectangle.split.2x1").font(.title2).foregroundStyle(Theme.text)
                         }
                         .accessibilityLabel("Split from \(mac.name)")
                         .padding(.trailing, 6)
@@ -1666,7 +1685,7 @@ struct NowPlayingView: View {
                             ProgressView()
                         } else if linked {
                             Button { model.download(track) } label: {
-                                Image(systemName: "arrow.down.circle").font(.title2).foregroundStyle(.white)
+                                Image(systemName: "arrow.down.circle").font(.title2).foregroundStyle(Theme.text)
                             }
                         }
                     }
@@ -1689,8 +1708,8 @@ struct NowPlayingView: View {
                     Spacer()
                     Button { model.send("toggle") } label: {
                         Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 28, weight: .bold)).foregroundStyle(.black)
-                            .frame(width: 72, height: 72).background(Theme.accent, in: Circle())
+                            .font(.system(size: 28, weight: .bold)).foregroundStyle(Theme.playInk)
+                            .frame(width: 72, height: 72).background(Theme.play, in: Theme.round(72))
                     }
                     Spacer()
                     control("forward.fill", size: 28) { model.send("next") }
@@ -1754,7 +1773,7 @@ struct NowPlayingView: View {
     private func control(_ name: String, size: CGFloat, active: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: name).font(.system(size: size, weight: .semibold))
-                .foregroundStyle(active ? Theme.accent : .white)
+                .foregroundStyle(active ? Theme.accent : Theme.text)
                 .frame(width: 48, height: 48).contentShape(Rectangle())
         }
     }
@@ -1765,7 +1784,7 @@ struct NowPlayingView: View {
                 .font(.footnote.weight(.semibold))
                 .lineLimit(1)
                 .padding(.horizontal, 14).padding(.vertical, 9)
-                .foregroundStyle(selected ? .black : .white)
+                .foregroundStyle(selected ? Theme.ink : Theme.text)
                 .background(selected ? Theme.accent : .clear, in: Capsule())
                 .contentShape(Capsule())
         }
@@ -1842,6 +1861,13 @@ struct LinkSheet: View {
                     }
                 }
                 LastFMSection()
+                Section {
+                    LookPicker().listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12))
+                } header: {
+                    Text("Look & Logo")
+                } footer: {
+                    Text("The logo is also the icon on your Home Screen.")
+                }
                 Section {
                     Button { editingHome = true } label: { Label("Edit Home", systemImage: "rectangle.3.group") }
                         .sheet(isPresented: $editingHome) { HomeLayoutSheet() }
