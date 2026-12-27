@@ -114,3 +114,100 @@ final class LoudnessScanner {
         return min(max(target - level, -12), 6)
     }
 }
+
+/// How energetic each song sounds (4.1.1), so Chill, Energy and Focus hold songs that sound like it: how loud,
+/// how bright and how busy a minute from the middle is. Worked out here, once per song, in the background;
+/// nothing is sent anywhere.
+@MainActor
+final class EnergyScanner {
+    /// 0 (calm) to 1. Below 0: the file couldn't be read.
+    private(set) var energies: [String: Double] = [:]
+    /// New ones are in (`done`: that was all of them).
+    var onUpdate: ((_ done: Bool) -> Void)?
+    private var pending: [(String, URL)] = []
+    private var running = false
+    private let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Musiplex/energy.json")
+
+    init() {
+        if let data = try? Data(contentsOf: url), let saved = try? JSONDecoder().decode([String: Double].self, from: data) { energies = saved }
+    }
+
+    func wantAll(_ items: [(String, URL)]) {
+        let known = Set(pending.map(\.0))
+        pending += items.filter { energies[$0.0] == nil && !known.contains($0.0) }
+        guard !running, !pending.isEmpty else { return }
+        running = true
+        Task { [weak self] in
+            var new = 0
+            while let self, let (id, file) = self.pending.popLast() {
+                let value = await Task.detached(priority: .utility) { Self.measure(file) }.value
+                self.energies[id] = value ?? -1
+                new += 1
+                // In big batches: each one refreshes the song list on every device.
+                if new % 400 == 0 { self.save(); self.onUpdate?(false) }
+                try? await Task.sleep(for: .milliseconds(150))     // stay gentle on the battery
+            }
+            guard let self else { return }
+            self.running = false
+            self.save()
+            self.onUpdate?(true)
+        }
+    }
+
+    private func save() {
+        if let data = try? JSONEncoder().encode(energies) { try? data.write(to: url, options: .atomic) }
+    }
+
+    nonisolated static func measure(_ file: URL) -> Double? {
+        let asset = AVURLAsset(url: file)
+        guard let reader = try? AVAssetReader(asset: asset), let track = asset.tracks(withMediaType: .audio).first else { return nil }
+        let rate = 22050.0, length = asset.duration.seconds
+        if length > 100 {
+            reader.timeRange = CMTimeRange(start: CMTime(seconds: length * 0.3, preferredTimescale: 600),
+                                           duration: CMTime(seconds: 60, preferredTimescale: 600))
+        }
+        let out = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsNonInterleaved: false, AVLinearPCMIsBigEndianKey: false,
+            AVSampleRateKey: rate, AVNumberOfChannelsKey: 1,
+        ])
+        guard reader.canAdd(out) else { return nil }
+        reader.add(out)
+        guard reader.startReading() else { return nil }
+        // Per 23 ms: its power, and the power of the change from sample to sample (the bright part).
+        let frame = 512
+        var power: [Double] = [], bright: [Double] = []
+        var a = 0.0, b = 0.0, last = 0.0, n = 0
+        while let buffer = out.copyNextSampleBuffer() {
+            guard let data = CMSampleBufferGetDataBuffer(buffer) else { continue }
+            var size = 0
+            var pointer: UnsafeMutablePointer<CChar>?
+            guard CMBlockBufferGetDataPointer(data, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &size,
+                                              dataPointerOut: &pointer) == noErr, let pointer else { continue }
+            pointer.withMemoryRebound(to: Float.self, capacity: size / 4) { f in
+                for i in 0..<(size / 4) {
+                    let v = Double(f[i]), change = v - last
+                    a += v * v
+                    b += change * change
+                    last = v
+                    n += 1
+                    if n == frame { power.append(a / Double(n)); bright.append(b / Double(n)); a = 0; b = 0; n = 0 }
+                }
+            }
+        }
+        guard power.count > 100 else { return nil }
+        let meanPower = power.reduce(0, +) / Double(power.count), meanBright = bright.reduce(0, +) / Double(bright.count)
+        guard meanPower > 1e-9 else { return nil }
+        // Hits per second: how much the bright part jumps up (drums, plucks, words).
+        let levels = bright.map { 10 * log10($0 + meanBright * 1e-3 + 1e-12) }
+        var rises = 0.0
+        for i in 1..<levels.count { rises += max(0, levels[i] - levels[i - 1]) }
+        let level = 10 * log10(meanPower)
+        let brightness = 10 * log10(meanBright / meanPower + 1e-12)
+        let busy = rises / Double(levels.count) * rate / Double(frame)
+        // Each against what's usual for a mixed library.
+        let score = (level + 9) / 4 + 0.7 * (brightness + 13) / 4.2 + 0.8 * (busy - 46) / 22
+        return (1000 / (1 + exp(-score / 1.5))).rounded() / 1000
+    }
+}

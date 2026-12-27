@@ -25,6 +25,9 @@ final class OnlineSync {
     @ObservationIgnored var playlists: () -> [(key: String, id: String?, name: String, paths: [String])] = { [] }
     /// Your Made for You mixes (4.1), so your phone shows the same ones when it's signed in.
     @ObservationIgnored var mixes: () -> [(mix: Mix, paths: [String])] = { [] }
+    /// Each song's genre and sound (4.1.1), by where it is on the server. Sent when they changed.
+    @ObservationIgnored var details: () -> [String: [String: Any]] = { [:] }
+    @ObservationIgnored private var detailsSent: Data?
     /// Makes the changes your other devices made to your playlists here too (3.3.6); answers how many changed.
     @ObservationIgnored var applyChanges: ([[String: Any]]) -> Int = { _ in 0 }
     /// Settings › Your Devices: your servers and devices, and which are on.
@@ -215,7 +218,7 @@ final class OnlineSync {
     private func sendPlaylists(_ account: OnlineAccount, _ token: String, again: Bool = true) async -> Int? {
         let lists = playlists()
         guard let url = url(account, "/library/playlists", token) else { return 0 }
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "source": Host.current().localizedName ?? "Mac",
             "computer": computer,
             "playlists": lists.map { item -> [String: Any] in
@@ -225,6 +228,9 @@ final class OnlineSync {
             },
             "mixes": mixes().map { ["id": $0.mix.id, "name": $0.mix.name, "subtitle": $0.mix.subtitle, "paths": $0.paths] },
         ]
+        let details = details()
+        let facts = try? JSONSerialization.data(withJSONObject: details, options: .sortedKeys)
+        if !details.isEmpty, facts != detailsSent { body["details"] = details }
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -232,6 +238,7 @@ final class OnlineSync {
         do {
             let (answer, response) = try await session.upload(for: request, from: data)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            detailsSent = facts
             // What your phone (or the web, or another computer) changed since: made here too, then
             // sent once more so the server knows this Mac has it.
             let json = (try? JSONSerialization.jsonObject(with: answer)) as? [String: Any]

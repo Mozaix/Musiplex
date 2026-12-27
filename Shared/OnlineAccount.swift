@@ -121,6 +121,31 @@ struct OnlineAccount: Codable, Equatable {
         }
     }
 
+    /// Which of the account's servers know this sign-in key (4.1.1): the first that does, main one first, and
+    /// whether any said it doesn't, and whether they all answered. One that's off or still starting says neither.
+    static func accepting(_ account: OnlineAccount, token: String) async -> (yes: String?, no: Bool, all: Bool) {
+        let list = account.addresses
+        return await withTaskGroup(of: (Int, Int).self) { group in
+            for (i, origin) in list.enumerated() {
+                group.addTask {
+                    guard let url = URL(string: origin + "/account/me") else { return (i, 0) }
+                    var request = URLRequest(url: url, timeoutInterval: 8)
+                    request.cachePolicy = .reloadIgnoringLocalCacheData
+                    request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+                    guard let (_, response) = try? await URLSession.shared.data(for: request) else { return (i, 0) }
+                    return (i, (response as? HTTPURLResponse)?.statusCode ?? 0)
+                }
+            }
+            var yes: Int?, no = false, answered = 0
+            for await (i, status) in group {
+                if status == 200 { yes = min(yes ?? i, i) }
+                if status == 401 { no = true }
+                if status == 200 || status == 401 { answered += 1 }
+            }
+            return (yes.map { list[$0] }, no, answered == list.count)
+        }
+    }
+
     /// The account's addresses as its server lists them (empty if it can't be reached).
     static func servers(origin: String) async -> [String] {
         guard let url = URL(string: origin + "/account/options"),
@@ -220,6 +245,13 @@ enum OnlineKey {
         var out: AnyObject?
         guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
         return String(data: data, encoding: .utf8)
+    }
+
+    /// There may be a key, but it can't be read until the device is unlocked once after a restart.
+    static var locked: Bool {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                    kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        return SecItemCopyMatching(query as CFDictionary, nil) == errSecInteractionNotAllowed
     }
 
     static func write(_ token: String?) {

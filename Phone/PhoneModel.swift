@@ -399,12 +399,20 @@ final class PhoneModel {
         guard link != .wifi, link != .needsPIN, !probing else { return }
         guard socket == nil else { return }
         if let online {
-            guard onlineToken != nil else { link = .signIn; return }
+            // The key can't be read before the iPhone is first unlocked after a restart, and iOS may start
+            // the app before that (4.1.1): look again rather than ask to sign in.
+            if onlineToken == nil { onlineToken = OnlineKey.read() }
+            guard let key = onlineToken else {
+                if OnlineKey.locked { link = .searching; retryLater() } else { link = .signIn }
+                return
+            }
             probing = true
             if link != .signIn, link != .nearby { link = .connecting }
             Task {
                 // The main server, or its backup when the main one doesn't answer.
-                let up = await OnlineAccount.reachable(online)
+                var up = await OnlineAccount.reachable(online)
+                // One server just turned the key down: use one that knows it (4.1.1).
+                if up != nil, refusedSince != nil, let knows = await OnlineAccount.accepting(online, token: key).yes { up = knows }
                 probing = false
                 guard self.online == online, self.link != .wifi, self.socket == nil else { return }
                 if let up {
@@ -720,6 +728,7 @@ final class PhoneModel {
     private func handle(_ m: Message) {
         switch m.type {
         case "welcome":
+            refusedSince = nil
             if !isOnline {
                 token = m.token
                 UserDefaults.standard.set(m.token, forKey: "token")
@@ -770,9 +779,9 @@ final class PhoneModel {
             if isOnline {
                 socket?.cancel()
                 socket = nil
-                onlineToken = nil
-                OnlineKey.write(nil)
-                link = .signIn
+                link = .searching
+                // "Busy" is a server that's still starting. It isn't signed out: try again.
+                if m.busy == true { retryLater() } else { refused() }
             } else {
                 link = .needsPIN
             }
@@ -801,6 +810,30 @@ final class PhoneModel {
             pumpNearby()
         default:
             break
+        }
+    }
+
+    /// When your online server first said it doesn't know this iPhone's key (nil: it does).
+    @ObservationIgnored private var refusedSince: Date?
+
+    /// A server said it doesn't know this key (4.1.1). With a main server and backups that can be one that
+    /// hasn't heard about the sign-in yet, so ask them all: signed out only when every server that answers
+    /// says so, and still does a minute later (ten, if one of them is off). Before, one "no" threw the key away.
+    private func refused() {
+        guard let account = online, let key = onlineToken else { link = .signIn; return }
+        let since = refusedSince ?? Date()
+        refusedSince = since
+        Task {
+            let (yes, no, all) = await OnlineAccount.accepting(account, token: key)
+            guard online == account, onlineToken == key, socket == nil else { return }
+            if yes == nil, no, Date().timeIntervalSince(since) > (all ? 60 : 600) {
+                refusedSince = nil
+                onlineToken = nil
+                OnlineKey.write(nil)
+                link = .signIn
+            } else {
+                retryLater()
+            }
         }
     }
 
@@ -898,6 +931,7 @@ final class PhoneModel {
         case .failure(let e):
             return e.message
         case .success(let (key, account)):
+            refusedSince = nil
             switchServer {
                 onlineToken = key
                 OnlineKey.write(key)
@@ -1027,7 +1061,7 @@ final class PhoneModel {
         guard !listed.contains(where: { $0.id.hasPrefix("auto-mix-") }), !rawCatalog.tracks.isEmpty else { return [] }
         let have = Set(listed.map(\.id))
         let tagged = rawCatalog.tracks.reduce(0) { $0 + ($1.genre == nil ? 0 : 1) }
-        let key = "\(Int(Date().timeIntervalSince1970 / 86400))|\(rawCatalog.tracks.count)|\(tagged)|\(artistGenres.count)|\(have.sorted().joined(separator: ","))"
+        let key = "\(Int(Date().timeIntervalSince1970 / 86400))|\(catalogCount)|\(rawCatalog.tracks.count)|\(tagged)|\(artistGenres.count)|\(have.sorted().joined(separator: ","))"
         if let c = linkedMixCache, c.key == key { return c.lists }
         let tracks = rawCatalog.tracks.map { t -> Track in
             guard t.genre?.isEmpty ?? true, let g = artistGenres[t.artist.lowercased()] else { return t }
@@ -1044,8 +1078,11 @@ final class PhoneModel {
 
     /// Remembers each artist's genre from songs that have one (your Mac's list, or songs downloaded from it).
     private func learnGenres(_ tracks: [Track]) {
+        // Songs have their own genres now (4.1.1): an artist's is the one most of their songs have.
+        var counts: [String: [String: Int]] = [:]
+        for t in tracks { if let g = t.genre, !g.isEmpty, !t.artist.isEmpty { counts[t.artist.lowercased(), default: [:]][g, default: 0] += 1 } }
         var all = artistGenres
-        for t in tracks { if let g = t.genre, !g.isEmpty, !t.artist.isEmpty { all[t.artist.lowercased()] = g } }
+        for (artist, c) in counts { all[artist] = c.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key }
         guard all != artistGenres else { return }
         artistGenres = all
         UserDefaults.standard.set(all, forKey: "artistGenres")

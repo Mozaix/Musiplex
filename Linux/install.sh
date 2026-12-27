@@ -12,6 +12,7 @@ python3 -m venv "$dest/venv"
 install -m 755 "$here/musiplex_server.py" "$dest/musiplex_server.py"
 install -m 644 "$here/workload_tasks.py" "$dest/workload_tasks.py"
 install -m 644 "$here/focus_mode.py" "$dest/focus_mode.py"
+install -m 644 "$here/song_sense.py" "$dest/song_sense.py"
 install -m 644 "$here/focus_blocker.py" "$dest/focus_blocker.py"
 # The app window (shared with Android and Windows).
 install -m 644 "$here/../Client/musiplex.html" "$dest/musiplex.html"

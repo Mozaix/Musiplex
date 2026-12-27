@@ -58,6 +58,7 @@ final class AppModel {
     @ObservationIgnored private var sinceSmart = 0
     @ObservationIgnored private var autoplayFor: String?
     let genreLookup = GenreLookup()
+    let energy = EnergyScanner()
     /// The built-in browser (only exists while its window is open).
     let browser = Browser()
     /// A Linux (or other) Musiplex server whose Floaters are copied here.
@@ -181,11 +182,19 @@ final class AppModel {
         FocusController.shared.onChange = { [weak self] state in self?.server.sendFocus(state) }
         FocusController.shared.start()
         server.sendFocus(FocusController.shared.state)
-        library.artistGenres = genreLookup.genres
-        genreLookup.artists = { [library] in library.tracks.map(\.artist) }
-        genreLookup.onUpdate = { [weak self] genres in
-            self?.library.artistGenres = genres
+        library.lookedUp = { [genreLookup] in genreLookup.genre(for: $0) }
+        library.energies = energy.energies
+        library.detailsChanged()
+        genreLookup.songs = { [library] in library.withoutGenre }
+        genreLookup.onUpdate = { [weak self] in
+            self?.library.detailsChanged()
             self?.refreshGuess(force: true)
+        }
+        energy.onUpdate = { [weak self] _ in
+            guard let self else { return }
+            self.library.energies = self.energy.energies
+            self.library.detailsChanged()
+            self.refreshGuess(force: true)
         }
         // Startup: only what the first screen needs runs now. The rest (remote access, USB
         // and Bluetooth links, the linked server, Toddle, genre lookups, the hourly guess)
@@ -198,6 +207,7 @@ final class AppModel {
             self.online.songs = { [weak self] in self?.library.onlineSongs() ?? [] }
             self.online.playlists = { [weak self] in self?.library.onlinePlaylists() ?? [] }
             self.online.mixes = { [weak self] in self?.library.onlineMixes() ?? [] }
+            self.online.details = { [weak self] in self?.library.onlineDetails() ?? [:] }
             self.online.applyChanges = { [weak self] in self?.library.applyOnline($0) ?? 0 }
             // Your phone's music on this Mac (3.3.8): your own copy of a song when it's here.
             self.online.live.localID = { [weak self] song in self?.ownCopy(song.title, song.artist) }
@@ -231,7 +241,7 @@ final class AppModel {
             TaskHub.shared.startToddle()
             self.taskBluetooth = TaskBluetooth(accepts: self.server.taskKeyCheck)   // Workload sync with nearby phones
             self.replicateTasks()
-            self.genreLookup.start()
+            self.learnSongs()
             self.refreshGuess(force: true)
             self.measureLibrary()
             self.lastfm.flush()
@@ -498,6 +508,12 @@ final class AppModel {
         }
     }
 
+    /// New songs: finds their genres (if that's on) and measures how energetic they sound (4.1.1).
+    func learnSongs() {
+        genreLookup.start()
+        energy.wantAll(library.tracks.compactMap { t in library.url(for: t.id).map { (t.id, $0) } })
+    }
+
     /// Volume leveling on: measure the songs not measured yet, slowly, in the background.
     func measureLibrary() {
         guard SoundTuning.shared.settings.level else { return }
@@ -575,6 +591,7 @@ final class AppModel {
     func refreshGuess(force: Bool = false) {
         let hour = Calendar.current.component(.hour, from: Date())
         guard force || hour != guessHour || library.forYou.isEmpty else { return }
+        if hour != guessHour { learnSongs() }          // songs added since
         guessHour = hour
         library.setForYou(guess: recommender.guess(tracks: library.tracks), moment: Recommender.moment(),
                           mixes: recommender.mixes(tracks: library.tracks))

@@ -37,6 +37,9 @@ final class Recommender {
     private var saveTask: DispatchWorkItem?
     /// Cached genre per song (with gaps filled from the artist), rebuilt when the library changes.
     private var genreCache: (key: Int, map: [String: String])?
+    /// Songs with their copies put together (4.1.1), rebuilt when the library or what you played changes.
+    private var songCache: (key: Int, list: [Track])?
+    private var nameKeys: [String: String] = [:]
 
     /// Keep at most this many "played next" links per song.
     private let nextLimit = 10
@@ -189,42 +192,103 @@ final class Recommender {
 
     // MARK: Genres
 
-    /// Broad family for a genre tag, so "Trap", "Hip-Hop/Rap" and "Rap" count as one.
+    /// Broad family for a genre tag, so "Trap", "Hip-Hop/Rap" and "Rap" count as one. Whole words, first
+    /// match wins, so "Dancehall" isn't dance music and "Worship" isn't hip-hop (4.1.1).
     static func family(_ raw: String?) -> String? {
         guard let raw, !raw.isEmpty else { return nil }
-        let g = raw.lowercased()
+        if let known = families[raw] { return known }
+        let words = " " + raw.lowercased().replacingOccurrences(of: "r&b", with: "rnb").replacingOccurrences(of: "lo-fi", with: "lofi")
+            .map { $0.isLetter || $0.isNumber ? String($0) : " " }.joined() + " "
         let groups: [(String, [String])] = [
-            ("Hip-Hop/Rap", ["hip", "rap", "trap", "drill", "grime"]),
-            ("R&B/Soul", ["r&b", "rnb", "soul", "funk", "neo"]),
-            ("Electronic", ["electr", "house", "techno", "edm", "dance", "dubstep", "drum", "trance", "phonk", "synth", "ambient"]),
-            ("Rock", ["rock", "grunge", "punk", "metal", "emo", "shoegaze"]),
-            ("Alternative/Indie", ["altern", "indie", "psychedel", "lo-fi", "lofi", "bedroom"]),
-            ("Pop", ["pop", "k-pop", "j-pop"]),
-            ("Jazz/Blues", ["jazz", "blues", "swing"]),
-            ("Classical/Score", ["classic", "orchestr", "piano", "soundtrack", "score", "instrumental", "game"]),
-            ("Latin", ["latin", "reggaeton", "salsa", "bachata", "urbano"]),
-            ("Country/Folk", ["country", "folk", "acoustic", "singer"]),
-            ("Reggae/Afro", ["reggae", "afro", "dancehall", "amapiano"]),
-            ("Arabic", ["arab", "khaleeji", "shaabi"]),
+            ("K-Pop/J-Pop", ["k pop", "kpop", "j pop", "jpop", "c pop", "mandopop", "cantopop", "anime", "city pop"]),
+            ("Reggae/Afro", ["reggae", "afro*", "dancehall", "amapiano", "ska", "dub"]),
+            ("Latin", ["latin*", "reggaeton", "salsa", "bachata", "urbano", "brazilian", "bossa", "mpb", "sertanejo", "baile"]),
+            ("Chill/Ambient", ["ambient", "downtempo", "lofi", "chill*", "easy listening", "new age", "relaxation", "meditation", "lullabies", "trip hop"]),
+            ("Hip-Hop/Rap", ["hip hop", "hiphop", "rap", "trap", "drill", "grime", "rapper"]),
+            ("R&B/Soul", ["rnb", "soul", "funk", "motown", "neo soul"]),
+            ("Classical/Score", ["classic", "classical", "orchestr*", "piano", "soundtrack", "score", "instrumental", "video game", "game", "neo classical", "opera", "original score"]),
+            ("Jazz/Blues", ["jazz", "blues", "swing", "bop"]),
+            ("Rock", ["rock", "grunge", "punk", "metal", "metalcore", "hardcore", "emo", "shoegaze"]),
+            ("Alternative/Indie", ["altern*", "indie", "psychedel*", "bedroom*", "dream pop"]),
+            ("Electronic", ["electr*", "house", "techno", "edm", "dance", "dubstep", "drum*", "jungle", "breakbeat", "trance", "phonk", "synth*", "garage", "hyperpop"]),
+            ("Country/Folk", ["country", "folk", "acoustic", "singer", "bluegrass", "americana"]),
+            ("Arabic", ["arab*", "khaleeji", "shaabi", "levant", "egyptian", "maghreb"]),
+            ("Pop", ["pop", "vocal"]),
         ]
-        for (name, words) in groups where words.contains(where: { g.contains($0) }) { return name }
-        return raw.prefix(1).uppercased() + raw.dropFirst()
+        // "Indie Rock" and "Alternative Rock" are indie; "Classic Rock" is rock; "Trip Hop" is calm.
+        var found: String?
+        if words.contains(" trip hop ") { found = "Chill/Ambient" }
+        else if words.contains(" rock "), words.contains(" indie ") || words.contains(" alternative ") { found = "Alternative/Indie" }
+        else if words.contains(" rock ") { found = "Rock" }
+        for (name, list) in groups where found == nil {
+            if list.contains(where: { $0.hasSuffix("*") ? words.contains(" " + String($0.dropLast())) : words.contains(" \($0) ") }) { found = name }
+        }
+        let family = found ?? raw.prefix(1).uppercased() + raw.dropFirst()
+        families[raw] = family
+        return family
+    }
+    nonisolated(unsafe) private static var families: [String: String] = [:]
+
+    /// The song without its version or copy: every copy of a song answers the same.
+    func nameKey(_ t: Track) -> String {
+        let raw = t.title + "\u{1}" + t.artist
+        if let k = nameKeys[raw] { return k }
+        let k = SongName.key(t)
+        nameKeys[raw] = k
+        return k
     }
 
-    /// Genre family for every song; songs without a tag borrow their artist's most common genre.
+    /// One of each song (4.1.1). A library often has a song twice (two folders, an album and a playlist,
+    /// a slowed version), and before, each copy was a song of its own to the mixes: the same one came
+    /// twice, and one you'd played fifty times was "new" because its other copy wasn't. The copy kept is the
+    /// one you play most, then the best sounding.
+    func songs(_ tracks: [Track]) -> [Track] {
+        var h = Hasher()
+        for t in tracks { h.combine(t.id); h.combine(t.title); h.combine(t.genre); h.combine(t.energy); h.combine(store.stats[t.id]?.p) }
+        let key = h.finalize()
+        if let c = songCache, c.key == key { return c.list }
+        var best: [String: Track] = [:], order: [String] = []
+        for t in tracks {
+            let k = nameKey(t)
+            guard let b = best[k] else { best[k] = t; order.append(k); continue }
+            let p = store.stats[t.id]?.p ?? 0, q = store.stats[b.id]?.p ?? 0
+            var win = p != q ? p > q : t.kbps != b.kbps ? t.kbps > b.kbps : t.id < b.id
+            // The song itself before a slowed or remixed version you haven't played more.
+            if p == q, SongName.norm(t.title).count != SongName.norm(b.title).count { win = t.title.count < b.title.count }
+            if win { best[k] = t }
+        }
+        let list = order.compactMap { best[$0] }
+        songCache = (key, list)
+        return list
+    }
+
+    /// Plays, skips and when it was last heard, of all copies of each song together (by `nameKey`).
+    func heard(_ tracks: [Track]) -> [String: (plays: Int, skips: Int, last: Double)] {
+        var out: [String: (plays: Int, skips: Int, last: Double)] = [:]
+        for t in tracks {
+            guard let s = store.stats[t.id] else { continue }
+            let o = out[nameKey(t)] ?? (0, 0, 0)
+            out[nameKey(t)] = (o.plays + s.p, o.skips + s.k, max(o.last, s.l))
+        }
+        return out
+    }
+
+    /// Genre family for every song; songs without a genre borrow their artist's most common one.
     func genres(_ tracks: [Track]) -> [String: String] {
-        // Rebuilt when the song count or the number of tagged songs changes.
-        let key = tracks.count &* 31 &+ tracks.reduce(0) { $0 &+ ($1.genre == nil ? 0 : 1) }
+        // Rebuilt when a song or a genre changes.
+        var h = Hasher()
+        for t in tracks { h.combine(t.id); h.combine(t.genre) }
+        let key = h.finalize()
         if let cache = genreCache, cache.key == key { return cache.map }
         var byArtist: [String: [String: Int]] = [:]
         var map: [String: String] = [:]
         for t in tracks {
             guard let f = Self.family(t.genre) else { continue }
             map[t.id] = f
-            byArtist[t.artist.lowercased(), default: [:]][f, default: 0] += 1
+            byArtist[SongName.primary(t.artist), default: [:]][f, default: 0] += 1
         }
         for t in tracks where map[t.id] == nil {
-            if let best = byArtist[t.artist.lowercased()]?.max(by: { $0.value < $1.value })?.key { map[t.id] = best }
+            if let best = byArtist[SongName.primary(t.artist)]?.max(by: { ($0.value, $1.key) < ($1.value, $0.key) })?.key { map[t.id] = best }
         }
         genreCache = (key, map)
         return map
@@ -234,10 +298,11 @@ final class Recommender {
     func taste(_ tracks: [Track]) -> [(genre: String, share: Double)] {
         let map = genres(tracks)
         var weight: [String: Double] = [:]
-        for t in tracks {
+        let heard = heard(tracks)
+        for t in songs(tracks) {
             guard let g = map[t.id] else { continue }
-            let s = store.stats[t.id]
-            weight[g, default: 0] += 1 + Double(s?.p ?? 0) * 3 - Double(s?.k ?? 0)
+            let s = heard[nameKey(t)]
+            weight[g, default: 0] += 1 + Double(s?.plays ?? 0) * 3 - Double(s?.skips ?? 0)
         }
         let total = max(weight.values.reduce(0) { $0 + max($1, 0) }, 1)
         return weight.map { ($0.key, max($0.value, 0) / total) }.filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }
@@ -257,7 +322,8 @@ final class Recommender {
         let map = genres(tracks)
         let share = Dictionary(taste(tracks).map { ($0.genre, $0.share) }, uniquingKeysWith: { a, _ in a })
         var rng = SeededRandom(seed: UInt64(Date().timeIntervalSince1970 / 86400))
-        return tracks.filter { store.stats[$0.id] == nil }
+        let heard = heard(tracks)
+        return songs(tracks).filter { heard[nameKey($0)] == nil }
             .map { ($0.id, (map[$0.id].flatMap { share[$0] } ?? 0) * 4 + Double.random(in: 0...1, using: &rng)) }
             .sorted { $0.1 > $1.1 }
             .prefix(count).map(\.0)
@@ -276,7 +342,9 @@ final class Recommender {
     func surpriseNext(after current: String?, recent: [String], tracks: [Track], date: Date = Date()) -> String? {
         guard !tracks.isEmpty else { return nil }
         let map = genres(tracks)
-        let avoid = Set(recent.suffix(60) + [current].compactMap { $0 })
+        // Not the same song again from another copy or version of it either.
+        let avoidIDs = Set(recent.suffix(60) + [current].compactMap { $0 })
+        let avoid = Set(tracks.filter { avoidIDs.contains($0.id) }.map(nameKey))
         let nowTrack = current.flatMap { id in tracks.first { $0.id == id } }
         let nowGenre = current.flatMap { map[$0] }
         let lastArtists = recent.suffix(2).compactMap { id in tracks.first { $0.id == id }?.artist }
@@ -290,7 +358,7 @@ final class Recommender {
 
         var scored: [(id: String, score: Double)] = []
         scored.reserveCapacity(tracks.count)
-        for t in tracks where !avoid.contains(t.id) {
+        for t in songs(tracks) where !avoid.contains(nameKey(t)) {
             let s = store.stats[t.id]
             var score = liking(t.id)
             if let n = links[t.id] { score += 3 * Double(n) / linkMax }          // you often play this next
@@ -326,7 +394,7 @@ final class Recommender {
 
         // Seeded by the hour, so it doesn't reshuffle every time you look.
         var rng = SeededRandom(seed: UInt64(date.timeIntervalSince1970 / 3600))
-        var scored: [(id: String, score: Double)] = tracks.map { t in
+        var scored: [(id: String, score: Double)] = songs(tracks).map { t in
             let s = store.stats[t.id]
             var score = liking(t.id) + 1.5 * timeFit(s, hour: hour, weekend: weekend)
             if let g = map[t.id] { score += 2 * (genreNow[g] ?? 0) / genreMax + (tasteShare[g] ?? 0) }
@@ -338,7 +406,7 @@ final class Recommender {
 
         // At most two songs per artist, so it isn't one album on repeat.
         var perArtist: [String: Int] = [:]
-        let artist = Dictionary(tracks.map { ($0.id, $0.artist) }, uniquingKeysWith: { a, _ in a })
+        let artist = Dictionary(tracks.map { ($0.id, SongName.primary($0.artist)) }, uniquingKeysWith: { a, _ in a })
         var out: [String] = []
         for item in scored where out.count < count {
             let a = artist[item.id] ?? ""

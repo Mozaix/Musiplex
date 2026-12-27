@@ -40,7 +40,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install aiohttp mutagen zeroconf pyinstaller pillow pywebview pystray
           pyinstaller --onefile --noconsole --name Musiplex --icon Linux/musiplex.png `
-            --paths Linux --hidden-import musiplex_server --hidden-import workload_tasks --hidden-import focus_mode --collect-submodules zeroconf `
+            --paths Linux --hidden-import musiplex_server --hidden-import workload_tasks --hidden-import focus_mode --hidden-import song_sense --collect-submodules zeroconf `
             --collect-all webview --hidden-import clr --hidden-import pystray._win32 `
             --add-data "Client/musiplex.html;." --add-data "Client/jam.html;." --add-data "Linux/musiplex.png;." --add-data "Windows/focus_blocker.ps1;." `
             Windows/musiplex_windows.py
@@ -52,7 +52,7 @@ jobs:
           pyinstaller --onefile --noconsole --name MusiplexServer --icon Linux/musiplex.png `
             --paths Linux --paths Linux/cloud --hidden-import musiplex_server --hidden-import musiplex_cloud `
             --hidden-import server_app --hidden-import pair_code --hidden-import musiplex_pair `
-            --hidden-import workload_tasks --hidden-import focus_mode --collect-submodules zeroconf `
+            --hidden-import workload_tasks --hidden-import focus_mode --hidden-import song_sense --collect-submodules zeroconf `
             --add-data "Linux/cloud/server_app.html;." --add-data "Linux/cloud/musiplex-server.svg;." `
             --add-data "Client/musiplex.html;." --add-data "Client/jam.html;." --add-data "Linux/musiplex.png;." `
             Windows/musiplex_online_windows.py

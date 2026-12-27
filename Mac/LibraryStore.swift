@@ -459,25 +459,33 @@ final class LibraryStore {
         CGImageDestinationFinalize(dest)
     }
 
-    /// Genres looked up per artist (used for songs without a genre tag).
-    @ObservationIgnored var artistGenres: [String: String] = [:] {
-        didSet { if !entries.isEmpty { install(entries, save: false) } }
+    /// The genre looked up for a song without one in its file.
+    @ObservationIgnored var lookedUp: ((Track) -> String?)?
+    /// How energetic each song sounds (4.1.1).
+    @ObservationIgnored var energies: [String: Double] = [:]
+    /// New genres or sounds are in: every song gets them.
+    func detailsChanged() {
+        if !entries.isEmpty { install(entries, save: false) }
+    }
+    /// Songs whose file says no genre (and you haven't typed one).
+    var withoutGenre: [Track] {
+        entries.compactMap { $0.track.genre == nil && overrides[$0.track.id]?.genre == nil ? byID[$0.track.id] : nil }
     }
 
     private func install(_ new: [Entry], save: Bool) {
         entries = new
         paths = Dictionary(new.map { ($0.track.id, $0.path) }, uniquingKeysWith: { a, _ in a })
-        let looked = artistGenres
         let all = Dictionary(new.map { e -> (String, Track) in
             var t = e.track
-            if t.genre == nil, let g = looked[GenreLookup.primary(t.artist)], !g.isEmpty { t.genre = g }
             if let o = overrides[t.id] {
                 if let v = o.title { t.title = v }
                 if let v = o.artist { t.artist = v }
                 if let v = o.album { t.album = v }
                 if let v = o.genre { t.genre = v }
             }
+            if t.genre == nil { t.genre = lookedUp?(t) }
             t.gain = gains[t.id]
+            if let e = energies[t.id], e >= 0 { t.energy = e }
             return (t.id, t)
         }, uniquingKeysWith: { a, _ in a })
         byID = all
@@ -699,6 +707,19 @@ final class LibraryStore {
     /// doesn't have the genres looked up here.
     func onlineMixes() -> [(mix: Mix, paths: [String])] {
         mixes.map { mix in (mix: mix, paths: mix.trackIDs.compactMap { paths[$0].flatMap(onlinePath) }) }
+    }
+
+    /// Each song's genre and how energetic it sounds, for Musiplex Online (4.1.1): its files don't say.
+    func onlineDetails() -> [String: [String: Any]] {
+        var out: [String: [String: Any]] = [:]
+        for t in tracks where t.genre != nil || t.energy != nil {
+            guard let rel = paths[t.id].flatMap(onlinePath) else { continue }
+            var d: [String: Any] = [:]
+            if let g = t.genre { d["genre"] = g }
+            if let e = t.energy { d["energy"] = e }
+            out[rel] = d
+        }
+        return out
     }
 
     /// Changes made to your playlists on your other devices (sent back by Musiplex Online), made

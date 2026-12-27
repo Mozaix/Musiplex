@@ -35,6 +35,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import copy
 import getpass
 import html
 import hashlib
@@ -183,12 +184,22 @@ class Accounts:
 
     def load(self):
         try:
-            self.db = json.loads(self.file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            self.db = {}
+            db = json.loads(self.file.read_text(encoding="utf-8"))
+            if not isinstance(db, dict):
+                raise ValueError
+        except FileNotFoundError:
+            db = {}
+        except (OSError, ValueError) as e:
+            # Never go on as if there were no accounts (4.1.1): the next save would sign everyone out for good.
+            if getattr(self, "db", None):
+                print(f"Couldn't read accounts.json ({type(e).__name__}); keeping what was read before.", flush=True)
+                return
+            raise SystemExit(f"Couldn't read {self.file} ({e}). Nothing was changed.")
         for k in ("users", "sessions", "invites", "settings"):
-            self.db.setdefault(k, {})
+            db.setdefault(k, {})
+        self.db = db
         self.seen = self.stamp()
+        self.base = copy.deepcopy(db)
 
     def sync(self) -> bool:
         """Changed by one of the commands (adduser, invite, google…) since we last looked?"""
@@ -197,13 +208,103 @@ class Accounts:
             return True
         return False
 
+    # With several servers, each can change this file at the same moment (4.1.1). So it also says what was
+    # taken out and when ("gone"), and when a person or the settings last changed ("changed"), and the
+    # servers put their files together instead of the newest one replacing the others: before, someone
+    # who had just signed in at one server was signed out when another one saved its own list.
+
+    def note_changes(self):
+        gone = self.db.setdefault("gone", {})
+        changed = self.db.setdefault("changed", {})
+        t = now()
+        for part, life in (("users", None), ("sessions", SESSION_LIFE), ("invites", 30 * 86400)):
+            was, here, out = self.base.get(part) or {}, self.db[part], gone.setdefault(part, {})
+            for k in was:
+                if k not in here:
+                    out[k] = t
+            for k in [k for k, at in out.items() if life and t - at > life]:
+                del out[k]
+        people = changed.setdefault("users", {})
+        for name, u in self.users.items():
+            if u != (self.base.get("users") or {}).get(name):
+                people[name] = t
+        if self.settings != (self.base.get("settings") or {}):
+            changed["settings"] = t
+
+    def merge(self, other: dict, newer: bool, main: str | None = None) -> set[str] | None:
+        """Puts another server's accounts together with these. `newer`: its file was saved last (decides
+        where neither says when it changed). `main`: which of the two is the main server, "theirs" or
+        "ours": it says what the addresses are. None: nothing was new here. Otherwise the people whose
+        server has to start again."""
+        if not isinstance(other, dict) or any(not isinstance(other.get(k), dict) for k in ("users", "sessions", "settings")):
+            return None
+        mine, old = copy.deepcopy(self.db), copy.deepcopy(self.db)
+        part = lambda db, a, b: ((db.get(a) or {}).get(b) or {})
+        gone = {}
+        for k in ("users", "sessions", "invites"):
+            a, b = part(mine, "gone", k), part(other, "gone", k)
+            gone[k] = {x: max(a.get(x, 0), b.get(x, 0)) for x in {*a, *b}}
+        at_mine, at_theirs = part(mine, "changed", "users"), part(other, "changed", "users")
+        users, stale = {}, []
+        for name in sorted({*mine["users"], *other["users"]}):
+            a, b = mine["users"].get(name), other["users"].get(name)
+            ta, tb = at_mine.get(name, 0), at_theirs.get(name, 0)
+            theirs = a is None or (b is not None and (tb > ta or (tb == ta and newer)))
+            u = b if theirs else a
+            if name in gone["users"] and gone["users"][name] >= u.get("created", 0):
+                continue
+            users[name] = u
+            if a and b and a.get("password") != b.get("password"):       # signed in with the old password since
+                stale.append((name, mine if theirs else other, max(ta, tb)))
+        sessions = {}
+        for k in {*mine["sessions"], *other["sessions"]}:
+            a, b = mine["sessions"].get(k), other["sessions"].get(k)
+            s = max((x for x in (a, b) if x), key=lambda x: (x.get("seen", 0), json.dumps(x, sort_keys=True)))
+            if k in gone["sessions"] or s.get("user") not in users:
+                continue
+            if any(s["user"] == n and k in db["sessions"] and s.get("created", 0) > t > 0 for n, db, t in stale):
+                continue
+            sessions[k] = s
+        invites = {k: v for k, v in {**(other.get("invites") or {}), **mine["invites"]}.items() if k not in gone["invites"]}
+        # Two people added at two servers at once can get the same place (its ports): the later one moves.
+        taken = set()
+        for name in sorted(users, key=lambda n: (users[n].get("created", 0), n)):
+            if users[name]["slot"] in taken:
+                users[name] = {**users[name], "slot": next(i for i in range(len(users) + 1)
+                                                            if i not in taken and all(u["slot"] != i for u in users.values()))}
+            taken.add(users[name]["slot"])
+        ta, tb = (mine.get("changed") or {}).get("settings", 0), (other.get("changed") or {}).get("settings", 0)
+        settings = dict(other["settings"] if tb > ta or (tb == ta and newer) else mine["settings"])
+        if main:
+            lead = other["settings"] if main == "theirs" else mine["settings"]
+            for k in ("public", "servers", "id_root"):
+                settings.pop(k, None)
+                if k in lead:
+                    settings[k] = lead[k]
+        self.db = {**mine, "users": users, "sessions": sessions, "invites": invites, "settings": settings, "gone": gone,
+                   "changed": {"users": {n: max(at_mine.get(n, 0), at_theirs.get(n, 0)) for n in users
+                                         if n in at_mine or n in at_theirs}, **({"settings": max(ta, tb)} if ta or tb else {})}}
+        blank = {"gone": {"users": {}, "sessions": {}, "invites": {}}, "changed": {"users": {}}}
+        if self.db == {**blank, **old}:
+            self.db = old
+            return None
+        self.write()
+        for name in users:
+            (self.music(name) / "Floaters").mkdir(parents=True, exist_ok=True)
+        return {n for n in old["users"] if n not in users or old["users"][n]["slot"] != users[n]["slot"]}
+
     def save(self):
+        self.note_changes()
+        self.write()
+
+    def write(self):
         tmp = self.file.with_suffix(".tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(json.dumps(self.db, indent=1))
         tmp.replace(self.file)
         self.seen = self.stamp()
+        self.base = copy.deepcopy(self.db)
 
     @property
     def settings(self) -> dict:
@@ -886,6 +987,9 @@ class Cloud:
         try:
             async with self.http.request(request.method, url, params=query, headers=headers, data=data,
                                          allow_redirects=False) as r:
+                if r.status == 401 and not path.startswith("/jam"):
+                    b.token = None        # as above: its key changed, the person is still signed in
+                    return web.Response(status=503, text="Starting up, try again in a few seconds.")
                 out = web.StreamResponse(status=r.status, headers={**CORS, **{h: r.headers[h] for h in KEEP_HEADERS if h in r.headers}})
                 await out.prepare(request)
                 async for chunk in r.content.iter_chunked(1 << 16):
@@ -920,7 +1024,11 @@ class Cloud:
             hello = json.loads(first.data)
         except ValueError:
             hello = {}
-        s = self.accounts.session(hello.get("token")) if hello.get("type") == "hello" else None
+        s = None
+        if hello.get("type") == "hello" and isinstance(hello.get("token"), str):
+            s = self.accounts.session(hello["token"])
+            if not s and await self.pair.ask_accounts():       # signed in at another server a moment ago (4.1.1)
+                s = self.accounts.session(hello["token"])
         if not s:
             await ws.send_str(json.dumps({"type": "denied", "signIn": True}))
             await ws.close()
@@ -928,15 +1036,21 @@ class Cloud:
         key, sess = s
         token = hello["token"]
         b = self.backend(sess["user"])
+        up = None
         for _ in range(40):                       # just started: give it a moment
             if b.key():
+                try:
+                    up = await self.http.ws_connect(f"ws://127.0.0.1:{b.ws}/", heartbeat=None, max_msg_size=16 << 20)
+                    break
+                except Exception:
+                    pass
+            if ws.closed:
                 break
             await asyncio.sleep(0.5)
-        try:
-            up = await self.http.ws_connect(f"ws://127.0.0.1:{b.ws}/", heartbeat=None, max_msg_size=16 << 20)
-        except Exception:
-            await ws.send_str(json.dumps({"type": "denied", "busy": True}))
-            await ws.close()
+        if up is None:
+            # Still starting: just hang up, and the device tries again. (Before 4.1.1 this answered "denied",
+            # and an iPhone took that for signed out and threw its key away.)
+            await ws.close(code=1013, message=b"starting")
             return ws
         self.sockets.setdefault(key, set()).add(ws)
         self.live[sess["user"]] = self.live.get(sess["user"], 0) + 1
@@ -952,11 +1066,14 @@ class Cloud:
                 return json.dumps(m)
             return text
 
-        def outward(text: str) -> str:
+        def outward(text: str) -> str | None:
             try:
                 m = json.loads(text)
             except ValueError:
                 return text
+            if isinstance(m, dict) and m.get("type") == "denied":
+                b.token = None            # its key changed: read it again. The person is still signed in.
+                return None
             if isinstance(m, dict) and m.get("type") in ("welcome", "state", "promoted"):
                 self.note_jam(sess["user"], m.get("state"))
             if isinstance(m, dict) and m.get("type") == "welcome":
@@ -977,7 +1094,10 @@ class Cloud:
         async def from_server():
             async for msg in up:
                 if msg.type == WSMsgType.TEXT:
-                    await ws.send_str(outward(msg.data))
+                    out = outward(msg.data)
+                    if out is None:
+                        break
+                    await ws.send_str(out)
                 elif msg.type in (WSMsgType.CLOSE, WSMsgType.ERROR):
                     break
 

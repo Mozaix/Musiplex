@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Made for You: Daily Mixes, Discover Weekly, moods, Forgotten Favorites, and Blend.
+/// Made for You: a mix per favourite genre, Discover Weekly, moods, Forgotten Favorites, and Blend.
 struct MadeForYouView: View {
     @Environment(AppModel.self) private var model
     @State private var note = ""

@@ -41,6 +41,7 @@ from pathlib import Path
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
 import focus_mode
+import song_sense
 
 try:
     import mutagen
@@ -55,7 +56,7 @@ except ImportError:  # Bonjour is optional (Tailscale / typed address still work
 
 AUDIO = {".mp3", ".m4a", ".mp4", ".aac", ".wav", ".aif", ".aiff", ".flac", ".ogg", ".opus", ".caf"}
 WINDOWS = os.name == "nt"
-VERSION = "4.1"
+VERSION = "4.1.1"
 RELEASES = "https://api.github.com/repos/Mozaix/Musiplex/releases/latest"
 CONFIG = (Path(os.environ.get("APPDATA", Path.home())) / "Musiplex" if WINDOWS
           else Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "musiplex")
@@ -349,6 +350,11 @@ class Library:
         self.playlists_file = CONFIG / "playlists.json"
         self.mixes_file = CONFIG / "mixes.json"
         self.history_file = CONFIG / "history.json"
+        self.details_file = CONFIG / "song-details.json"
+        # Genres and how energetic songs sound, from your Mac (4.1.1): id -> {"genre", "energy"}
+        self.details: dict[str, dict] = self._load(self.details_file, {})
+        self.genres = song_sense.GenreLookup(CONFIG / "genres.json")
+        self.stamp = 0                           # goes up when songs or what's known about them change
         self.entries: dict[str, dict] = {}       # path -> {"mtime", "track"}
         self.paths: dict[str, str] = {}          # id -> path
         self.tracks: list[dict] = []
@@ -471,8 +477,15 @@ class Library:
         self.paths = {}
         floaters = str(FLOATERS)
         for path, entry in self.entries.items():
-            t = entry["track"]
+            t = dict(entry["track"])             # a copy: what's looked up isn't in the file
             self.paths[t["id"]] = path
+            d = self.details.get(t["id"]) or {}
+            if not t.get("genre"):
+                t["noGenre"] = True
+                if (g := d.get("genre") or self.genres.genre(t)):
+                    t["genre"] = g
+            if isinstance(d.get("energy"), (int, float)):
+                t["energy"] = d["energy"]
             if path.startswith(floaters):
                 t["floater"] = True
             else:
@@ -481,6 +494,7 @@ class Library:
         tracks.sort(key=lambda t: t["title"].lower())
         self.tracks = tracks
         self.by_id = {t["id"]: t for t in tracks}
+        self.stamp += 1
 
     # ---- catalog
 
@@ -857,8 +871,9 @@ class Session:
         if not self.lib.tracks:
             return None
         cur = self.lib.by_id.get(self.current() or "")
-        avoid = set(self.recent) | set(self.state["queue"][-30:])
-        pool = [t for t in self.lib.tracks if t["id"] not in avoid] or self.lib.tracks
+        # Nor another copy or version of one of those (4.1.1).
+        avoid = {song_sense.key(self.lib.by_id[i]) for i in {*self.recent, *self.state["queue"][-30:]} if i in self.lib.by_id}
+        pool = [t for t in self.songs() if song_sense.key(t) not in avoid] or self.lib.tracks
         if len(pool) > 600:
             pool = random.sample(pool, 600)
         st = self.stats
@@ -878,15 +893,20 @@ class Session:
             weights.append(w)
         return random.choices(pool, weights=weights)[0]["id"]
 
+    def songs(self) -> list[dict]:
+        """One of each song in the library (copies and versions put together)."""
+        return song_sense.songs(self.lib.tracks, self.stats.songs)
+
     def guess(self, size=25) -> list[str]:
         """Guess: songs for this moment (hour and kind of day), from what you play then."""
         st = self.stats
-        scored = sorted(((st.now_fit(t["id"]) * st.like(t["id"]), t["id"]) for t in self.lib.tracks), reverse=True)
+        mine = self.songs()
+        scored = sorted(((st.now_fit(t["id"]) * st.like(t["id"]), t["id"]) for t in mine), reverse=True)
         ids = [i for score, i in scored if score > 0][:size]
         if len(ids) < size:               # not much history yet: fill from your favourite genres
-            liked = sorted(self.lib.tracks, key=lambda t: -st.like(t["id"]))
+            liked = sorted(mine, key=lambda t: -st.like(t["id"]))
             genres = {t.get("genre") for t in liked[:50] if t.get("genre")}
-            extra = [t["id"] for t in self.lib.tracks if t["id"] not in ids and (not genres or t.get("genre") in genres)]
+            extra = [t["id"] for t in mine if t["id"] not in ids and (not genres or t.get("genre") in genres)]
             random.Random(time.strftime("%Y%m%d%H")).shuffle(extra)
             ids += extra[:size - len(ids)]
         return ids
@@ -909,7 +929,7 @@ class Session:
             w += 1.5 if t["artist"] == seed["artist"] else 0
             w += 2 * min(1, follows.get(t["id"], 0) / 3)
             return w
-        rest = sorted((t for t in tracks if t["id"] != seed["id"]), key=score, reverse=True)
+        rest = sorted((t for t in self.songs() if song_sense.key(t) != song_sense.key(seed)), key=score, reverse=True)
         out, per = [seed["id"]], {}
         for t in rest:
             if per.get(t["artist"], 0) >= (8 if artist else 3):
@@ -921,48 +941,8 @@ class Session:
         return out
 
     def mixes(self) -> list[dict]:
-        """Made for You: a Daily Mix per favourite genre, Discover Weekly, moods, Forgotten Favorites."""
-        tracks, st = self.lib.tracks, self.stats
-        if not tracks:
-            return []
-        liked = lambda t: st.songs.get(t["id"], {}).get("p", 0)
-        genres: dict[str, float] = {}
-        for t in tracks:
-            if t.get("genre"):
-                genres[t["genre"]] = genres.get(t["genre"], 0) + 1 + liked(t)
-        day = random.Random(time.strftime("%Y%m%d"))
-        def pick(pool, n=25):
-            pool = sorted(pool, key=lambda t: -(liked(t) + day.random() * 2))
-            out, per = [], {}
-            for t in pool:
-                if per.get(t["artist"], 0) < 3:
-                    per[t["artist"]] = per.get(t["artist"], 0) + 1
-                    out.append(t["id"])
-                if len(out) >= n:
-                    break
-            return out
-        lists = []
-        for i, (g, _) in enumerate(sorted(genres.items(), key=lambda kv: -kv[1])[:3]):
-            ids = pick([t for t in tracks if t.get("genre") == g])
-            if len(ids) >= 5:
-                lists.append({"id": f"auto-mix-{i + 1}", "name": f"Daily Mix {i + 1}", "subtitle": f"auto · {g}", "trackIDs": ids})
-        week = random.Random(time.strftime("%G%V"))
-        fresh = [t for t in tracks if liked(t) <= 1]
-        week.shuffle(fresh)
-        if len(fresh) >= 5:
-            lists.append({"id": "auto-discover", "name": "Discover Weekly", "subtitle": "auto · songs you haven't really heard", "trackIDs": [t["id"] for t in fresh[:30]]})
-        moods = {"chill": ("Chill", ("ambient", "acoustic", "jazz", "lo-fi", "classical", "folk", "soul", "r&b", "indie")),
-                 "energy": ("Energy", ("rock", "dance", "electronic", "hip-hop", "rap", "pop", "metal", "punk", "house")),
-                 "focus": ("Focus", ("classical", "ambient", "instrumental", "soundtrack", "lo-fi", "jazz", "electronic"))}
-        for key, (name, words) in moods.items():
-            ids = pick([t for t in tracks if any(w in (t.get("genre") or "").lower() for w in words)])
-            if len(ids) >= 8:
-                lists.append({"id": f"auto-mood-{key}", "name": name, "subtitle": f"auto · {name.lower()} songs from your library", "trackIDs": ids})
-        old = now() - 45 * 86400
-        forgot = [t for t in tracks if liked(t) >= 3 and st.songs[t["id"]].get("last", 0) < old]
-        if len(forgot) >= 5:
-            lists.append({"id": "auto-forgotten", "name": "Forgotten Favorites", "subtitle": "auto · loved, not heard in a while", "trackIDs": pick(forgot)})
-        return lists
+        """Made for You: a mix per favourite genre, Discover Weekly, moods, Forgotten Favorites (song_sense.py)."""
+        return song_sense.mixes(self.lib.tracks, self.stats.songs)
 
     def _smart_and_autoplay(self):
         s = self.state
@@ -1248,8 +1228,9 @@ class Server:
             self.guess_cache = (moment + time.strftime("%H"), self.session.guess())
         extra = [{"id": "auto-surprise", "name": "Surprise", "subtitle": "auto", "trackIDs": []},
                  {"id": "auto-guess", "name": "Guess", "subtitle": f"auto · {moment}", "trackIDs": self.guess_cache[1]}]
-        if not self.mix_cache or self.mix_cache[0] != time.strftime("%Y%m%d"):
-            self.mix_cache = (time.strftime("%Y%m%d"), self.session.mixes())
+        today = f"{time.strftime('%Y%m%d')} {self.library.stamp}"
+        if not self.mix_cache or self.mix_cache[0] != today:
+            self.mix_cache = (today, self.session.mixes())
         extra += self.made_for_you(self.mix_cache[1])
         return json.dumps(self.library.catalog(extra, self.cfg.get("settled") or [])).encode()
 
@@ -1285,6 +1266,66 @@ class Server:
             self.sent_mixes = {"at": now(), "lists": out}
             Library._save(self.library.mixes_file, self.sent_mixes)
         return changed
+
+    def keep_details(self, details: dict, root) -> bool:
+        """Keeps each song's genre and how energetic it sounds, as your Mac found them (4.1.1). True if they changed."""
+        out = {}
+        for raw, d in list(details.items())[:50000]:
+            rel = self.library_path(str(raw))
+            if rel is None or not isinstance(d, dict):
+                continue
+            one = {}
+            if isinstance(d.get("genre"), str) and d["genre"].strip():
+                one["genre"] = d["genre"].strip()[:60]
+            if isinstance(d.get("energy"), (int, float)) and 0 <= d["energy"] <= 1:
+                one["energy"] = round(float(d["energy"]), 3)
+            if one:
+                out[track_id(str(root / rel))] = one
+        # Added to what another computer sent before.
+        both = {**self.library.details, **out}
+        if both == self.library.details:
+            return False
+        self.library.details = both
+        Library._save(self.library.details_file, both)
+        self.library._install()
+        return True
+
+    # ---- genres (4.1.1)
+
+    def genres_on(self) -> bool:
+        return bool(self.cfg.get("findGenres")) and not self.cloud
+
+    def find_genres(self):
+        """Looks up songs without a genre, if you turned that on."""
+        if self.genres_on() and self.client:
+            self.library.genres.start([t for t in self.library.tracks if t.get("noGenre") and not self.library.details.get(t["id"], {}).get("genre")],
+                                      self.client, self.genres_found)
+
+    def genres_found(self):
+        self.library._install()
+        self.broadcast({"type": "library"})
+
+    async def genre_finder(self):
+        while True:
+            await asyncio.sleep(20)
+            self.find_genres()
+            await asyncio.sleep(3600)
+
+    async def local_genres(self, request):
+        """Your Taste › Find genres online."""
+        if not self.local(request, write=True):
+            return web.Response(status=403)
+        self.cfg["findGenres"] = bool((await request.json()).get("on"))
+        Library._save(self.cfg_file, self.cfg)
+        if self.genres_on():
+            self.find_genres()
+        else:
+            self.library.genres.stop()
+        return web.json_response(self.genre_state())
+
+    def genre_state(self) -> dict:
+        return {"on": self.genres_on(), "remaining": self.library.genres.remaining if self.library.genres.running else 0,
+                "missing": sum(1 for t in self.library.tracks if not t.get("genre"))}
 
     # ---- HTTP
 
@@ -1746,6 +1787,8 @@ class Server:
             if self.library.from_computer(key or pid, str(item.get("name") or ""), ids, source, pid=pid, who=who):
                 changed += 1
         mixed = isinstance(body.get("mixes"), list) and self.keep_mixes(body["mixes"], root)
+        if isinstance(body.get("details"), dict):
+            mixed = self.keep_details(body["details"], root) or mixed
         if changed or mixed:
             self.broadcast({"type": "library"})
         answer = {"playlists": len(lists), "changed": changed}
@@ -1789,10 +1832,11 @@ class Server:
         genres = sorted(({"name": g, "songs": c[0], "plays": c[1]} for g, c in counts.items()),
                         key=lambda x: (-x["plays"], -x["songs"]))[:12]
         top = {g["name"] for g in genres[:4]}
-        unplayed = [t["id"] for t in self.library.tracks if t.get("genre") in top and t["id"] not in self.stats.songs]
+        played = song_sense.heard(self.library.tracks, self.stats.songs)
+        unplayed = [t["id"] for t in self.session.songs() if t.get("genre") in top and song_sense.key(t) not in played]
         random.Random(time.strftime("%Y%m%d")).shuffle(unplayed)
         settled = self.cfg.get("settled") or []
-        return web.json_response({"genres": genres, "suggested": unplayed[:20], "settled": settled,
+        return web.json_response({"genres": genres, "suggested": unplayed[:20], "settled": settled, "find": self.genre_state(),
                                   "plays": sum(s["p"] for s in self.stats.songs.values())})
 
     async def local_discover(self, request):
@@ -2475,10 +2519,18 @@ class Server:
         o.setdefault("computer", str(uuid.uuid4()))
         lists = self.playlists_for_online()
         body = {"source": socket.gethostname().split(".")[0] or self.name, "computer": o["computer"], "playlists": lists}
+        details = {}                        # each song's genre (4.1.1), when it isn't in the file: the server can't tell
+        for t in self.library.tracks:
+            rel = self.online_rel(self.library.paths[t["id"]]) if t.get("noGenre") and t.get("genre") else None
+            if rel:
+                details[rel] = {k: t[k] for k in ("genre", "energy") if k in t}
+        if details and song_sense.stamp(details) != getattr(self, "details_sent", ""):
+            body["details"] = details
         async with http.post(f"{origin}/library/playlists", params={"t": token}, json=body) as r:
             if r.status != 200:
                 return None
             answer = await r.json(content_type=None)
+        self.details_sent = song_sense.stamp(details)
         if again and self.apply_online(answer.get("changes") or []):
             await self.send_playlists(http, origin, token, again=False)
         return len(lists)
@@ -2617,6 +2669,7 @@ class Server:
         http.router.add_route("*", "/local/folders", self.local_folders)
         http.router.add_post("/local/floating", self.local_floating)
         http.router.add_get("/local/taste", self.local_taste)
+        http.router.add_post("/local/genres", self.local_genres)
         http.router.add_get("/local/discover", self.local_discover)
         http.router.add_route("*", "/local/filebox", self.local_filebox)
         http.router.add_post("/local/open", self.local_open)
@@ -2650,7 +2703,7 @@ class Server:
         if self.stay_awake and not self.cloud:
             self.apply_awake()
         try:
-            jobs = [self.ticker(), self.rescanner()] + ([] if self.cloud else [self.mac_link(), self.focus.loop(),
+            jobs = [self.ticker(), self.rescanner()] + ([] if self.cloud else [self.mac_link(), self.genre_finder(), self.focus.loop(),
                                                                                self.online_keeper()])
             if getattr(self, "toddle", None) is not None:
                 jobs.append(self.toddle.loop(self.client))   # Toddle deadlines every 15 minutes

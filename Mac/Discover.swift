@@ -60,7 +60,7 @@ final class Discover {
             guard let json = await Self.get(comps.url!, session) else { continue }
             let songs = (json["results"] as? [[String: Any]] ?? []).compactMap { r -> Song? in
                 guard let title = r["trackName"] as? String, let name = r["artistName"] as? String,
-                      GenreLookup.primary(name) == GenreLookup.primary(artist) else { return nil }
+                      SongName.primary(name) == SongName.primary(artist) else { return nil }
                 return Song(title: title, artist: name, album: r["collectionName"] as? String ?? "",
                             preview: r["previewUrl"] as? String, link: r["trackViewUrl"] as? String,
                             artwork: r["artworkUrl100"] as? String)
@@ -92,7 +92,7 @@ final class Discover {
         var perArtist: [String: Int] = [:]
         func take(_ song: Song) {
             let key = songKey(title: Self.clean(song.title), artist: song.artist)
-            let who = GenreLookup.primary(song.artist)
+            let who = SongName.primary(song.artist)
             guard picked.count < count, !previous.contains(song.id), perArtist[who, default: 0] < 2,
                   keys.insert(key).inserted, keys.insert(songKey(title: song.title, artist: song.artist)).inserted else { return }
             perArtist[who, default: 0] += 1

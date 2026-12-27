@@ -1947,7 +1947,7 @@ struct LinkSheet: View {
         case .wifi: model.viaUSB ? "Connected to \(model.macName) over USB" : "Connected to \(model.macName)"
         case .nearby: "Connected to \(model.macName) over Bluetooth"
         case .connecting: "Connecting…"
-        case .searching: "Looking for your Mac…"
+        case .searching: model.isOnline ? "Connecting…" : "Looking for your Mac…"
         case .needsPIN: "Waiting for PIN"
         case .signIn: "Signed out"
         case .offline: "Offline"

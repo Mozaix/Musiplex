@@ -458,10 +458,27 @@ function command(action, extra) {
   send({ type: "command", command: c, seq: ++seq });
 }
 const pendingRemote = [];
+// An online server doesn't know this device's key (4.1.1). With backups that can be one that hasn't heard
+// about the sign-in yet: signed out only when every server that answers says so, and still does a minute
+// later (ten, if one of them is off). Until then the link keeps trying each address.
+const refused = {};
+async function keyRefused(o) {
+  const key = tokens[o], since = refused[o] = refused[o] || Date.now(), list = [...new Set([o, ...(alts[o] || [])])];
+  const says = await Promise.all(list.map(a => {
+    const c = new AbortController(); setTimeout(() => c.abort(), 8000);
+    return fetch(`${a}/account/me`, { headers: { Authorization: "Bearer " + key }, cache: "no-store", signal: c.signal }).then(r => r.status).catch(() => 0);
+  }));
+  if (tokens[o] !== key || (authed && host === o)) return;
+  const yes = says.indexOf(200);
+  if (yes >= 0) { if (host === o && !authed) { stop(); open(list, yes); } return; }
+  if (!says.includes(401) || Date.now() - since < (says.every(x => x === 401) ? 60000 : 600000)) return;
+  delete refused[o]; delete tokens[o]; store.set("tokens", tokens);
+  if (host === o) { stop(); openSignIn(o); }
+}
 function handle(m) {
   switch (m.type) {
     case "welcome":
-      authed = true; wantPin = false; offline.stop();
+      authed = true; wantPin = false; offline.stop(); delete refused[host];
       tokens[host] = m.token; if (!local) store.set("tokens", tokens);
       if (m.hosts && m.hosts.length && !local) { alts[host] = m.hosts.filter(x => x !== host); store.set("alts", alts); }
       serverName = m.name || host; store.set("serverName", serverName);
@@ -476,6 +493,7 @@ function handle(m) {
       break;
     case "denied": {
       if (m.busy) break;                                    // online server still starting: try again shortly
+      if (isOnline(host) && tokens[host]) { keyRefused(host); break; }
       delete tokens[host]; store.set("tokens", tokens);
       if (m.signIn || isOnline(host)) { stop(); openSignIn(host); break; }
       const tried = !!($("pin") && $("pin").value);
@@ -1545,7 +1563,7 @@ function forYouCards(c) {
   c.appendChild(cards);
   madeForYou(c);
 }
-// Daily Mixes, Discover Weekly, moods and Forgotten Favorites (made by your server), then Blend.
+// A mix per favourite genre, Discover Weekly, moods and Forgotten Favorites (made by your server), then Blend.
 const MIXGRAD = ["#a48bff,#ff6ea3", "#22cc99,#1a73f2", "#ff9e33,#f2405a", "#594de0,#1abff2", "#f25abf,#8c33e6"];
 function madeForYou(c) {
   const mixes = (catalog.playlists || []).filter(p => /^auto-(mix|discover|mood|forgotten)/.test(p.id));
@@ -1862,7 +1880,7 @@ function crossfadePills(container) {
   [0, 2, 4, 6, 8, 12].forEach(v => { const b = h(`<button class="${(state && state.crossfade || 0) === v ? "on" : ""}">${v ? v + "s" : "Off"}</button>`); b.onclick = () => { command("crossfade", { value: v }); setTimeout(render, 300); }; p.appendChild(b); });
   container.appendChild(p);
 }
-const APP_VERSION = "4.1";
+const APP_VERSION = "4.1.1";
 function appVersion() { try { if (bridge && bridge.appVersion) return bridge.appVersion(); } catch {} return APP_VERSION; }
 function viewSettings(c) {
   if (!wide()) backButton(c, "Back");
@@ -1962,7 +1980,15 @@ function viewSettings(c) {
     ta.appendChild(h(`<div class="note">Loading…</div>`));
     L.get("/local/taste").then(t => {
       local.settled = t.settled; ta.innerHTML = `<h3>${icon("heart")}Your Taste</h3>`;
-      if (!t.genres.length) { ta.appendChild(h(`<div class="note">Your songs have no genre tags yet.</div>`)); return; }
+      if (t.find) {
+        const f = h(`<div><label class="kv" style="align-items:center"><span>Find genres online</span><input type="checkbox"${t.find.on ? " checked" : ""}></label><div class="note" style="margin-bottom:8px"></div></div>`);
+        const say = x => { f.querySelector(".note").textContent = x.on && x.remaining ? `Looking up ${x.remaining} song${x.remaining === 1 ? "" : "s"}… (about 20 a minute, in the background)`
+          : "For songs with no genre in their file, Musiplex can look up each one once on Apple's public music search. Only song titles and artist names are sent, never what you play. Your mixes get better with it."; };
+        say(t.find);
+        f.querySelector("input").onchange = e => L.post("/local/genres", { on: e.target.checked }).then(say).catch(() => { e.target.checked = !e.target.checked; toast("Couldn't change that"); });
+        ta.appendChild(f);
+      }
+      if (!t.genres.length) { ta.appendChild(h(`<div class="note">Your songs have no genres yet.</div>`)); return; }
       ta.appendChild(h(`<div class="note" style="margin-bottom:8px">From ${t.plays} plays on this computer. For each genre: make a playlist from your library, or discover new songs (Apple's free public search; only the genre and artist names are sent).</div>`));
       t.genres.forEach(g => {
         const r = h(`<div class="kv" style="align-items:center"><span style="color:#fff">${esc(g.name)} <span class="dim">· ${g.songs} songs${g.plays ? ` · ${g.plays} plays` : ""}</span></span><span style="display:flex;gap:6px"><button class="btn small">Playlist</button><button class="btn small">Discover</button></span></div>`);
@@ -2221,7 +2247,7 @@ async function googleBack(code, error, linked) {
 }
 window.googleBack = googleBack;      // the Android app calls this when the browser comes back
 function signedIn(origin, r, isNew) {
-  tokens[origin] = r.token; store.set("tokens", tokens);
+  tokens[origin] = r.token; store.set("tokens", tokens); delete refused[origin];
   account[origin] = { user: r.user, owner: r.owner }; store.set("account", account);
   closeSheet(); start(origin); toast(isNew ? `Welcome, ${r.user}` : `Signed in as ${r.user}`); setTimeout(maybeTour, 900);
 }

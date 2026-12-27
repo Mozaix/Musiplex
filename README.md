@@ -304,7 +304,7 @@ The cup in the Mac's menu bar, next to the volume in the Windows and Linux windo
 | `Shared/` | Models, playback engine (crossfade), shared UI |
 | `Config/` | Info.plist files |
 | `Client/` | The player page shared by Android and the Windows / Linux app window (`musiplex.html`) |
-| `Linux/` | The Linux and Windows server (`musiplex_server.py`), Focus mode for both (`focus_mode.py`), the Linux website blocker and the Linux installer |
+| `Linux/` | The Linux and Windows server (`musiplex_server.py`), Focus mode for both (`focus_mode.py`), what a song is and the mixes (`song_sense.py`), the Linux website blocker and the Linux installer |
 | `Windows/` | The Windows launcher, built into `Musiplex.exe` by GitHub Actions, and the Windows website blocker |
 | `Android/` | The Android app (built into the APK by GitHub Actions) |
 | `Workload/` | Workload (school tasks) for Windows and Android: the page, the Windows app and the Android app |

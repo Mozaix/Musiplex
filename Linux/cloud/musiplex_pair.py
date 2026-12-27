@@ -253,6 +253,8 @@ class Link:
         self.via_public = False  # its home address didn't answer last time: try the public one
         self.fails = 0
         self.next = 0.0          # when to ask it again
+        self.merges = False      # it puts accounts together (4.1.1), instead of the newest file winning
+        self.accounts = 0        # its accounts.json that was put together with ours last
 
     @property
     def heard(self) -> float:
@@ -278,6 +280,8 @@ class Pair:
         self.last_error = ""            # something wrong here (no room, no certificate yet, a busy port)
         self.scanned: tuple | None = None
         self.scanning = threading.Lock()
+        self.moved: set[str] = set()    # people whose server has to start again (their accounts changed)
+        self.asked = -99.0              # when the others were last asked for a sign-in this one doesn't know
 
     def link(self, peer: dict) -> Link:
         return self.links.setdefault(peer["secret"], Link())
@@ -465,7 +469,7 @@ class Pair:
         files, gone = await asyncio.get_running_loop().run_in_executor(None, self.local, 5)
         ready = now_ns() - SETTLE_NS
         return web.json_response({"files": {r: v for r, v in list(files.items()) if v[0] < ready}, "gone": dict(gone),
-                                  "free": shutil.disk_usage(self.data).free, "url": self.node.own_url(),
+                                  "free": shutil.disk_usage(self.data).free, "url": self.node.own_url(), "merges": True,
                                   **({} if self.node.backup else {"cluster": self.cluster(request["peer"])})})
 
     async def file(self, request):
@@ -586,11 +590,17 @@ class Pair:
         self.node.moved(theirs.get("url"), peer)
         if self.node.backup and peer is self.node.peer:
             self.meet(theirs.get("cluster"))
+        restart, self.moved = self.moved, set()
+        link = self.link(peer)
+        link.merges = theirs.get("merges") is True
+        listed = theirs.get("files", {}).get("accounts.json")
+        if link.merges and listed and listed[0] != link.accounts:
+            restart |= await self.join_accounts(peer, listed[0]) or set()
         files, gone = await asyncio.get_running_loop().run_in_executor(None, self.local, 5)
         touched: set[str] = set()
         changed = False
         for rel, (mtime, size) in theirs.get("files", {}).items():
-            if not safe(rel) or skipped(rel):
+            if not safe(rel) or skipped(rel) or (link.merges and rel == "accounts.json"):
                 continue
             if gone.get(rel, 0) >= mtime:                  # deleted here after they last changed it
                 continue
@@ -606,7 +616,7 @@ class Pair:
                 if got:
                     touched.add(rel)
         for rel, when in theirs.get("gone", {}).items():
-            if not safe(rel) or skipped(rel):
+            if not safe(rel) or skipped(rel) or (link.merges and rel == "accounts.json"):
                 continue
             mine = files.get(rel)
             if mine and mine[0] < when:
@@ -622,7 +632,41 @@ class Pair:
             shown = sorted(touched)
             if shown:
                 print(f"From the other server: {len(shown)} change(s): {', '.join(shown[:5])}{' …' if len(shown) > 5 else ''}", flush=True)
-        return {rel.split("/")[1] for rel in touched if rel.startswith("users/") and rel.count("/") >= 2}
+        return restart | {rel.split("/")[1] for rel in touched if rel.startswith("users/") and rel.count("/") >= 2}
+
+    async def join_accounts(self, peer: dict, mtime: int = 0) -> set[str] | None:
+        """Puts another server's people and sign-ins together with ours (4.1.1)."""
+        async with await self.ask(peer, "/pair/file", params={"p": "accounts.json"}, timeout=ClientTimeout(total=20)) as r:
+            if r.status != 200:
+                return None
+            other = json.loads(await r.read())
+        self.accounts.sync()
+        ours = self.accounts.stamp() or 0
+        main = ("theirs" if peer is self.node.peer or peer.get("id") == self.node.peer.get("id") else None) if self.node.backup else "ours"
+        moved = self.accounts.merge(other, newer=mtime > ours, main=main)
+        if mtime:
+            self.link(peer).accounts = mtime
+        if moved is not None:
+            self.scanned = None
+        return moved
+
+    async def ask_accounts(self) -> bool:
+        """Someone's key isn't known here: asks the other servers at once, instead of at the next look
+        (they may have signed in there seconds ago). At most every 5 seconds, whoever asks. True: something was new."""
+        if time.monotonic() - self.asked < 5:
+            return False
+        self.asked = time.monotonic()
+        new = False
+        for peer in list(self.node.peers):
+            if self.link(peer).merges and time.time() - self.link(peer).ok < 120:
+                try:
+                    moved = await asyncio.wait_for(self.join_accounts(peer), 4)
+                    if moved is not None:
+                        new = True
+                        self.moved |= moved
+                except Exception:
+                    continue
+        return new
 
     async def get_cert(self) -> bool:
         """The backup keeps a copy of the main server's certificate, and uses a renewed one at once.

@@ -334,8 +334,8 @@ struct TasteCard: View {
                 @Bindable var lookup = model.genreLookup
                 Toggle("Find genres online", isOn: $lookup.enabled).toggleStyle(.switch)
                 Text(lookup.running
-                     ? "Looking up \(lookup.remaining) artist\(lookup.remaining == 1 ? "" : "s")… (about 20 a minute, in the background)"
-                     : "Your songs have no genre tags, so Musiplex can look up each artist's genre once on Apple's public music search. Only artist names are sent, never what you play. Surprise and Guess work without it, and everything else stays on your devices.")
+                     ? "Looking up \(lookup.remaining) song\(lookup.remaining == 1 ? "" : "s")… (about 20 a minute, in the background)"
+                     : "For songs with no genre in their file, Musiplex can look up each one once on Apple's public music search. Only song titles and artist names are sent, never what you play. Your mixes, Surprise and Guess get better with it, and everything else stays on your devices.")
                     .font(.caption).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
                 if taste.isEmpty {
                     Text("No genres yet.").font(.callout).foregroundStyle(Theme.dim)

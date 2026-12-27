@@ -13,6 +13,8 @@ struct Track: Codable, Identifiable, Hashable {
     var genre: String? = nil
     /// Volume leveling: dB to add so this song is about as loud as the rest (nil = not measured yet).
     var gain: Double? = nil
+    /// How energetic it sounds, 0 (calm) to 1, measured from the song itself (nil = not measured yet).
+    var energy: Double? = nil
 
     /// "FLAC · Lossless", "MP3 · 320 kbps", …
     var quality: String {
@@ -169,6 +171,8 @@ struct Message: Codable {
     var removeIDs: [String]? = nil
     /// Command sequence number, so a command sent over two links runs once.
     var seq: Int? = nil
+    /// With "denied": the online server is still starting, so try again (not signed out).
+    var busy: Bool? = nil
     /// Who made a playlist edit, when it isn't the device itself ("Apple Music on …").
     var source: String? = nil
 }
@@ -201,6 +205,37 @@ func songKey(title: String, artist: String) -> String {
             .map(String.init).joined()
     }
     return "\(norm(title))|\(norm(artist))"
+}
+
+/// Names made comparable, for finding a song's other copies and versions and for looking it up.
+enum SongName {
+    /// "Drake, 21 Savage" / "A & B" / "X feat. Y" → "drake" ("Tyler, The Creator" stays whole).
+    static func primary(_ artist: String) -> String {
+        let lowered = artist.lowercased()
+        let cut = lowered.range(of: #",(?! the )| & | x | feat\.? | ft\.? | with "#, options: .regularExpression)
+        return String(cut.map { lowered[..<$0.lowerBound] } ?? lowered[...]).trimmingCharacters(in: .whitespaces)
+    }
+
+    static func norm(_ s: String) -> String {
+        String(String.UnicodeScalarView(s.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+            .unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }))
+    }
+
+    /// The title without what's in brackets and without "- Slowed", "- 2014 Remaster", "feat. …".
+    static func base(_ title: String) -> String {
+        let n = norm(bare(title))
+        return n.isEmpty ? norm(title) : n
+    }
+
+    static func bare(_ title: String) -> String {
+        title.replacingOccurrences(of: #"\s*[\(\[【（][^\)\]】）]*[\)\]】）]"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)\s+-\s+[^-]*\b(slowed|sped|speed|reverb|remaster(ed)?|remix|version|edit|mix|live|acoustic|instrumental|bonus)\b.*$"#,
+                                  with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)\s+(feat|ft)\.?\s.*$"#, with: "", options: .regularExpression)
+    }
+
+    /// The same for every copy and version of a song.
+    static func key(_ t: Track) -> String { base(t.title) + "|" + norm(primary(t.artist)) }
 }
 
 func findDuplicates(in tracks: [Track]) -> [String: String] {
