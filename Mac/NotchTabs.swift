@@ -265,7 +265,7 @@ struct NotchMusic: View {
             Button { model.send("toggle") } label: {
                 Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 16, weight: .bold)).foregroundStyle(.black)
-                    .frame(width: 38, height: 38).background(.white, in: Circle())
+                    .frame(width: 38, height: 38).background(Theme.accent, in: Circle())
             }
             .buttonStyle(.plain)
             icon("forward.fill", size: 17) { model.send("next") }

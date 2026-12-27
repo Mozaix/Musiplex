@@ -17,6 +17,8 @@ struct TrackEdit: Codable {
     var album: String?
     var genre: String?
     var cover: Data?
+    /// When its cover was changed: devices ask for it again.
+    var artV: Int? = nil
 }
 
 struct PlayerMenuItems: View {
@@ -149,7 +151,7 @@ struct SongCard: View {
                 Text(track.artist).font(.system(size: 18, weight: .semibold)).opacity(0.85).lineLimit(1)
             }
             HStack(spacing: 6) {
-                Image(systemName: "waveform")
+                LogoMark(size: 20)
                 Text("Musiplex").font(.system(size: 14, weight: .bold))
             }
             .opacity(0.8)

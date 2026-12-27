@@ -179,7 +179,9 @@ final class PhoneModel {
 
         let artDir = artDir
         ArtCache.shared.loader = { [weak self] id in
-            let file = artDir.appendingPathComponent("\(id).jpg")
+            // A cover changed by hand has a new number (4.2), so it's asked for once more.
+            let version = await self?.byID[id]?.artV
+            let file = artDir.appendingPathComponent(version.map { "\(id)-\($0).jpg" } ?? "\(id).jpg")
             if let image = ArtCache.decode(file: file) { return image }
             guard let data = await self?.artData(id), let image = ArtCache.decode(data: data) else { return nil }
             try? data.write(to: file)
@@ -265,6 +267,7 @@ final class PhoneModel {
     @ObservationIgnored private var smartSeen: String?
     @ObservationIgnored private var smartCount = 0
     var editing: Track?
+    private(set) var lastfm: LastFMStatus?
     var sharing: Track?
     var showTogether = false
     var showStats = false
@@ -673,7 +676,8 @@ final class PhoneModel {
     private func hello(pin: String?) {
         // seq = 1 tells the Mac this device wants a Bluetooth standby link.
         transmit(Message(type: "hello", token: activeToken, pin: isOnline ? nil : pin, name: UIDevice.current.name, deviceID: deviceID, kind: kind,
-                         seq: bluetoothBackup && !isOnline ? 1 : 0))
+                         seq: bluetoothBackup && !isOnline ? 1 : 0,
+                         ends: isOnline ? nil : AppExpiry.mine?.timeIntervalSince1970))
     }
 
     /// Bluetooth / peer-to-peer scanning only while it can help: not connected
@@ -686,6 +690,13 @@ final class PhoneModel {
     func submit(pin: String) {
         guard socket != nil || nearby.isConnected else { return reconnect() }
         hello(pin: pin)
+    }
+
+    /// Last.fm on your online server (4.2). It answers with its state; an older server says nothing.
+    struct LastFMStatus: Decodable { var user: String?; var keys = false; var waiting = false; var note = ""; var left = 0; var url: String? }
+    func askLastFM(_ what: String, key: String = "", secret: String = "") {
+        guard let data = try? JSONEncoder().encode(["do": what, "key": key, "secret": secret]) else { return }
+        transmit(Message(type: "lastfm", text: String(decoding: data, as: UTF8.self)))
     }
 
     private func transmit(_ message: Message) {
@@ -771,6 +782,10 @@ final class PhoneModel {
             } else {
                 nearby.disconnect()
             }
+        case "lastfm":
+            guard let text = m.text, let s = try? JSONDecoder().decode(LastFMStatus.self, from: Data(text.utf8)) else { return }
+            lastfm = s
+            if let url = s.url.flatMap(URL.init), url.scheme == "https", url.host == "www.last.fm" { UIApplication.shared.open(url) }
         case "focus":
             if let text = m.text, let focus = FocusMode(json: text) { PhoneFocus.shared.received(focus) }
         case "taste":
@@ -1270,7 +1285,7 @@ final class PhoneModel {
 
     private func artData(_ id: String) async -> Data? {
         // A song on this device has its cover inside the file: no connection needed (3.3.6).
-        if let file = localCopy(id), let data = await Self.embeddedArt(file) { return data }
+        if byID[id]?.artV == nil, let file = localCopy(id), let data = await Self.embeddedArt(file) { return data }
         if link == .wifi, let url = remoteURL("art/\(id)") {
             guard let (data, response) = try? await URLSession.shared.data(from: url),
                   (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }

@@ -89,6 +89,7 @@ final class LibraryStore {
         if let v = e.artist { o.artist = v }
         if let v = e.album { o.album = v }
         if let v = e.genre { o.genre = v }
+        if e.cover != nil { o.artV = Int(Date().timeIntervalSince1970) }
         overrides[id] = o
         if let cover = e.cover {
             try? cover.write(to: artDir.appendingPathComponent("\(id).jpg"), options: .atomic)
@@ -242,9 +243,21 @@ final class LibraryStore {
             var musicOrder: [String] = []
             var musicPlaylists: [(name: String, paths: [String])] = []
             if useMusicApp, let lib = try? ITLibrary(apiVersion: "1.0") {
+                // Asking the Music app where a song's file is takes milliseconds each, so minutes for a big
+                // library: ask only for songs that are new, or whose file isn't where it was last time.
+                var lastPath: [String: String] = [:]
+                for entry in known.values { if let id = entry.musicID { lastPath[id] = entry.path } }
+                var paths: [UInt64: String] = [:]
                 for item in lib.allMediaItems {
-                    guard let url = item.location, Self.extensions.contains(url.pathExtension.lowercased()) else { continue }
-                    let path = url.path
+                    let number = item.persistentID.uint64Value, musicID = String(format: "%016llX", number)
+                    let path: String
+                    if let last = lastPath[musicID], fm.fileExists(atPath: last) {
+                        path = last
+                    } else if let url = item.location {
+                        path = url.path
+                    } else { continue }
+                    paths[number] = path
+                    guard Self.extensions.contains((path as NSString).pathExtension.lowercased()) else { continue }
                     let needsArt = item.hasArtworkAvailable && known[path] == nil
                         && !fm.fileExists(atPath: artDir.appendingPathComponent("\(Self.id(for: path)).jpg").path)
                     musicItems[path.precomposedStringWithCanonicalMapping] = MusicItem(
@@ -252,13 +265,13 @@ final class LibraryStore {
                         album: item.album.title ?? "Unknown Album", duration: Double(item.totalTime) / 1000,
                         added: item.addedDate?.timeIntervalSince1970,
                         artwork: needsArt ? item.artwork?.imageData : nil,
-                        musicID: String(format: "%016llX", item.persistentID.uint64Value),
+                        musicID: musicID,
                         genre: item.genre.isEmpty ? nil : item.genre)
                     musicOrder.append(path)
                 }
                 for list in lib.allPlaylists where !list.isMaster && list.distinguishedKind == .kindNone
                     && list.kind != .folder && list.isVisible && !list.items.isEmpty {
-                    musicPlaylists.append((list.name, list.items.compactMap { $0.location?.path }))
+                    musicPlaylists.append((list.name, list.items.compactMap { paths[$0.persistentID.uint64Value] }))
                 }
             }
 
@@ -482,6 +495,7 @@ final class LibraryStore {
                 if let v = o.artist { t.artist = v }
                 if let v = o.album { t.album = v }
                 if let v = o.genre { t.genre = v }
+                t.artV = o.artV
             }
             if t.genre == nil { t.genre = lookedUp?(t) }
             t.gain = gains[t.id]

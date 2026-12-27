@@ -1,3 +1,5 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FFFFFFFF" android:pathData="M9,3v11.3A3.5,3.5 0,1 0,11 17V8h8V3z"/>
+    <!-- The record: its rim, and the label with the M cut out. -->
+    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M12,2a10,10 0,1 0,0.001 0zM12,4.200a7.800,7.800 0,1 1,-0.001 0z"/>
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2.200" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M8.700,15V9.300L12,12.900L15.300,9.300V15"/>
 </vector>

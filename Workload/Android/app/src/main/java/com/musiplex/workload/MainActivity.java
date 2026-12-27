@@ -3,6 +3,7 @@ package com.musiplex.workload;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.ConnectivityManager;
@@ -83,6 +84,17 @@ public class MainActivity extends Activity {
         s.setDomStorageEnabled(true);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         web.setWebViewClient(new WebViewClient() {
+            /** The page can use the phone (its bridge), so nothing but Musiplex's own page opens in here (4.2). */
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest to) {
+                String url = to.getUrl().toString();
+                if (url.startsWith("file:///android_asset/")) return false;
+                if (to.isForMainFrame() && to.hasGesture() && url.startsWith("https://")) {
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, to.getUrl())); } catch (Exception ignored) {}
+                }
+                return true;
+            }
+
             @Override
             public void onPageFinished(WebView view, String url) {
                 ready = true;

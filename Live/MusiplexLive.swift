@@ -3,8 +3,8 @@ import AppIntents
 import SwiftUI
 import WidgetKit
 
-private let accent = Color(red: 0.64, green: 0.54, blue: 1.0)
-private let accent2 = Color(red: 1.0, green: 0.43, blue: 0.64)
+private let accent = Color(red: 0.949, green: 0.698, blue: 0.235)
+private let accent2 = Color(red: 0.91, green: 0.388, blue: 0.227)
 private let brand = LinearGradient(colors: [accent, accent2], startPoint: .topLeading, endPoint: .bottomTrailing)
 
 @main
@@ -228,7 +228,7 @@ struct PlayWidgetView: View {
     }
 
     private var background: some View {
-        LinearGradient(colors: [Color(red: 0.11, green: 0.10, blue: 0.16), .black], startPoint: .top, endPoint: .bottom)
+        LinearGradient(colors: [Color(red: 0.24, green: 0.165, blue: 0.12), .black], startPoint: .top, endPoint: .bottom)
     }
 
     private func bigButton(_ title: String, _ symbol: String, _ mode: String) -> some View {

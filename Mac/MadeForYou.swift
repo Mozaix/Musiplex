@@ -76,43 +76,19 @@ struct MixCard: View {
     let play: () -> Void
     @State private var hover = false
 
-    private static let palettes: [[Color]] = [
-        [Color(red: 0.64, green: 0.54, blue: 1.0), Color(red: 1.0, green: 0.43, blue: 0.64)],
-        [Color(red: 0.13, green: 0.8, blue: 0.6), Color(red: 0.1, green: 0.45, blue: 0.95)],
-        [Color(red: 1.0, green: 0.62, blue: 0.2), Color(red: 0.95, green: 0.25, blue: 0.35)],
-        [Color(red: 0.35, green: 0.3, blue: 0.95), Color(red: 0.1, green: 0.75, blue: 0.95)],
-        [Color(red: 0.95, green: 0.35, blue: 0.75), Color(red: 0.55, green: 0.2, blue: 0.9)],
-        [Color(red: 0.9, green: 0.55, blue: 0.08), Color(red: 0.15, green: 0.6, blue: 0.3)],
-    ]
-
     var body: some View {
-        Button(action: open) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Image(systemName: mix.symbol).font(.title2.weight(.bold))
-                    Spacer()
-                    Button(action: play) {
-                        Image(systemName: "play.fill").font(.system(size: 14, weight: .bold)).foregroundStyle(.black)
-                            .frame(width: 34, height: 34).background(.white, in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .opacity(hover ? 1 : 0.85)
-                    .help("Play \(mix.name)")
-                }
-                Spacer(minLength: 18)
-                Text(mix.name).font(.title3.weight(.heavy)).lineLimit(1)
-                Text(mix.subtitle).font(.caption.weight(.semibold)).opacity(0.85).lineLimit(2)
+        VStack(spacing: 0) {
+            Button(action: open) {
+                MixSleeve(name: mix.name, line: mix.subtitle, artID: mix.trackIDs.first, index: index)
             }
-            .foregroundStyle(.white)
-            .padding(16)
-            .frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
-            .background(LinearGradient(colors: Self.palettes[index % Self.palettes.count], startPoint: .topLeading, endPoint: .bottomTrailing),
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.black.opacity(0.1)).allowsHitTesting(false))
-            .scaleEffect(hover ? 1.02 : 1)
-            .animation(.snappy(duration: 0.2), value: hover)
+            .buttonStyle(.plain)
+            .overlay(alignment: .topLeading) {
+                PlayCircle(size: 34, action: play).padding(10).opacity(hover ? 1 : 0).help("Play \(mix.name)")
+            }
+            .offset(y: hover ? -3 : 0)
+            ShelfBoard(gap: 16)
         }
-        .buttonStyle(.plain)
+        .animation(.easeOut(duration: 0.18), value: hover)
         .onHover { hover = $0 }
     }
 }

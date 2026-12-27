@@ -312,6 +312,7 @@ final class Server {
             clients[j].name = m.name ?? "iPhone"
             clients[j].kind = m.kind ?? "iphone"
             clients[j].deviceID = deviceID
+            if let ends = m.ends { PhoneInstaller.shared.reported(Date(timeIntervalSince1970: ends)) }
             // Tell the device how to reach this Mac from afar (Tailscale), so
             // nobody has to type the address in.
             tailscale = Self.localIPs().first(where: Self.isTailscale)

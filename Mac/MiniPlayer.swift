@@ -8,14 +8,17 @@ struct MiniPlayerView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
     @State private var showQueue = false
-    @State private var tint = Color(red: 0.32, green: 0.26, blue: 0.6)
 
     var body: some View {
         let state = model.shownState
         let track = model.shownTrack
         HStack(spacing: 0) {
             VStack(spacing: 14) {
-                ShownCover(size: 236, radius: 14)
+                Group {
+                    if model.onlineHere { OnlineRecord(live: model.online.live) }
+                    else { RecordView(id: track?.id, playing: state.isPlaying) }
+                }
+                .frame(width: 236, height: 236)
                     .shadow(color: .black.opacity(0.5), radius: 18, y: 8)
                     .padding(.top, 30)
 
@@ -37,7 +40,7 @@ struct MiniPlayerView: View {
                     Button { model.send("toggle") } label: {
                         Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 20, weight: .bold)).foregroundStyle(.black)
-                            .frame(width: 50, height: 50).background(.white, in: Circle())
+                            .frame(width: 50, height: 50).background(Theme.accent, in: Circle())
                     }
                     .buttonStyle(.plain)
                     Spacer()
@@ -68,18 +71,8 @@ struct MiniPlayerView: View {
         }
         .frame(height: 520)
         .foregroundStyle(.white)
-        .background {
-            ZStack {
-                Theme.bg
-                LinearGradient(colors: [tint.opacity(0.7), Theme.bg], startPoint: .top, endPoint: .bottom)
-            }
-            .ignoresSafeArea()
-        }
+        .background(GlowView(id: model.onlineHere ? model.online.live.localArtID : state.currentID))
         .background(FloatingWindow())
-        .task(id: state.currentID) {
-            let color = await ArtCache.shared.tint(state.currentID)
-            withAnimation(.easeInOut(duration: 0.6)) { tint = color }
-        }
     }
 
     private func small(_ name: String, active: Bool, help: String = "", action: @escaping () -> Void) -> some View {

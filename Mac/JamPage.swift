@@ -5,17 +5,17 @@ enum JamPage {
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Listen Together · Musiplex</title>
 <style>
-:root{--bg:#0d0d10;--raised:#1b1b21;--line:#2a2a31;--dim:#9a9aa3;--grad:linear-gradient(135deg,#a48bff,#ff6ea3)}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#fff;font:16px -apple-system,system-ui,Segoe UI,Roboto,sans-serif;padding:20px 16px calc(20px + env(safe-area-inset-bottom))}
+:root{--bg:#1f1611;--raised:#32251d;--line:#4d3b2f;--dim:#c0b19e;--grad:#f2b23c}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#fbf3e6;font:16px -apple-system,system-ui,Segoe UI,Roboto,sans-serif;padding:20px 16px calc(20px + env(safe-area-inset-bottom))}
 h1{font-size:22px;margin:0 0 4px}.dim{color:var(--dim)}.card{background:var(--raised);border-radius:16px;padding:14px;margin:14px 0}
-.now{display:flex;gap:12px;align-items:center}img.art{width:64px;height:64px;border-radius:8px;background:var(--line);object-fit:cover;flex:none;display:block}
+.now{display:flex;gap:12px;align-items:center}img.art{width:64px;height:64px;border-radius:5px;background:var(--line);object-fit:cover;flex:none;display:block}
 .t{min-width:0;flex:1}.t b,.t span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bar{height:4px;border-radius:2px;background:var(--line);margin:12px 0 4px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:var(--grad)}
 .times{display:flex;justify-content:space-between;font-size:12px}
 .ctl{display:flex;justify-content:center;gap:28px;margin-top:6px}.ctl button{background:none;color:#fff;padding:6px;width:48px;height:48px;display:grid;place-items:center}
-.ctl button.big{background:#fff;color:#000;border-radius:50%}.ctl svg{width:24px;height:24px;fill:currentColor}
+.ctl button.big{background:var(--grad);color:#20140b;border-radius:50%}.ctl svg{width:24px;height:24px;fill:currentColor}
 input{width:100%;padding:12px 14px;border-radius:12px;border:0;background:var(--raised);color:#fff;font-size:16px;outline:none;margin-bottom:6px}
-.tabs{display:flex;gap:8px;margin:0 0 12px}.tabs button{background:var(--raised);color:var(--dim)}.tabs button.on{background:#fff;color:#000}
+.tabs{display:flex;gap:8px;margin:0 0 12px}.tabs button{background:var(--raised);color:var(--dim)}.tabs button.on{background:var(--grad);color:#20140b}
 .row{display:flex;gap:12px;align-items:center;padding:7px 0}.row img.art{width:44px;height:44px}
 button{border:0;border-radius:999px;padding:8px 14px;font-weight:600;font-size:14px;background:var(--grad);color:#000;cursor:pointer;flex:none}
 button.soft{background:var(--line);color:#fff}button.done{background:var(--line);color:var(--dim)}

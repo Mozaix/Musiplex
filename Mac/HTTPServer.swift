@@ -34,6 +34,8 @@ final class HTTPServer: @unchecked Sendable {
     var onJamCommand: ((Command) -> Void)?
     /// Blend: your taste file, and making a playlist from a friend's (main thread; returns its name).
     var onBlendExport: (() -> Data)?
+    /// Your listening, for the web player's Your Stats (main thread).
+    var onStats: (() -> Data)?
     var onBlendImport: ((Data) -> String?)?
 
     func setJam(code: String?, state: Data) {
@@ -266,6 +268,8 @@ final class HTTPServer: @unchecked Sendable {
                 return
             }
             sendFile(conn, file, type: Self.mime((file as NSString).pathExtension), range: range, headOnly: method == "HEAD")
+        } else if path == "/stats" {              // Your Stats and "Play again" in the web player (4.2)
+            respond(conn, 200, "OK", type: "application/json", body: DispatchQueue.main.sync { onStats?() } ?? Data("{}".utf8))
         } else if path == "/blend/mine" {
             let data = DispatchQueue.main.sync { onBlendExport?() } ?? Data()
             respond(conn, 200, "OK", type: "application/json", body: data,

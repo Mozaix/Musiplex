@@ -254,6 +254,7 @@ class Link:
         self.fails = 0
         self.next = 0.0          # when to ask it again
         self.merges = False      # it puts accounts together (4.1.1), instead of the newest file winning
+        self.strong = False      # it can read passwords kept the stronger way (4.2)
         self.accounts = 0        # its accounts.json that was put together with ours last
 
     @property
@@ -285,6 +286,10 @@ class Pair:
 
     def link(self, peer: dict) -> Link:
         return self.links.setdefault(peer["secret"], Link())
+
+    def strong(self) -> bool:
+        """Every paired server can read a password kept the 4.2 way."""
+        return all(self.link(p).strong for p in self.node.peers)
 
     # ---- what's here
 
@@ -392,6 +397,10 @@ class Pair:
             port = 0
         if not (url.startswith("https://") or TEST) or not 0 < port < 65536 or len(secret) < 40:
             return web.json_response({"error": "The backup sent an incomplete request. Update Musiplex on it and try again."}, status=400)
+        # A server before 4.2 can't read passwords kept the 4.2 way: signing in there would say "wrong password".
+        if body.get("strong") is not True and any("n" in (u.get("password") or {}) for u in self.accounts.users.values()):
+            return web.json_response({"error": "The computer you're adding has an older Musiplex Server. Update it there first "
+                                               "(Musiplex Server > Updates), then add it again."}, status=409)
         mine = self.public()
         if not mine:
             return web.json_response({"error": "Set this server's address first: musiplex-cloud address https://YOUR-ADDRESS"}, status=400)
@@ -469,7 +478,7 @@ class Pair:
         files, gone = await asyncio.get_running_loop().run_in_executor(None, self.local, 5)
         ready = now_ns() - SETTLE_NS
         return web.json_response({"files": {r: v for r, v in list(files.items()) if v[0] < ready}, "gone": dict(gone),
-                                  "free": shutil.disk_usage(self.data).free, "url": self.node.own_url(), "merges": True,
+                                  "free": shutil.disk_usage(self.data).free, "url": self.node.own_url(), "merges": True, "strong": True,
                                   **({} if self.node.backup else {"cluster": self.cluster(request["peer"])})})
 
     async def file(self, request):
@@ -593,6 +602,7 @@ class Pair:
         restart, self.moved = self.moved, set()
         link = self.link(peer)
         link.merges = theirs.get("merges") is True
+        link.strong = theirs.get("strong") is True
         listed = theirs.get("files", {}).get("accounts.json")
         if link.merges and listed and listed[0] != link.accounts:
             restart |= await self.join_accounts(peer, listed[0]) or set()
@@ -877,7 +887,7 @@ async def join_async(data: Path, code: str, url: str, port: int, https_port: int
         # From here on, only that name, and asked for by name: Caddy sends a request on to Musiplex
         # only when it names the address (not the device's number).
         extra = {"ssl": client_ssl(), "server_hostname": domain, "headers": {"Host": domain}}
-    body = {"code": once, "secret": secret, "url": url, "port": port, "id": node.id}
+    body = {"code": once, "secret": secret, "url": url, "port": port, "id": node.id, "strong": True}
     if TEST and os.environ.get("MUSIPLEX_PAIR_PUBLIC"):
         body["public"] = os.environ["MUSIPLEX_PAIR_PUBLIC"]
     async with ClientSession(timeout=ClientTimeout(total=30)) as http:

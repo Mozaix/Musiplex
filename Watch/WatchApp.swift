@@ -2,8 +2,8 @@ import Observation
 import SwiftUI
 import WatchConnectivity
 
-private let accent = Color(red: 0.64, green: 0.54, blue: 1.0)
-private let accent2 = Color(red: 1.0, green: 0.43, blue: 0.64)
+private let accent = Color(red: 0.949, green: 0.698, blue: 0.235)
+private let accent2 = Color(red: 0.91, green: 0.388, blue: 0.227)
 private let brand = LinearGradient(colors: [accent, accent2], startPoint: .topLeading, endPoint: .bottomTrailing)
 
 @main
@@ -166,7 +166,7 @@ struct WatchRoot: View {
         NavigationStack {
             if model.title.isEmpty {
                 VStack(spacing: 8) {
-                    Image(systemName: "waveform").font(.system(size: 34, weight: .semibold)).foregroundStyle(brand)
+                    Image(systemName: "record.circle").font(.system(size: 34, weight: .semibold)).foregroundStyle(brand)
                     Text("Nothing playing").font(.headline)
                     Text(model.reachable ? "Play something on your Mac or iPhone." : "Open Musiplex on your iPhone.")
                         .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)

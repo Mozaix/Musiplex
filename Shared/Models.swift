@@ -15,6 +15,8 @@ struct Track: Codable, Identifiable, Hashable {
     var gain: Double? = nil
     /// How energetic it sounds, 0 (calm) to 1, measured from the song itself (nil = not measured yet).
     var energy: Double? = nil
+    /// Goes up when its cover is changed by hand, so every device asks for the new one (4.2).
+    var artV: Int? = nil
 
     /// "FLAC · Lossless", "MP3 · 320 kbps", …
     var quality: String {
@@ -175,6 +177,8 @@ struct Message: Codable {
     var busy: Bool? = nil
     /// Who made a playlist edit, when it isn't the device itself ("Apple Music on …").
     var source: String? = nil
+    /// With "hello" at home: when this iPhone app's certificate ends (4.2).
+    var ends: Double? = nil
 }
 
 enum Net {

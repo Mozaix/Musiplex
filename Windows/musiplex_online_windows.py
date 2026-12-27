@@ -379,13 +379,16 @@ def make_app():
             try:
                 with urllib.request.urlopen(req, timeout=15) as r:
                     rel = json.loads(r.read())
-                url = next(x["browser_download_url"] for x in rel.get("assets", [])
-                           if re.fullmatch(r"Musiplex-[0-9.]+-Windows-Setup\.exe", str(x.get("name", ""))))
+                asset = next(x for x in rel.get("assets", [])
+                             if re.fullmatch(r"Musiplex-[0-9.]+-Windows-Setup\.exe", str(x.get("name", ""))))
+                url = asset["browser_download_url"]
                 if not url.startswith(server_app.DOWNLOADS):
                     raise ValueError
                 path = Path(tempfile.gettempdir()) / url.rsplit("/", 1)[1]
                 with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "MusiplexServer"}), timeout=300) as r:
-                    path.write_bytes(r.read())
+                    data = r.read()
+                server_app.check_download(data, asset.get("digest"))
+                path.write_bytes(data)
             except (OSError, ValueError, StopIteration, KeyError):
                 raise ValueError("Couldn't download the newest Musiplex for Windows. Try again in a few minutes.")
             os.startfile(str(path))      # noqa: S606 — the installer, which asks before changing anything

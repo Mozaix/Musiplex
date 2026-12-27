@@ -5,7 +5,7 @@ import SwiftUI
 /// artwork, with devices and quick actions underneath.
 struct MenuBarPlayer: View {
     @Environment(AppModel.self) private var model
-    @State private var tint = Color(red: 0.32, green: 0.26, blue: 0.6)
+    @State private var tint = Color(red: 0.36, green: 0.24, blue: 0.16)
     @State private var colors: [Color]?
 
     var body: some View {
@@ -76,7 +76,7 @@ private struct NowPlayingCard: View {
                     Button { model.send("toggle") } label: {
                         Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 18, weight: .bold)).foregroundStyle(.black)
-                            .frame(width: 44, height: 44).background(.white, in: Circle())
+                            .frame(width: 44, height: 44).background(Theme.accent, in: Circle())
                             .shadow(color: .black.opacity(0.3), radius: 6, y: 3)
                     }
                     .buttonStyle(.plain)
@@ -91,11 +91,7 @@ private struct NowPlayingCard: View {
                 }
             } else {
                 VStack(spacing: 10) {
-                    Image(systemName: "waveform")
-                        .font(.system(size: 24, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 54, height: 54)
-                        .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    LogoMark(size: 54)
                     Text("Nothing playing").font(.system(size: 14, weight: .bold))
                     Text("Pick something to listen to in Musiplex.")
                         .font(.system(size: 11)).foregroundStyle(.white.opacity(0.65))

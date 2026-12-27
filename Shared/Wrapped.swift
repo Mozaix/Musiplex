@@ -53,7 +53,7 @@ enum Wrapped {
     }
 
     static func report(_ y: (songs: [String: (plays: Int, seconds: Double?)], hours: [Int], days: [Int], skips: Int),
-                       tracks: [Track], genres: [String: String], year: Int, heading: String) -> WrappedReport? {
+                       tracks: [Track], genres: [String: String], year: Int, heading: String, artists most: Int = 5) -> WrappedReport? {
         let byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var seconds = 0.0, plays = 0
         var songs: [(Track, Int)] = []
@@ -79,7 +79,7 @@ enum Wrapped {
             songCount: songs.count,
             artistCount: artists.count,
             topSongs: songs.sorted { $0.1 > $1.1 }.prefix(30).map { (track: $0.0, plays: $0.1) },
-            topArtists: artists.sorted { $0.value > $1.value }.prefix(5).map { (name: $0.key, plays: $0.value) },
+            topArtists: artists.sorted { $0.value > $1.value }.prefix(most).map { (name: $0.key, plays: $0.value) },
             genres: genreTime.sorted { $0.value > $1.value }.prefix(5).map { (name: $0.key, share: $0.value / totalGenre) },
             peakHour: y.hours.indices.max { y.hours[$0] < y.hours[$1] } ?? 20,
             peakDay: y.days.indices.max { y.days[$0] < y.days[$1] } ?? 5,
@@ -98,14 +98,7 @@ struct WrappedView: View {
     /// False when it sits inside a page that already scrolls (the Mac's main area).
     var scrolls = true
 
-    private static let palettes: [[Color]] = [
-        [Color(red: 0.64, green: 0.54, blue: 1.0), Color(red: 1.0, green: 0.43, blue: 0.64)],
-        [Color(red: 0.13, green: 0.8, blue: 0.6), Color(red: 0.1, green: 0.45, blue: 0.95)],
-        [Color(red: 1.0, green: 0.62, blue: 0.2), Color(red: 0.95, green: 0.25, blue: 0.35)],
-        [Color(red: 0.9, green: 0.55, blue: 0.08), Color(red: 0.15, green: 0.6, blue: 0.3)],
-        [Color(red: 0.35, green: 0.3, blue: 0.95), Color(red: 0.1, green: 0.75, blue: 0.95)],
-        [Color(red: 0.95, green: 0.35, blue: 0.75), Color(red: 0.55, green: 0.2, blue: 0.9)],
-    ]
+    private static let palettes = Theme.sleeves
 
     var body: some View {
         if scrolls {

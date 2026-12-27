@@ -56,7 +56,7 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from musiplex_pair import Pair, join_command, servers_command, unpair_command, pair_command  # noqa: E402
+from musiplex_pair import Node, Pair, join_command, servers_command, unpair_command, pair_command  # noqa: E402
 SERVER = HERE.parent / "musiplex_server.py"
 DATA = Path(os.environ.get("MUSIPLEX_CLOUD_DATA", Path.home() / "musiplex-cloud"))
 NAME_RULE = re.compile(r"^[a-z0-9][a-z0-9_.-]{1,23}$")
@@ -69,7 +69,7 @@ GOOGLE_AUTH = os.environ.get("MUSIPLEX_GOOGLE_AUTH_URL", "https://accounts.googl
 GOOGLE_TOKEN = os.environ.get("MUSIPLEX_GOOGLE_TOKEN_URL", "https://oauth2.googleapis.com/token")
 GOOGLE_ISSUERS = ("accounts.google.com", "https://accounts.google.com")
 ONLINE_WINDOW = 150     # seconds: a device that asked anything this recently counts as on
-PASSED = ("/catalog", "/art/", "/file/", "/floaters/add", "/library/files", "/library/add", "/library/playlists")
+PASSED = ("/catalog", "/art/", "/file/", "/stats", "/floaters/add", "/library/files", "/library/add", "/library/playlists")
 CORS = {"Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Headers": "Content-Type, Authorization, Range, X-Musiplex",
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
@@ -98,16 +98,25 @@ def digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def hash_password(password: str, salt: bytes | None = None) -> dict:
+STRONG = {"n": 1 << 15, "p": 3}      # 4.2: six times the work for someone guessing (32 MB each try)
+
+
+def hash_password(password: str, salt: bytes | None = None, strong: bool = True, n: int = 1 << 14, p: int = 1) -> dict:
+    """strong=False: the way servers before 4.2 can read, while one is still paired with this one."""
     salt = salt or secrets.token_bytes(16)
-    key = hashlib.scrypt(password.encode(), salt=salt, n=1 << 14, r=8, p=1, dklen=32)
-    return {"salt": salt.hex(), "hash": key.hex()}
+    if strong:
+        n, p = STRONG["n"], STRONG["p"]
+    key = hashlib.scrypt(password.encode(), salt=salt, n=n, r=8, p=p, maxmem=128 << 20, dklen=32)
+    return {"salt": salt.hex(), "hash": key.hex(), **({"n": n, "p": p} if (n, p) != (1 << 14, 1) else {})}
 
 
 def password_ok(password: str, saved: dict) -> bool:
     try:
-        key = hash_password(password, bytes.fromhex(saved["salt"]))["hash"]
-    except (KeyError, ValueError):
+        n, p = int(saved.get("n", 1 << 14)), int(saved.get("p", 1))
+        if not (1 << 14 <= n <= 1 << 17 and 1 <= p <= 8):
+            return False
+        key = hash_password(password, bytes.fromhex(saved["salt"]), strong=False, n=n, p=p)["hash"]
+    except (KeyError, TypeError, ValueError):
         return False
     return hmac.compare_digest(key, saved.get("hash", ""))
 
@@ -497,6 +506,13 @@ class Cloud:
         page = page_file()
         self.page = page.read_text(encoding="utf-8") if page else "<h1>Musiplex Online</h1><p>The player page is missing.</p>"
         self.page = self.page.replace("<head>", "<head><script>window.MUSIPLEX_ONLINE=1</script>", 1)
+        # The player page may run only the scripts it came with (4.2): text that slips into it (a song's
+        # name, say) can never become a program that reads your sign-in.
+        own = " ".join(f"'sha256-{base64.b64encode(hashlib.sha256(s.encode()).digest()).decode()}'"
+                       for s in re.findall(r"<script>(.*?)</script>", self.page, re.S))
+        self.page_policy = (f"default-src 'self'; script-src {own} blob:; style-src 'self' 'unsafe-inline'; "
+                            "img-src 'self' https: data: blob:; media-src 'self' https: data: blob:; connect-src 'self' https: wss: blob: data:; "
+                            "font-src 'self' data:; form-action 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 
     def refresh(self):
         """Pick up the commands' changes; stop the server of anyone who was removed."""
@@ -645,6 +661,11 @@ class Cloud:
         if not ok or not user or not user.get("password"):
             return web.json_response({"error": "That name or email and password don't match."}, status=401)
         self.forgive(request, t, name)
+        # An older password is kept the stronger way from now on. Not with paired servers: to them it would look
+        # like a new password, which signs devices out. There it happens when the password is next changed.
+        if saved.get("n") != STRONG["n"] and not self.pair.node.peers:
+            user["password"] = await asyncio.get_running_loop().run_in_executor(None, hash_password, str(b.get("password", ""))[:200])
+            self.accounts.save()
         self.known.setdefault(name, set()).add(self.origin(request))
         return self.signed_in(name, str(b.get("device", "")))
 
@@ -666,7 +687,7 @@ class Cloud:
         if not self.accounts.take_invite(str(b.get("invite", ""))):
             self.failed(request)
             return web.json_response({"error": "That invite code didn't work. Ask for a new one (they last 14 days)."}, status=403)
-        hashed = await asyncio.get_running_loop().run_in_executor(None, hash_password, password)
+        hashed = await asyncio.get_running_loop().run_in_executor(None, hash_password, password, None, self.pair.strong())
         self.accounts.add_user(name, hashed)
         return self.signed_in(name, str(b.get("device", "")))
 
@@ -759,7 +780,7 @@ class Cloud:
         new = str(b.get("new", ""))
         if (problem := password_problem(new)):
             return web.json_response({"error": problem}, status=400)
-        user["password"] = await loop.run_in_executor(None, hash_password, new)
+        user["password"] = await loop.run_in_executor(None, hash_password, new, None, self.pair.strong())
         self.accounts.save()
         for k in self.accounts.end_sessions(sess["user"], keep=key):
             await self.cut(k)
@@ -794,11 +815,11 @@ class Cloud:
             raise web.HTTPFound("musiplex://signin?" + urllib.parse.urlencode(q))
         back = "musiplex://signin?" + urllib.parse.urlencode(q)
         text = html.escape(error or ("Signed in. Going back to Musiplex…" if code else "Done."))
-        button = f'<p><a href="{html.escape(back)}" style="display:inline-block;padding:14px 22px;border-radius:12px;background:#ff2d55;color:#fff;text-decoration:none;font-weight:600">Back to Musiplex</a></p>' if app == "android" else ""
+        button = f'<p><a href="{html.escape(back)}" style="display:inline-block;padding:14px 22px;border-radius:12px;background:#f2b23c;color:#20140b;text-decoration:none;font-weight:600">Back to Musiplex</a></p>' if app == "android" else ""
         script = f"<script>location.href={json.dumps(back)}</script>" if app == "android" else ""
         return web.Response(content_type="text/html", headers={"Cache-Control": "no-store"}, text=(
             '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Musiplex</title>'
-            '<body style="font:17px -apple-system,system-ui,sans-serif;background:#07070b;color:#eee;text-align:center;padding:60px 24px">'
+            '<body style="font:17px -apple-system,system-ui,sans-serif;background:#1f1611;color:#fbf3e6;text-align:center;padding:60px 24px">'
             f"<h2>Musiplex</h2><p>{text}</p>{button}{script}</body>"))
 
     async def google_begin(self, request):
@@ -920,7 +941,8 @@ class Cloud:
     # ---- the page and plain checks
 
     async def page_view(self, request):
-        return web.Response(text=self.page, content_type="text/html", headers={"Cache-Control": "no-store"})
+        return web.Response(text=self.page, content_type="text/html",
+                            headers={"Cache-Control": "no-store", "Content-Security-Policy": self.page_policy})
 
     async def ping(self, request):
         return web.Response(text="musiplex")
@@ -1128,7 +1150,7 @@ class Cloud:
         """The Windows and Android apps show the player page from their own address, so the
         answers here may be read from any page (keys travel in the address, never cookies)."""
         resp.headers.update(CORS)
-        resp.headers.update(SECURITY)
+        resp.headers.update({k: v for k, v in SECURITY.items() if k != "Content-Security-Policy" or k not in resp.headers})
         if request.secure:
             resp.headers["Strict-Transport-Security"] = "max-age=31536000"
 
@@ -1259,13 +1281,14 @@ def main():
         if name in accounts.users:
             raise SystemExit(f"{name} already has an account (use passwd to change the password).")
         owner = not any(u.get("owner") for u in accounts.users.values())
+        alone = not Node(accounts.data).peers
         if args.password_stdin:
             password = sys.stdin.readline().rstrip("\n")
             if (problem := password_problem(password)):
                 raise SystemExit(problem)
-            hashed = hash_password(password)
+            hashed = hash_password(password, strong=alone)
         else:
-            hashed = hash_password(ask_password())
+            hashed = hash_password(ask_password(), strong=alone)
         if args.email is not None:
             email = args.email.strip().lower() or None
             if email and not EMAIL_RULE.match(email):
@@ -1278,7 +1301,7 @@ def main():
         name = args.name.strip().lower()
         if name not in accounts.users:
             raise SystemExit(f"No account called {name}.")
-        accounts.users[name]["password"] = hash_password(ask_password("New password: "))
+        accounts.users[name]["password"] = hash_password(ask_password("New password: "), strong=not Node(accounts.data).peers)
         accounts.end_sessions(name)        # saves
         print(f"Changed. {name}'s devices are signed out and need the new password.")
     elif args.cmd == "deluser":

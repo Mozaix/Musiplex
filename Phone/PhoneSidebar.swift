@@ -44,11 +44,7 @@ struct PhoneSidebar: View {
     private var panel: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
-                Image(systemName: "music.note")
-                    .font(.system(size: 20, weight: .bold)).foregroundStyle(.white)
-                    .frame(width: 42, height: 42)
-                    .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .shadow(color: Theme.accent.opacity(0.45), radius: 12, y: 4)
+                LogoMark(size: 42)
                 Text("Musiplex").font(.title2.bold()).lineLimit(1).minimumScaleFactor(0.7)
                 Spacer(minLength: 4)
                 // Smaller: the strip beside the page, or hidden.
@@ -70,7 +66,7 @@ struct PhoneSidebar: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     section("Library")
-                    ForEach([PhoneTab.home, .songs, .albums, .playlists, .downloaded, .floaters]) { row($0) }
+                    ForEach([PhoneTab.home, .songs, .albums, .artists, .playlists, .downloaded, .floaters]) { row($0) }
                     section("Tools").padding(.top, 16)
                     ForEach([PhoneTab.sound, .focus, .history, .settings]) { row($0) }
                     actionRow("globe", "Browser", action: showBrowser)
@@ -172,7 +168,7 @@ struct PhoneSidebar: View {
         } label: {
             HStack(spacing: 14) {
                 Image(systemName: t.symbol).font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(on ? AnyShapeStyle(Color.white) : AnyShapeStyle(Theme.accent)).frame(width: 26)
+                    .foregroundStyle(Theme.accent).frame(width: 26)
                 Text(t.label).font(.body.weight(on ? .bold : .medium))
                 Spacer(minLength: 4)
                 if let b = badge(t) {
@@ -183,7 +179,7 @@ struct PhoneSidebar: View {
             .padding(.horizontal, 12).frame(height: 48)
             .background {
                 if on {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.gradient).opacity(0.55)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.raised)
                         .matchedGeometryEffect(id: "on", in: highlight)
                 }
             }
@@ -225,6 +221,7 @@ struct PhoneSidebar: View {
         switch t {
         case .songs: return count(model.songs.count)
         case .albums: return count(model.albums.count)
+        case .artists: return count(Set(model.songs.map(\.artist)).count)
         case .playlists: return count(model.shownPlaylists.count)
         case .downloaded: return count(model.downloads.tracks.count)
         case .focus: return PhoneFocus.shared.state.on ? "On" : nil
@@ -284,16 +281,16 @@ struct PhoneRail: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Open the full menu")
             .padding(.top, 8)
-            ForEach([PhoneTab.home, .songs, .albums, .playlists, .downloaded, .settings]) { t in
+            ForEach([PhoneTab.home, .songs, .albums, .artists, .playlists, .downloaded, .settings]) { t in
                 Button {
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { tab = t }
                 } label: {
                     Image(systemName: t.symbol).font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(t == tab ? Color.white : Theme.accent)
+                        .foregroundStyle(Theme.accent)
                         .frame(width: 50, height: 44)
                         .background {
                             if t == tab {
-                                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.gradient).opacity(0.6)
+                                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.raised)
                             }
                         }
                 }
@@ -329,9 +326,9 @@ struct PhoneRail: View {
         .frame(maxHeight: .infinity)
         .background {
             UnevenRoundedRectangle(bottomTrailingRadius: 22, topTrailingRadius: 22, style: .continuous)
-                .fill(Theme.panel)
+                .fill(Theme.glass)
                 .overlay(UnevenRoundedRectangle(bottomTrailingRadius: 22, topTrailingRadius: 22, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.08)))
+                    .strokeBorder(Theme.edge))
                 .ignoresSafeArea()
         }
     }

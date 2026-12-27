@@ -46,10 +46,19 @@ struct OnlineAccount: Codable, Equatable {
         if !text.lowercased().hasPrefix("http://"), !text.lowercased().hasPrefix("https://") { text = "https://" + text }
         guard let url = URL(string: text), let host = url.host, host.contains("."),
               let scheme = url.scheme?.lowercased() else { return nil }
-        // Plain http only for a test server on this device's own network.
-        let local = host == "localhost" || host.hasSuffix(".local") || host.first?.isNumber == true
-        if scheme == "http", !local { return nil }
+        // Plain http only for a server on this device or its own network: elsewhere, others on the way could
+        // read your password.
+        if scheme != "https", scheme != "http" || !isHome(host) { return nil }
         return "\(scheme)://\(host)\(url.port.map { ":\($0)" } ?? "")"
+    }
+
+    /// Home networks, Tailscale, .local names and this device itself.
+    static func isHome(_ host: String) -> Bool {
+        if host == "localhost" || host.hasSuffix(".local") { return true }
+        let p = host.split(separator: ".", omittingEmptySubsequences: false).map { UInt8($0) }
+        guard p.count == 4, !p.contains(nil), let a = p[0], let b = p[1] else { return false }
+        return a == 10 || a == 127 || (a == 192 && b == 168) || (a == 169 && b == 254)
+            || (a == 172 && (16...31).contains(b)) || (a == 100 && (64...127).contains(b))
     }
 
     /// Where this server may also be when the typed address doesn't answer (its main server is off):

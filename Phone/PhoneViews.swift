@@ -1,4 +1,5 @@
 import AuthenticationServices
+import AVKit
 import SwiftUI
 
 @main
@@ -19,7 +20,7 @@ struct MusiplexPhoneApp: App {
 }
 
 enum PhoneTab: String, CaseIterable, Identifiable {
-    case home = "Home", songs = "Songs", albums = "Albums", playlists = "Playlists", downloaded = "Downloaded", floaters = "Floaters",
+    case home = "Home", songs = "Songs", albums = "Albums", artists = "Artists", playlists = "Playlists", downloaded = "Downloaded", floaters = "Floaters",
          history = "History", focus = "Focus", sound = "Sound", settings = "Settings"
     var id: String { rawValue }
 
@@ -39,6 +40,7 @@ enum PhoneTab: String, CaseIterable, Identifiable {
         case .home: "house.fill"
         case .songs: "music.note"
         case .albums: "square.stack.fill"
+        case .artists: "music.mic"
         case .playlists: "music.note.list"
         case .downloaded: "arrow.down.circle.fill"
         case .floaters: "tray.and.arrow.down.fill"
@@ -65,6 +67,7 @@ enum PhoneTab: String, CaseIterable, Identifiable {
 enum PhoneRoute: Hashable {
     case album(String)
     case playlist(String)
+    case artist(String)
 }
 
 struct PhoneRoot: View {
@@ -163,7 +166,8 @@ struct PhoneRoot: View {
     var body: some View {
         @Bindable var model = model
         NavigationStack(path: $path) {
-            Group {
+            VStack(spacing: 0) {
+            if PhoneTab.usesSidebar { header }       // stays while the page scrolls under it
             if tab == .settings {
                 // Settings is a page of its own on iPhone (3.3.6), like on the Mac.
                 LinkSheet(asPage: true)
@@ -199,10 +203,7 @@ struct PhoneRoot: View {
             .scrollDismissesKeyboard(.immediately)
             }
             }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if PhoneTab.usesSidebar { header.background(Theme.bg) }   // stays while scrolling
-            }
-            .background(Theme.bg.ignoresSafeArea())
+            .background(GlowView(id: model.currentTrack?.id))
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: PhoneRoute.self) { route in
                 switch route {
@@ -213,6 +214,11 @@ struct PhoneRoot: View {
                 case .playlist(let id):
                     if let list = model.shownPlaylists.first(where: { $0.id == id }) ?? model.forYou.first(where: { $0.id == id }) {
                         CollectionScreen(list: list, kind: "Playlist")
+                    }
+                case .artist(let name):
+                    let tracks = model.songs.filter { $0.artist == name }
+                    if !tracks.isEmpty {
+                        CollectionScreen(list: Playlist(id: "artist-\(name)", name: name, subtitle: nil, trackIDs: tracks.map(\.id)), kind: "Artist")
                     }
                 }
             }
@@ -244,6 +250,7 @@ struct PhoneRoot: View {
                     .simultaneousGesture(menuSwipe, including: menuOpen ? .all : .subviews)
             }
         }
+        .background(GlowView(id: model.currentTrack?.id))        // behind the menu strip's corners
         .sensoryFeedback(.selection, trigger: tab)
         .overlay {
             if model.showPlayer {
@@ -275,7 +282,7 @@ struct PhoneRoot: View {
                  : "It's saved on this \(model.deviceWord), and goes to your other devices when you're connected again.")
         }
         .sheet(isPresented: $showWalkthrough) {
-            WalkthroughView(pages: Walkthrough.pages(device: model.deviceWord)) { showWalkthrough = false }
+            WalkthroughView(pages: Walkthrough.shown(Walkthrough.pages(device: model.deviceWord))) { showWalkthrough = false }
                 .interactiveDismissDisabled()
         }
         .sheet(isPresented: $reordering) {
@@ -360,6 +367,25 @@ struct PhoneRoot: View {
                 ForEach(albums) { album in
                     NavigationLink(value: PhoneRoute.album(album.id)) {
                         AlbumTile(list: album)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+        case .artists:
+            let q = search.trimmingCharacters(in: .whitespaces)
+            let artists = Dictionary(grouping: model.songs, by: \.artist)
+                .filter { q.isEmpty || $0.key.localizedCaseInsensitiveContains(q) }
+                .sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }
+            if artists.isEmpty { EmptyState(tab: tab) }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104, maximum: 160), spacing: 14, alignment: .top)], spacing: 18) {
+                ForEach(artists, id: \.key) { name, tracks in
+                    NavigationLink(value: PhoneRoute.artist(name)) {
+                        VStack(spacing: 6) {
+                            ArtworkView(id: tracks.first?.id, radius: 80).aspectRatio(1, contentMode: .fit)
+                            Text(name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                            Text("\(tracks.count) song\(tracks.count == 1 ? "" : "s")").font(.caption).foregroundStyle(Theme.dim)
+                        }
                     }
                     .buttonStyle(.plain)
                 }
@@ -867,16 +893,17 @@ struct AlbumTile: View {
     var body: some View {
         let tracks = model.tracks(list)
         let done = !tracks.isEmpty && tracks.allSatisfy { model.isDownloaded($0.id) }
-        VStack(alignment: .leading, spacing: 6) {
-            ArtworkView(id: list.trackIDs.first, radius: 10)
-                .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
+        VStack(alignment: .leading, spacing: 0) {
+            ArtworkView(id: list.trackIDs.first, radius: 4)
+                .shadow(color: .black.opacity(0.4), radius: 7, y: 5)
                 .overlay(alignment: .bottomTrailing) {
                     if done {
                         Image(systemName: "checkmark.circle.fill").font(.title3)
-                            .foregroundStyle(.white, Theme.accent).padding(6)
+                            .foregroundStyle(Theme.ink, Theme.accent).padding(6)
                     }
                 }
-            Text(list.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+            ShelfBoard()
+            Text(list.name).font(.subheadline.weight(.semibold)).lineLimit(1).padding(.top, 9).padding(.bottom, 2)
             Text(list.subtitle ?? "").font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
         }
     }
@@ -906,7 +933,6 @@ struct CollectionScreen: View {
     @Environment(PhoneModel.self) private var model
     let list: Playlist
     let kind: String
-    @State private var tint = Color.clear
     @State private var sentToMusic = false
     @State private var renaming = false
     @State private var newName = ""
@@ -989,7 +1015,7 @@ struct CollectionScreen: View {
             .padding(.bottom, 100)
         }
         .background(
-            LinearGradient(colors: [tint.opacity(0.55), Theme.bg], startPoint: .top, endPoint: .center).ignoresSafeArea()
+            GlowView(id: list.trackIDs.first)
         )
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -1014,10 +1040,6 @@ struct CollectionScreen: View {
             }
         } message: {
             Text("The songs stay in your library. This is saved as a new version you can see in History.")
-        }
-        .task(id: list.id) {
-            let color = await ArtCache.shared.tint(list.trackIDs.first)
-            withAnimation(.easeInOut(duration: 0.6)) { tint = color }
         }
     }
 }
@@ -1104,12 +1126,12 @@ struct MiniPlayer: View {
         let track = model.currentTrack
         let audible = model.isLinked ? state.activeDevice : model.deviceID
         HStack(spacing: 12) {
-            ArtworkView(id: track?.id, radius: 6)
+            RecordView(id: track?.id, playing: state.isPlaying)
                 .matchedGeometryEffect(id: "art", in: space)
-                .frame(width: 42, height: 42)
+                .frame(width: 48, height: 48)
             VStack(alignment: .leading, spacing: 2) {
                 Text(track?.title ?? "").font(.subheadline.weight(.semibold)).lineLimit(1)
-                Label(audible == model.deviceID ? "Playing on this \(model.deviceWord)" : "Playing on \(model.deviceName(audible))",
+                Label(audible == model.deviceID ? "On this \(model.deviceWord)" : "On \(model.deviceName(audible))",
                       systemImage: audible == "mac" ? "laptopcomputer" : (audible == model.deviceID ? model.kind == "ipad" ? "ipad" : "iphone" : "iphone"))
                     .font(.caption2.weight(.medium)).foregroundStyle(Theme.accent).lineLimit(1)
             }
@@ -1123,9 +1145,10 @@ struct MiniPlayer: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(.white)
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.white.opacity(0.08)))
+        .padding(.leading, 8).padding(.trailing, 14).padding(.vertical, 8)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Theme.edge))
+        .shadow(color: .black.opacity(0.3), radius: 14, y: 6)
         .frame(maxWidth: 640)
         .padding(.horizontal, 10).padding(.bottom, 6)
         .contentShape(Rectangle())
@@ -1160,14 +1183,14 @@ struct ForYouCards: View {
 
     private func card(_ title: String, _ icon: String, _ subtitle: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Image(systemName: icon).font(.title3.weight(.bold)).foregroundStyle(.black)
+            Image(systemName: icon).font(.title3.weight(.bold)).foregroundStyle(Theme.accent)
             Spacer(minLength: 0)
-            Text(title).font(.headline).foregroundStyle(.black)
-            Text(subtitle).font(.caption).foregroundStyle(.black.opacity(0.7)).lineLimit(1)
+            Text(title).font(.headline)
+            Text(subtitle).font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
         }
         .padding(14)
         .frame(maxWidth: .infinity, minHeight: 110, alignment: .leading)
-        .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .glass(20)
     }
 }
 
@@ -1175,6 +1198,8 @@ struct ForYouCards: View {
 /// your playlists and what you added lately.
 struct PhoneHome: View {
     @Environment(PhoneModel.self) private var model
+    @AppStorage(HomeLayout.key) private var layout = HomeLayout.standard
+    @State private var editing = false
     let openTab: (PhoneTab) -> Void
 
     /// Albums, newest first (by the newest song in each).
@@ -1187,14 +1212,33 @@ struct PhoneHome: View {
     }
 
     var body: some View {
-        let albums = recentAlbums
-        let lists = model.shownPlaylists
         Text(PhoneTab.greeting).font(.title2.bold()).padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 12)
+        if let ends = AppExpiry.mine, ends.timeIntervalSinceNow < 2 * 86400 {
+            // Put on with a free Apple account: it stops opening after 7 days (4.2).
+            Label("Musiplex stops opening on \(AppExpiry.line(ends)). On your Mac, open Musiplex and press Refresh.", systemImage: "clock.badge.exclamationmark")
+                .font(.footnote).foregroundStyle(.orange).padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.horizontal, 16).padding(.bottom, 14)
+        }
         if model.songs.isEmpty {
             EmptyState(tab: .songs)
         } else {
-            ForYouCards()
-            MadeForYouRow()
+            let albums = recentAlbums
+            ForEach(layout.shown) { part($0, albums) }
+            Button { editing = true } label: {
+                Label("Edit Home", systemImage: "rectangle.3.group").font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 18).padding(.vertical, 11).background(Theme.raised, in: Capsule())
+            }
+            .buttonStyle(.plain).frame(maxWidth: .infinity).padding(.top, 8).padding(.bottom, 16)
+            .sheet(isPresented: $editing) { HomeLayoutSheet() }
+        }
+    }
+
+    @ViewBuilder private func part(_ part: HomePart, _ albums: [Playlist]) -> some View {
+        switch part {
+        case .surprise: ForYouCards().padding(.bottom, 6)
+        case .mixes: MadeForYouRow().padding(.bottom, 6)
+        case .albums:
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                 ForEach(albums.prefix(6)) { album in
                     NavigationLink(value: PhoneRoute.album(album.id)) {
@@ -1204,35 +1248,30 @@ struct PhoneHome: View {
                                 .multilineTextAlignment(.leading)
                             Spacer(minLength: 0)
                         }
-                        .background(Color.white.opacity(0.09))
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .glass(12)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 16).padding(.bottom, 22)
+        case .again: songs("Play again", model.recommender.playedLately(model.songs))
+        case .top: songs("Most played", model.recommender.mostPlayed(model.songs))
+        case .playlists:
+            let lists = model.shownPlaylists
             if !lists.isEmpty {
                 heading("Your playlists", .playlists)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: 14) {
-                        ForEach(lists) { list in
-                            NavigationLink(value: PhoneRoute.playlist(list.id)) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    ArtworkView(id: list.trackIDs.first, radius: 10).frame(width: 140, height: 140)
-                                        .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
-                                    Text(list.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                                    Text("\(list.trackIDs.count) songs").font(.caption).foregroundStyle(Theme.dim)
-                                }
-                                .frame(width: 140, alignment: .leading)
-                            }
-                            .buttonStyle(.plain)
+                row {
+                    ForEach(lists) { list in
+                        NavigationLink(value: PhoneRoute.playlist(list.id)) {
+                            cover(list.trackIDs.first, list.name, "\(list.trackIDs.count) songs")
                         }
+                        .buttonStyle(.plain)
                     }
-                    .padding(.horizontal, 16)
                 }
-                .padding(.bottom, 22)
             }
+        case .added:
             heading("Recently added", .albums)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top),
                                      count: UIDevice.current.userInterfaceIdiom == .pad ? 4 : 2), spacing: 18) {
@@ -1241,17 +1280,75 @@ struct PhoneHome: View {
                         .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 16).padding(.bottom, 22)
+        case .artists:
+            heading("Your artists", .artists)
+            row {
+                ForEach(model.recommender.favoriteArtists(model.songs), id: \.name) { a in
+                    NavigationLink(value: PhoneRoute.artist(a.name)) {
+                        VStack(spacing: 6) {
+                            ArtworkView(id: a.tracks.first?.id, radius: 60).frame(width: 112, height: 112)
+                            Text(a.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        }
+                        .frame(width: 112)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
         }
     }
 
-    private func heading(_ title: String, _ tab: PhoneTab) -> some View {
+    @ViewBuilder private func songs(_ title: String, _ tracks: [Track]) -> some View {
+        if !tracks.isEmpty {
+            heading(title, nil)
+            row {
+                ForEach(Array(tracks.enumerated()), id: \.element.id) { i, t in
+                    Button { model.play(tracks, at: i) } label: { cover(t.id, t.title, t.artist) }.buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func row(@ViewBuilder _ content: () -> some View) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(alignment: .top, spacing: 14) { content() }.padding(.horizontal, 16)
+        }
+        .padding(.bottom, 22)
+    }
+
+    private func cover(_ id: String?, _ title: String, _ line: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ArtworkView(id: id, radius: 4).frame(width: 140, height: 140)
+                .shadow(color: .black.opacity(0.4), radius: 7, y: 5)
+            ShelfBoard()
+            Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).padding(.top, 9).padding(.bottom, 2)
+            Text(line).font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
+        }
+        .frame(width: 140, alignment: .leading)
+    }
+
+    private func heading(_ title: String, _ tab: PhoneTab?) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text(title).font(.title3.bold())
             Spacer()
-            Button("See All") { openTab(tab) }.font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+            if let tab {
+                Button("See All") { openTab(tab) }.font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+            }
         }
         .padding(.horizontal, 16).padding(.bottom, 10)
+    }
+}
+
+/// Edit Home, from the bottom of Home and from Settings.
+struct HomeLayoutSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            HomeLayoutEditor().navigationTitle("Edit Home").navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("Done") { dismiss() } }
+        }
+        .preferredColorScheme(.dark)
     }
 }
 
@@ -1260,35 +1357,22 @@ struct MadeForYouRow: View {
     @Environment(PhoneModel.self) private var model
     @State private var importing = false
     @State private var note: String?
-    private static let palettes: [[Color]] = [
-        [Color(red: 0.64, green: 0.54, blue: 1.0), Color(red: 1.0, green: 0.43, blue: 0.64)],
-        [Color(red: 0.13, green: 0.8, blue: 0.6), Color(red: 0.1, green: 0.45, blue: 0.95)],
-        [Color(red: 1.0, green: 0.62, blue: 0.2), Color(red: 0.95, green: 0.25, blue: 0.35)],
-        [Color(red: 0.35, green: 0.3, blue: 0.95), Color(red: 0.1, green: 0.75, blue: 0.95)],
-        [Color(red: 0.95, green: 0.35, blue: 0.75), Color(red: 0.55, green: 0.2, blue: 0.9)],
-    ]
 
     var body: some View {
         let mixes = model.forYou.filter { $0.id != "auto-surprise" && $0.id != "auto-guess" }
         if model.isLinked || !mixes.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Made for You").font(.headline).padding(.horizontal, 16)
+                Text("Made for you").font(.title3.bold()).padding(.horizontal, 16)
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 14) {
                         ForEach(Array(mixes.enumerated()), id: \.element.id) { i, mix in
                             NavigationLink(value: PhoneRoute.playlist(mix.id)) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Spacer(minLength: 0)
-                                    Text(mix.name).font(.headline).lineLimit(1)
-                                    Text((mix.subtitle ?? "").replacingOccurrences(of: "auto · ", with: ""))
-                                        .font(.caption2.weight(.semibold)).opacity(0.85).lineLimit(2)
+                                VStack(spacing: 0) {
+                                    MixSleeve(name: mix.name, line: (mix.subtitle ?? "").replacingOccurrences(of: "auto · ", with: ""),
+                                              artID: mix.trackIDs.first, index: i)
+                                    ShelfBoard()
                                 }
-                                .foregroundStyle(.white)
-                                .padding(12)
-                                .frame(width: 140, height: 120, alignment: .leading)
-                                .background(LinearGradient(colors: Self.palettes[i % Self.palettes.count],
-                                                           startPoint: .topLeading, endPoint: .bottomTrailing),
-                                            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .frame(width: 156)
                             }
                             .buttonStyle(.plain)
                         }
@@ -1299,23 +1383,27 @@ struct MadeForYouRow: View {
                                 }
                                 Button { importing = true } label: { Label("Blend With a Friend…", systemImage: "plus.circle") }
                             } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Image(systemName: "person.2.fill").font(.title3)
-                                    Spacer(minLength: 0)
-                                    Text("Blend").font(.headline)
-                                    Text("One playlist from you and a friend").font(.caption2.weight(.semibold)).opacity(0.85).lineLimit(2)
+                                VStack(spacing: 0) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Image(systemName: "person.2.fill").font(.title3).foregroundStyle(Theme.accent)
+                                        Spacer(minLength: 0)
+                                        Text("Blend").font(.headline.weight(.heavy))
+                                        Text("One playlist from you and a friend").font(.caption2.weight(.semibold)).lineLimit(2)
+                                            .multilineTextAlignment(.leading)
+                                    }
+                                    .foregroundStyle(.white)
+                                    .padding(12)
+                                    .frame(width: 156, height: 156, alignment: .leading)
+                                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                    ShelfBoard()
                                 }
-                                .foregroundStyle(.white)
-                                .padding(12)
-                                .frame(width: 140, height: 120, alignment: .leading)
-                                .background(Theme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                             }
                         }
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 12)
                 }
             }
-            .padding(.bottom, 12)
+            .padding(.bottom, 8)
             .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
                 guard case .success(let url) = result else { return }
                 let scoped = url.startAccessingSecurityScopedResource()
@@ -1415,11 +1503,59 @@ struct PhoneQueueView: View {
     }
 }
 
+/// Last.fm on your online server (4.2). Shown once the server answers.
+struct LastFMSection: View {
+    @Environment(PhoneModel.self) private var model
+    @State private var key = ""
+    @State private var secret = ""
+
+    var body: some View {
+        Section {
+            if let s = model.lastfm, model.isOnline {
+                if let user = s.user {
+                    LabeledContent("Logging as", value: user)
+                    Button("Disconnect", role: .destructive) { model.askLastFM("disconnect") }
+                } else if !s.keys {
+                    TextField("API key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    SecureField("Shared secret", text: $secret)
+                    Button("Save") { model.askLastFM("keys", key: key, secret: secret); key = ""; secret = "" }
+                        .disabled(key.isEmpty || secret.isEmpty)
+                    Link("Make an API Account", destination: URL(string: "https://www.last.fm/api/account/create")!)
+                } else {
+                    Button(s.waiting ? "Open Last.fm Again" : "Connect Account") { model.askLastFM("connect") }
+                    if s.waiting { Button("Finish") { model.askLastFM("finish") } }
+                    Button("Remove Key", role: .destructive) { model.askLastFM("disconnect") }
+                }
+            }
+        } header: {
+            if model.lastfm != nil, model.isOnline { Text("Last.fm") }
+        } footer: {
+            if let s = model.lastfm, model.isOnline {
+                Text(!s.note.isEmpty ? s.note : s.user != nil
+                     ? "Songs you hear on any device using your server count after half the song or 4 minutes."
+                     : "Logs what you play to your Last.fm profile, with your own free API key. It stays on your server.")
+            }
+        }
+        .onAppear { if model.isOnline, model.isLinked { model.askLastFM("status") } }
+    }
+}
+
+/// iOS's own speaker and headphone picker.
+struct RoutePicker: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let v = AVRoutePickerView()
+        v.tintColor = .white
+        v.activeTintColor = UIColor(Theme.accent)
+        v.prioritizesVideoDevices = false
+        return v
+    }
+    func updateUIView(_ v: AVRoutePickerView, context: Context) {}
+}
+
 struct NowPlayingView: View {
     @Environment(PhoneModel.self) private var model
     var space: Namespace.ID
     var close: () -> Void
-    @State private var tint = Color.clear
     @State private var showQueue = false
     /// Lyrics next to a smaller cover (the button by the song's name switches it).
     @AppStorage("showLyrics") private var showLyrics = true
@@ -1431,10 +1567,10 @@ struct NowPlayingView: View {
         let track = model.currentTrack
         let linked = model.isLinked
         let audible = linked ? state.activeDevice : model.deviceID
+        // A song without lyrics gives their room to the record.
+        let words = showLyrics && track != nil && !([.none, .offline].contains(LyricsStore.shared.status) && LyricsStore.shared.trackID == track?.id)
         ZStack {
-            LinearGradient(colors: [tint.opacity(0.75), Theme.bg], startPoint: .top, endPoint: .bottom)
-                .background(Theme.bg)
-                .ignoresSafeArea()
+            GlowView(id: state.currentID)
             VStack(spacing: 22) {
                 // Grabber: tap it (or swipe down anywhere) to shrink back to the mini player.
                 Button(action: close) {
@@ -1444,11 +1580,11 @@ struct NowPlayingView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close player")
-                if showLyrics, track != nil {
-                    // Lyrics: the cover on the left with the scrub bar under it, the words beside it.
+                if words {
+                    // Lyrics: the record on the left with the scrub bar under it, the words beside it.
                     HStack(alignment: .top, spacing: 16) {
                         VStack(spacing: 12) {
-                            ArtworkView(id: track?.id, radius: 10)
+                            RecordView(id: track?.id, playing: state.isPlaying)
                                 .matchedGeometryEffect(id: "art", in: space)
                                 .aspectRatio(1, contentMode: .fit)
                                 .shadow(color: .black.opacity(0.5), radius: 14, y: 8)
@@ -1462,14 +1598,13 @@ struct NowPlayingView: View {
                     .frame(maxHeight: .infinity)
                 } else {
                     Spacer(minLength: 4)
-                    ArtworkView(id: track?.id, radius: 14)
+                    RecordView(id: track?.id, playing: state.isPlaying)
                         .matchedGeometryEffect(id: "art", in: space)
                         .aspectRatio(1, contentMode: .fit)
                         .frame(maxWidth: 440)
                         .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
                         .padding(.horizontal, 8)
-                        .scaleEffect(state.isPlaying ? 1 : 0.9)
-                        .animation(.spring(duration: 0.4), value: state.isPlaying)
+                        .task(id: track?.id) { if showLyrics, LyricsStore.shared.trackID != track?.id { LyricsStore.shared.load(track) } }
                 }
 
                 HStack {
@@ -1537,7 +1672,7 @@ struct NowPlayingView: View {
                     }
                 }
 
-                if !(showLyrics && track != nil) {
+                if !words {
                     ScrubBar(duration: track?.duration ?? 0, position: { session.livePosition },
                              onSeek: { model.send("seek", value: $0) }, playing: state.isPlaying)
                 }
@@ -1555,7 +1690,7 @@ struct NowPlayingView: View {
                     Button { model.send("toggle") } label: {
                         Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 28, weight: .bold)).foregroundStyle(.black)
-                            .frame(width: 72, height: 72).background(.white, in: Circle())
+                            .frame(width: 72, height: 72).background(Theme.accent, in: Circle())
                     }
                     Spacer()
                     control("forward.fill", size: 28) { model.send("next") }
@@ -1575,20 +1710,24 @@ struct NowPlayingView: View {
                         }
                         .padding(4)
                     }
-                    .background(Color.black.opacity(0.3), in: Capsule())
+                    .glass(24)
 
                     if linked, audible == "mac" {
                         HStack(spacing: 10) {
                             Image(systemName: "speaker.fill")
                             Slider(value: Binding(get: { state.volume }, set: { model.send("volume", value: $0) }))
-                                .tint(.white)
+                                .tint(Theme.accent)
                             Image(systemName: "speaker.wave.3.fill")
                         }
                         .font(.footnote).foregroundStyle(Theme.dim)
                     }
-                    // How loud it is at your ears, when the sound is on this phone.
-                    if audible == model.deviceID {
-                        HearingBadge(app: 1)
+                    // How loud it is at your ears, when the sound is on this phone, and where it plays: AirPlay
+                    // speakers, headphones, the TV (4.2).
+                    if audible == model.deviceID || !linked {
+                        HStack(spacing: 14) {
+                            HearingBadge(app: 1)
+                            RoutePicker().frame(width: 36, height: 36).accessibilityLabel("AirPlay and headphones")
+                        }
                     }
                     Text(hint(audible: audible, track: track))
                         .font(.caption2).foregroundStyle(Theme.dim).multilineTextAlignment(.center)
@@ -1597,10 +1736,6 @@ struct NowPlayingView: View {
             }
             .frame(maxWidth: 520)
             .padding(.horizontal, 26)
-        }
-        .task(id: state.currentID) {
-            let color = await ArtCache.shared.tint(state.currentID)
-            withAnimation(.easeInOut(duration: 0.8)) { tint = color }
         }
         .sheet(isPresented: $showQueue) {
             PhoneQueueView().presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
@@ -1631,7 +1766,7 @@ struct NowPlayingView: View {
                 .lineLimit(1)
                 .padding(.horizontal, 14).padding(.vertical, 9)
                 .foregroundStyle(selected ? .black : .white)
-                .background(selected ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color.clear), in: Capsule())
+                .background(selected ? Theme.accent : .clear, in: Capsule())
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -1648,6 +1783,7 @@ struct LinkSheet: View {
     @State private var invite = ""
     @State private var hasInvite = false
     @State private var signingIn = false
+    @State private var editingHome = false
     @State private var signInError: String?
     @State private var googleOn = false
     @State private var guide: ServerKind?
@@ -1662,7 +1798,7 @@ struct LinkSheet: View {
 
     var body: some View {
         if asPage {
-            form.scrollContentBackground(.hidden).background(Theme.bg.ignoresSafeArea())
+            form.scrollContentBackground(.hidden)
         } else {
             NavigationStack {
                 form
@@ -1703,6 +1839,24 @@ struct LinkSheet: View {
                         Text("Pair with your Mac")
                     } footer: {
                         Text("The PIN is shown in the bottom‑left corner of Musiplex on your Mac. You only need it once.")
+                    }
+                }
+                LastFMSection()
+                Section {
+                    Button { editingHome = true } label: { Label("Edit Home", systemImage: "rectangle.3.group") }
+                        .sheet(isPresented: $editingHome) { HomeLayoutSheet() }
+                } header: {
+                    Text("Home Page")
+                } footer: {
+                    Text("Choose what Home shows and in which order.")
+                }
+                if let ends = AppExpiry.mine {
+                    Section {
+                        LabeledContent("Works until", value: AppExpiry.line(ends))
+                    } header: {
+                        Text("This App")
+                    } footer: {
+                        Text("Apps put on with a free Apple account stop opening after 7 days. To renew it, open Musiplex on your Mac: Settings › iPhone App › Refresh. Your downloads and sign-in stay.")
                     }
                 }
                 Section {
@@ -1834,7 +1988,7 @@ struct LinkSheet: View {
             .safeAreaInset(edge: .bottom) {
                 if !onlineOnly {
                     Text(AppVersion.line).font(.caption).foregroundStyle(Theme.dim).padding(.vertical, 6)
-                        .frame(maxWidth: .infinity).background(asPage ? Theme.bg : Color.clear)
+                        .frame(maxWidth: .infinity)
                 }
             }
             .onChange(of: model.link) { _, link in

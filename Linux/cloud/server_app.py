@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import base64
 import glob
+import hashlib
 import json
 import os
 import re
@@ -135,6 +136,12 @@ def as_root(cmd: list[str]) -> list[str]:
         return ["pkexec", *cmd]
     raise RuntimeError("This computer has no password box for apps (pkexec, from polkit). Run the setup in a "
                        "terminal instead:  sudo bash " + str(HERE / "setup-linux.sh"))
+
+
+def check_download(data: bytes, digest: str | None):
+    """GitHub lists each file's fingerprint (4.2): a damaged or swapped download is never opened."""
+    if digest and digest.startswith("sha256:") and hashlib.sha256(data).hexdigest() != digest[7:].lower():
+        raise ValueError("The download doesn't match what GitHub listed, so it wasn't opened. Try again in a few minutes.")
 
 
 class Job:
@@ -299,11 +306,12 @@ class App:
         except (OSError, ValueError) as e:
             raise ValueError(f"Couldn't reach GitHub to check for updates ({getattr(e, 'reason', e)}).")
         version = str(rel.get("tag_name", "")).lstrip("v")
-        url = next((a.get("browser_download_url") for a in rel.get("assets", [])
-                    if re.fullmatch(r"Musiplex-[0-9.]+-Linux-Server\.run", str(a.get("name", "")))), None)
+        asset = next((a for a in rel.get("assets", [])
+                      if re.fullmatch(r"Musiplex-[0-9.]+-Linux-Server\.run", str(a.get("name", "")))), {})
+        url = asset.get("browser_download_url")
         mine = read_json(INFO).get("version") or version_of(self.source or DEST) or version_of(DEST)
         return {"version": version, "mine": mine, "newer": bool(url) and newer(version, mine),
-                "url": url, "page": rel.get("html_url")}
+                "url": url, "digest": asset.get("digest"), "page": rel.get("html_url")}
 
     def download_newest(self, install: bool = True):
         """Downloads the newest Linux server from GitHub and installs it (the same as the Update button).
@@ -319,6 +327,7 @@ class App:
             req = urllib.request.Request(url, headers={"User-Agent": "MusiplexServer"})
             with urllib.request.urlopen(req, timeout=120) as r:
                 data = r.read(64 << 20)
+            check_download(data, info["digest"])
             mark = data.find(b"\n__PAYLOAD__\n")
             if mark < 0:
                 raise ValueError("That download wasn't a Musiplex server.")

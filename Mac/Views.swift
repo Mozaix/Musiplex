@@ -2,25 +2,21 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
-    @State private var tint = Color.clear
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Sidebar()
-                MainView(tint: tint)
+                MainView()
                 if model.showQueue { QueuePanel() }
             }
-            .padding(.horizontal, 8)
-            .padding(.top, 8)
+            .padding(.horizontal, 5)
+            .padding(.top, 5)
             PlayerBar()
         }
-        .background(Theme.bg)
+        .foregroundStyle(Theme.text)
+        .background(GlowView(id: model.onlineHere ? model.online.live.localArtID : model.session.state.currentID))
         .ignoresSafeArea()
-        .task(id: model.session.state.currentID) {
-            let color = await ArtCache.shared.tint(model.session.state.currentID)
-            withAnimation(.easeInOut(duration: 0.9)) { tint = color }
-        }
         .dropDestination(for: URL.self) { urls, _ in
             model.library.add(urls)
             return true
@@ -40,7 +36,7 @@ struct RootView: View {
             ServerGuideView(kind: kind) { model.serverGuide = nil }
         }
         .sheet(isPresented: Binding(get: { model.showWalkthrough }, set: { model.showWalkthrough = $0; if !$0 { Walkthrough.markSeen() } })) {
-            WalkthroughView(pages: Walkthrough.pages) { model.showWalkthrough = false }
+            WalkthroughView(pages: Walkthrough.shown(Walkthrough.pages)) { model.showWalkthrough = false }
                 .frame(width: 640, height: 560)
         }
         .overlay(alignment: .bottom) {
@@ -79,10 +75,7 @@ struct Sidebar: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
                 if !collapsed {
-                    Image(systemName: "waveform")
-                        .font(.system(size: 15, weight: .bold))
-                        .frame(width: 30, height: 30)
-                        .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    LogoMark(size: 32)
                     Text("Musiplex").font(.system(size: 19, weight: .bold)).lineLimit(1)
                     Spacer(minLength: 0)
                 }
@@ -247,7 +240,7 @@ struct Sidebar: View {
         }
         .padding(collapsed ? 6 : 10)
         .frame(width: collapsed ? 68 : CGFloat(width))
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .glass(17)
         // Drag the edge to make it any width; drag it far left to fold it down to icons.
         .overlay(alignment: .trailing) {
             Color.clear.frame(width: 8).contentShape(Rectangle())
@@ -285,7 +278,7 @@ struct Sidebar: View {
             .help(title)
             .padding(.horizontal, 10).padding(.vertical, 8)
             .foregroundStyle(selected ? .white : Theme.dim)
-            .background(selected ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(selected ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -302,7 +295,7 @@ struct Sidebar: View {
             HStack(spacing: 10) {
                 Image(systemName: icon).font(.system(size: 12, weight: .bold)).foregroundStyle(.black)
                     .frame(width: collapsed ? 34 : 26, height: collapsed ? 34 : 26)
-                    .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .background(Theme.accent, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 if !collapsed {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(title).font(.callout).lineLimit(1)
@@ -432,13 +425,10 @@ struct MainView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("songSort") private var songSort = SongSort.title.rawValue
     @AppStorage("songGenre") private var songGenre = ""
-    let tint: Color
 
     var body: some View {
         @Bindable var model = model
         ZStack(alignment: .top) {
-            LinearGradient(colors: [tint.opacity(0.5), tint.opacity(0)], startPoint: .top, endPoint: .bottom)
-                .frame(height: 360)
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
                     if case .album = model.route { back(.albums) }
@@ -453,7 +443,7 @@ struct MainView: View {
                         }
                     }
                     .padding(.horizontal, 14).padding(.vertical, 8)
-                    .background(Color.black.opacity(0.35), in: Capsule())
+                    .glass(18)
                     .frame(maxWidth: 380)
                     Spacer()
                     if model.library.scanning {
@@ -481,14 +471,13 @@ struct MainView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.panel)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private func back(_ route: Route) -> some View {
         Button { model.route = route } label: {
             Image(systemName: "chevron.left").font(.system(size: 13, weight: .bold))
-                .frame(width: 30, height: 30).background(Color.black.opacity(0.35), in: Circle())
+                .frame(width: 30, height: 30).background(Theme.raised, in: Circle())
         }
         .buttonStyle(.plain)
     }
@@ -576,6 +565,8 @@ struct MainView: View {
 
 struct HomeView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage(HomeLayout.key) private var layout = HomeLayout.standard
+    @State private var editing = false
 
     private var greeting: String {
         switch Calendar.current.component(.hour, from: Date()) {
@@ -586,17 +577,53 @@ struct HomeView: View {
     }
 
     var body: some View {
-        let library = model.library
         VStack(alignment: .leading, spacing: 26) {
-            Text(greeting).font(.system(size: 30, weight: .bold))
-            if library.tracks.isEmpty {
+            HStack {
+                Text(greeting).font(.system(size: 30, weight: .bold))
+                Spacer()
+                Button { editing = true } label: { Label("Edit Home", systemImage: "rectangle.3.group") }
+                    .buttonStyle(.borderless).foregroundStyle(Theme.dim).help("Choose what Home shows and in which order")
+                    .popover(isPresented: $editing, arrowEdge: .bottom) { HomeLayoutEditor().padding(18).frame(width: 560) }
+            }
+            PhoneAppBanner()
+            if model.library.tracks.isEmpty {
                 EmptyLibrary()
             } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
-                    ForEach(library.recentAlbums.prefix(6)) { QuickTile(album: $0) }
+                ForEach(layout.shown) { part($0) }
+            }
+        }
+        .animation(.spring(response: 0.35, dampingFraction: 0.88), value: layout)
+    }
+
+    @ViewBuilder private func part(_ part: HomePart) -> some View {
+        let library = model.library
+        switch part {
+        case .surprise:
+            HStack(spacing: 12) {
+                starter("Surprise", "sparkles", "Picks as it plays") { model.startSurprise() }
+                starter("Guess", "wand.and.stars", library.guessMoment.capitalizedFirst) { model.route = .playlist("auto-guess") }
+            }
+        case .mixes:
+            if !library.mixes.isEmpty {
+                section("Made for You") {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 240), spacing: 16)], alignment: .leading, spacing: 24) {
+                        ForEach(Array(library.mixes.enumerated()), id: \.element.id) { i, mix in
+                            MixCard(mix: mix, index: i) { model.route = .playlist(mix.id) } play: {
+                                if let list = library.forYou.first(where: { $0.id == mix.id }) { model.play(list.tracks) }
+                            }
+                        }
+                    }
                 }
-                if !library.playlists.isEmpty {
-                    Text("Your playlists").font(.title2.bold())
+            }
+        case .albums:
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
+                ForEach(library.recentAlbums.prefix(6)) { QuickTile(album: $0) }
+            }
+        case .again: songs("Play again", model.recommender.playedLately(library.tracks))
+        case .top: songs("Most played", model.recommender.mostPlayed(library.tracks))
+        case .playlists:
+            if !library.playlists.isEmpty {
+                section("Your playlists") {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 160, maximum: 220), spacing: 8)], spacing: 8) {
                         ForEach(library.playlists) { list in
                             Card(title: list.name, subtitle: "\(list.tracks.count) songs", artID: list.artID, round: false,
@@ -605,10 +632,57 @@ struct HomeView: View {
                     }
                     .padding(.horizontal, -10)
                 }
-                Text("Recently added").font(.title2.bold())
-                AlbumGrid(albums: Array(library.recentAlbums.prefix(24)))
+            }
+        case .added:
+            section("Recently added") { AlbumGrid(albums: Array(library.recentAlbums.prefix(24))) }
+        case .artists:
+            section("Your artists") {
+                ArtistGrid(artists: model.recommender.favoriteArtists(library.tracks).map { Artist(name: $0.name, tracks: $0.tracks) })
             }
         }
+    }
+
+    private func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(title).font(.title2.bold())
+            content()
+        }
+    }
+
+    /// Songs side by side; a click plays from there.
+    @ViewBuilder private func songs(_ title: String, _ tracks: [Track]) -> some View {
+        if !tracks.isEmpty {
+            section(title) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 0) {
+                        ForEach(Array(tracks.enumerated()), id: \.element.id) { i, t in
+                            Card(title: t.title, subtitle: t.artist, artID: t.id, round: false,
+                                 play: { model.play(tracks, at: i) }, open: { model.play(tracks, at: i) }, gap: 20)
+                                .frame(width: 156)
+                        }
+                    }
+                }
+                .padding(.horizontal, -10)
+            }
+        }
+    }
+
+    private func starter(_ title: String, _ symbol: String, _ line: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: symbol).font(.title2.weight(.bold)).foregroundStyle(Theme.accent)
+                    .frame(width: 44, height: 44).background(Theme.raised, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.headline)
+                    Text(line).font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            .glass(20)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -683,7 +757,7 @@ struct PillButton: ButtonStyle {
             .font(.callout.weight(.semibold))
             .padding(.horizontal, 20).padding(.vertical, 10)
             .foregroundStyle(filled ? .black : .white)
-            .background(filled ? AnyShapeStyle(Color.white) : AnyShapeStyle(Theme.raised), in: Capsule())
+            .background(filled ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.raised), in: Capsule())
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
     }
 }
@@ -702,8 +776,9 @@ struct QuickTile: View {
                 PlayCircle(size: 36) { model.play(album.tracks) }.padding(.trailing, 10)
             }
         }
-        .background(Color.white.opacity(hover ? 0.16 : 0.09))
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .background(hover ? Theme.raised : .clear)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .glass(12)
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .onTapGesture { model.route = .album(album.id) }
@@ -721,7 +796,7 @@ struct PlayCircle: View {
                 .font(.system(size: size * 0.4, weight: .bold))
                 .foregroundStyle(.black)
                 .frame(width: size, height: size)
-                .background(Theme.gradient, in: Circle())
+                .background(Theme.accent, in: Circle())
                 .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
         }
         .buttonStyle(.plain)
@@ -765,23 +840,26 @@ struct Card: View {
     let round: Bool
     let play: () -> Void
     let open: () -> Void
+    /// Between this card and the next, for the shelf they stand on.
+    var gap: CGFloat = 28
     @State private var hover = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ArtworkView(id: artID, radius: round ? 400 : 8)
-                .shadow(color: .black.opacity(0.45), radius: 10, y: 6)
+        VStack(alignment: .leading, spacing: 0) {
+            ArtworkView(id: artID, radius: round ? 400 : 4)
+                .shadow(color: .black.opacity(0.4), radius: 7, y: 5)
                 .overlay(alignment: .bottomTrailing) {
                     PlayCircle(size: 44, action: play)
                         .padding(8)
                         .opacity(hover ? 1 : 0)
                         .offset(y: hover ? 0 : 8)
                 }
-            Text(title).font(.callout.weight(.semibold)).lineLimit(1)
-            Text(subtitle).font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
+                .offset(y: hover ? -3 : 0)
+            if !round { ShelfBoard(gap: gap) }
+            Text(title).font(.callout.weight(.semibold)).lineLimit(1).padding(.top, 10)
+            Text(subtitle).font(.caption).foregroundStyle(Theme.dim).lineLimit(1).padding(.top, 2)
         }
         .padding(10)
-        .background(hover ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .contentShape(Rectangle())
         .animation(.easeOut(duration: 0.18), value: hover)
         .onHover { hover = $0 }
@@ -802,7 +880,7 @@ struct CollectionView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             HStack(alignment: .bottom, spacing: 22) {
-                ArtworkView(id: artID, radius: round ? 400 : 8)
+                ArtworkView(id: artID, radius: round ? 400 : 5)
                     .frame(width: 200, height: 200)
                     .shadow(color: .black.opacity(0.5), radius: 20, y: 10)
                 VStack(alignment: .leading, spacing: 8) {
@@ -997,12 +1075,16 @@ struct QueuePanel: View {
         let state = model.session.state
         let upcoming = Array(state.queue.enumerated().dropFirst(state.index + 1).prefix(60))
         VStack(alignment: .leading, spacing: 0) {
-            Text("Queue").font(.title3.bold()).padding(.top, 34).padding(.horizontal, 16).padding(.bottom, 14)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     if let track = model.currentTrack {
-                        label("Now playing")
-                        row(track, highlight: true) {}
+                        VStack(spacing: 3) {
+                            RecordView(id: track.id, playing: state.isPlaying).frame(width: 196, height: 196)
+                                .shadow(color: .black.opacity(0.4), radius: 14, y: 8).padding(.bottom, 12)
+                            Text(track.title).font(.headline).lineLimit(1)
+                            Text(track.artist).font(.callout).foregroundStyle(Theme.dim).lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity).padding(.top, 34).padding(.bottom, 8)
                     }
                     if !upcoming.isEmpty { label("Next up") }
                     ForEach(upcoming, id: \.offset) { index, id in
@@ -1018,7 +1100,7 @@ struct QueuePanel: View {
         }
         .frame(width: 280)
         .frame(maxHeight: .infinity)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .glass(17)
         .transition(.move(edge: .trailing))
     }
 
@@ -1109,7 +1191,7 @@ struct SurpriseView: View {
                 Image(systemName: "sparkles")
                     .font(.system(size: 64, weight: .bold)).foregroundStyle(.black)
                     .frame(width: 180, height: 180)
-                    .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .shadow(color: .black.opacity(0.4), radius: 20, y: 10)
                 VStack(alignment: .leading, spacing: 8) {
                     Text("PLAYLIST · PICKS AS IT PLAYS").font(.caption.weight(.semibold)).foregroundStyle(Theme.dim)

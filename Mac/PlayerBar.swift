@@ -30,7 +30,7 @@ struct PlayerBar: View {
             // Click the song to see the queue.
             Button { withAnimation(.easeOut(duration: 0.2)) { model.showQueue.toggle() } } label: {
                 HStack(spacing: 12) {
-                    ArtworkView(id: track?.id, radius: 6).frame(width: 56, height: 56)
+                    RecordView(id: track?.id, playing: state.isPlaying).frame(width: 62, height: 62)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(track?.title ?? "Nothing playing").font(.callout.weight(.semibold)).lineLimit(1)
                         Text(track?.artist ?? "Pick a song to start").font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
@@ -67,7 +67,7 @@ struct PlayerBar: View {
                             .font(.system(size: 15, weight: .bold))
                             .foregroundStyle(.black)
                             .frame(width: 36, height: 36)
-                            .background(.white, in: Circle())
+                            .background(Theme.accent, in: Circle())
                     }
                     .buttonStyle(.plain)
                     icon("forward.fill") { model.send("next") }
@@ -115,21 +115,23 @@ struct PlayerBar: View {
                     .foregroundStyle(Theme.dim).frame(width: 20)
                 Slider(value: Binding(get: { state.volume }, set: { model.send("volume", value: $0) }))
                     .controlSize(.small)
-                    .tint(.white)
+                    .tint(Theme.accent)
                     .frame(width: 100)
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .padding(.horizontal, 16)
-        .frame(height: 88)
+        .padding(.leading, 10).padding(.trailing, 20)
+        .frame(height: 80)
+        .glass(26)
+        .padding(.horizontal, 5).padding(.vertical, 6)
         .overlay(alignment: .top) {
             if state.activeDevice != "mac" {
                 Text("Playing on \(model.server.name(of: state.activeDevice)) · this Mac is mirroring, muted")
                     .font(.caption2.weight(.semibold))
                     .padding(.horizontal, 10).padding(.vertical, 3)
-                    .background(Theme.gradient, in: Capsule())
+                    .background(Theme.accent, in: Capsule())
                     .foregroundStyle(.black)
-                    .offset(y: -10)
+                    .offset(y: -2)
             }
         }
         }
@@ -256,7 +258,7 @@ struct OnlinePlayerBar: View {
         if let now = live.nowPlaying {
             HStack(spacing: 16) {
                 HStack(spacing: 12) {
-                    OnlineCover(live: live, size: 56, radius: 6)
+                    OnlineRecord(live: live).frame(width: 62, height: 62)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(now.song.title).font(.callout.weight(.semibold)).lineLimit(1)
                         Text(now.song.artist).font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
@@ -272,7 +274,7 @@ struct OnlinePlayerBar: View {
                         Button { live.send("toggle") } label: {
                             Image(systemName: live.isPlaying ? "pause.fill" : "play.fill")
                                 .font(.system(size: 15, weight: .bold)).foregroundStyle(.black)
-                                .frame(width: 36, height: 36).background(.white, in: Circle())
+                                .frame(width: 36, height: 36).background(Theme.accent, in: Circle())
                         }
                         .buttonStyle(.plain)
                         icon("forward.fill", "Next song") { live.send("next") }
@@ -295,7 +297,7 @@ struct OnlinePlayerBar: View {
                     Image(systemName: (live.state?.volume ?? 0.8) == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
                         .foregroundStyle(Theme.dim).frame(width: 20)
                     Slider(value: Binding(get: { live.state?.volume ?? 0.8 }, set: { live.setVolume($0) }))
-                        .controlSize(.small).tint(.white).frame(width: 90)
+                        .controlSize(.small).tint(Theme.accent).frame(width: 90)
                     Button { withAnimation(.snappy(duration: 0.25)) { live.leave() } } label: {
                         Label("Split", systemImage: "rectangle.split.2x1")
                             .font(.caption.weight(.semibold))
@@ -306,8 +308,10 @@ struct OnlinePlayerBar: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            .padding(.horizontal, 16)
-            .frame(height: 88)
+            .padding(.leading, 10).padding(.trailing, 20)
+            .frame(height: 80)
+            .glass(26)
+            .padding(.horizontal, 5).padding(.vertical, 6)
         }
     }
 
@@ -366,6 +370,21 @@ struct ShownCover: View {
             OnlineCover(live: model.online.live, size: size, radius: radius)
         } else {
             ArtworkView(id: model.currentTrack?.id, radius: radius).frame(width: size, height: size)
+        }
+    }
+}
+
+/// The record for a song another device plays: it turns when the cover is on this Mac.
+struct OnlineRecord: View {
+    let live: OnlineLive
+
+    var body: some View {
+        if let id = live.localArtID {
+            RecordView(id: id, playing: live.isPlaying)
+        } else {
+            Disc {
+                AsyncImage(url: live.artURL) { $0.resizable().scaledToFill() } placeholder: { Theme.panel }
+            }
         }
     }
 }

@@ -35,8 +35,8 @@ import android.widget.Toast;
  * is on, its websites don't open here either. Downloads go to the phone's Downloads folder.
  */
 public class BrowserActivity extends Activity {
-    private static final int BG = Color.parseColor("#07070b"), PANEL = Color.parseColor("#15151c"),
-            FIELD = Color.parseColor("#24242d"), TEXT = Color.parseColor("#f0f0f5"), ACCENT = Color.parseColor("#a38aff");
+    private static final int BG = Color.parseColor("#1f1611"), PANEL = Color.parseColor("#2c201a"),
+            FIELD = Color.parseColor("#48362a"), TEXT = Color.parseColor("#fbf3e6"), ACCENT = Color.parseColor("#f2b23c");
     private WebView web;
     private EditText address;
     private ProgressBar bar;
@@ -69,7 +69,7 @@ public class BrowserActivity extends Activity {
         address = new EditText(this);
         address.setSingleLine(true);
         address.setTextColor(TEXT);
-        address.setHintTextColor(Color.parseColor("#8a8a99"));
+        address.setHintTextColor(Color.parseColor("#b9ab99"));
         address.setHint("Search or enter a site");
         address.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         address.setImeOptions(EditorInfo.IME_ACTION_GO);

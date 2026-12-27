@@ -23,12 +23,12 @@ extension Image {
 #endif
 
 enum Theme {
-    static let bg = Color(red: 0.027, green: 0.027, blue: 0.043)
-    static let panel = Color(red: 0.07, green: 0.07, blue: 0.092)
-    static let raised = Color.white.opacity(0.07)
-    static let accent = Color(red: 0.64, green: 0.54, blue: 1.0)
-    static let accent2 = Color(red: 1.0, green: 0.43, blue: 0.64)
-    static let dim = Color.white.opacity(0.58)
+    static let bg = Color(red: 0.122, green: 0.086, blue: 0.067)
+    static let panel = Color(red: 0.173, green: 0.125, blue: 0.102)
+    static let raised = Color(red: 1, green: 0.957, blue: 0.894).opacity(0.1)
+    static let accent = Color(red: 0.949, green: 0.698, blue: 0.235)
+    static let accent2 = Color(red: 0.91, green: 0.388, blue: 0.227)
+    static let dim = Color(red: 0.984, green: 0.953, blue: 0.902).opacity(0.68)
     static let gradient = LinearGradient(colors: [accent, accent2], startPoint: .topLeading, endPoint: .bottomTrailing)
 }
 
@@ -170,7 +170,7 @@ final class ArtCache {
 
     /// Average colour of a track's artwork, used to tint backgrounds (worked out once per cover).
     func tint(_ id: String?) async -> Color {
-        let fallback = Color(red: 0.32, green: 0.26, blue: 0.6)
+        let fallback = Color(red: 0.36, green: 0.24, blue: 0.16)
         guard let id else { return fallback }
         if let known = tints[id] { return known }
         guard let cg = await image(id)?.cg else { return fallback }
@@ -255,7 +255,7 @@ struct ScrubBar: View {
                     let frac = duration > 0 ? CGFloat(min(max(pos / duration, 0), 1)) : 0
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color.white.opacity(0.16))
-                        Capsule().fill(active ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color.white))
+                        Capsule().fill(active ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Theme.accent))
                             .frame(width: max(0, geo.size.width * frac))
                         Circle().fill(.white).frame(width: 12, height: 12)
                             .offset(x: geo.size.width * frac - 6)

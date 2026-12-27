@@ -216,7 +216,7 @@ def watch_clipboard():
 windows: dict = {}
 screen_w = user32.GetSystemMetrics(0) if user32 else 1920
 NOTCH_SMALL, NOTCH_IDLE, NOTCH_OPEN = (200, 32), (150, 6), (680, 250)
-MINI, MINI_QUEUE = (360, 168), (360, 480)
+MINI, MINI_QUEUE = (360, 206), (360, 520)      # with the title bar (4.2: the buttons were cut off)
 
 
 class Api:
@@ -731,7 +731,7 @@ def main():
     api = Api()
     srv.ui_hook = lambda what: api.toggle_mini() if what == "mini" else api.show_main()
     main_win = webview.create_window("Musiplex", URL + "app", width=1180, height=760, min_size=(420, 520),
-                                     hidden=background, background_color="#07070b", js_api=api)
+                                     hidden=background, background_color="#1f1611", js_api=api)
     windows["main"] = main_win
 
     def closing():

@@ -87,15 +87,28 @@ public class MainActivity extends Activity {
     }
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+    private static final int CHOOSE_FILE = 42;
+    private android.webkit.ValueCallback<Uri[]> choosing;
+
+    @Override
+    protected void onActivityResult(int code, int result, Intent data) {
+        if (code == CHOOSE_FILE) {
+            if (choosing != null) choosing.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
+            choosing = null;
+            return;
+        }
+        super.onActivityResult(code, result, data);
+    }
+
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         current = this;
         floaters = new Floaters(this);
-        getWindow().setStatusBarColor(Color.parseColor("#07070b"));
-        getWindow().setNavigationBarColor(Color.parseColor("#07070b"));
+        getWindow().setStatusBarColor(Color.parseColor("#1f1611"));
+        getWindow().setNavigationBarColor(Color.parseColor("#1f1611"));
         web = new WebView(this);
-        web.setBackgroundColor(Color.parseColor("#07070b"));
+        web.setBackgroundColor(Color.parseColor("#1f1611"));
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -106,6 +119,17 @@ public class MainActivity extends Activity {
         // needs the page to be allowed to read the downloaded files it plays.
         s.setAllowFileAccessFromFileURLs(true);
         web.setWebViewClient(new WebViewClient() {
+            /** The page can use the phone (its bridge), so nothing but Musiplex's own page opens in here (4.2). */
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest to) {
+                String url = to.getUrl().toString();
+                if (url.startsWith("file:///android_asset/")) return false;
+                if (to.isForMainFrame() && to.hasGesture() && url.startsWith("https://")) {
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, to.getUrl())); } catch (Exception ignored) {}
+                }
+                return true;
+            }
+
             @Override
             public void onPageFinished(WebView view, String url) {
                 ready = true;
@@ -113,7 +137,21 @@ public class MainActivity extends Activity {
                 waiting.clear();
             }
         });
-        web.setWebChromeClient(new WebChromeClient());
+        web.setWebChromeClient(new WebChromeClient() {
+            /** Choosing a cover or a friend's taste file (4.2: these buttons did nothing on Android). */
+            @Override
+            public boolean onShowFileChooser(WebView view, android.webkit.ValueCallback<Uri[]> done, FileChooserParams what) {
+                if (choosing != null) choosing.onReceiveValue(null);
+                choosing = done;
+                try {
+                    startActivityForResult(what.createIntent(), CHOOSE_FILE);
+                    return true;
+                } catch (Exception e) {
+                    choosing = null;
+                    return false;
+                }
+            }
+        });
         web.addJavascriptInterface(new Bridge(), "Android");
         setContentView(web);
         web.loadUrl("file:///android_asset/index.html");
@@ -378,7 +416,7 @@ public class MainActivity extends Activity {
             try {
                 android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
                 return info.versionName + " (" + info.versionCode + ")";
-            } catch (Exception e) { return "4.1.1"; }
+            } catch (Exception e) { return "4.2"; }
         }
 
         @JavascriptInterface
@@ -464,6 +502,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void openUrl(String url) {
             main.post(() -> {
+                if (url == null || !url.matches("(?i)https?://.*")) return;      // web pages only
                 try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception ignored) {}
             });
         }

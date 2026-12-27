@@ -15,18 +15,28 @@ struct WalkthroughPage: Identifiable {
 /// don't go unnoticed) and any time from Help (Mac), the sidebar (iPhone) or the ? button (iPad).
 enum Walkthrough {
     /// Bump when the tour changes enough to show it again.
-    static let version = "3.2"
+    static let version = "4.2"
     private static let key = "walkthroughSeen"
 
     static var isDue: Bool { UserDefaults.standard.string(forKey: key) != version }
+    /// Someone who saw an earlier tour gets only what's new; opened from the menu it's the whole tour.
+    static func shown(_ pages: [WalkthroughPage]) -> [WalkthroughPage] {
+        guard isDue, UserDefaults.standard.string(forKey: key) != nil else { return pages }
+        return pages.filter(\.isNew)
+    }
     static func markSeen() { UserDefaults.standard.set(version, forKey: key) }
 
     #if os(macOS)
     static let pages: [WalkthroughPage] = [
-        WalkthroughPage(symbol: "music.note.house.fill", title: "Welcome to Musiplex",
+        WalkthroughPage(symbol: "musiplex", title: "Welcome to Musiplex",
                         text: "Your music library and player, and the server your iPhone, iPad, Android and Apple Watch play from. Here's a quick look around.",
                         points: ["Drag music onto the window, or use Import Files or Folder… (⌘O).",
                                  "Songs saved to Documents → Songs → Floaters show up by themselves. File them into playlists from Settings → Floating."]),
+        WalkthroughPage(symbol: "musiplex", title: "A new look", isNew: true,
+                        text: "Your covers stand on a shelf, the app takes the colors of the song that's playing, and the player is a record that spins.",
+                        points: ["Edit Home, at the top right of Home, picks what Home shows and in which order.",
+                                 "Settings → iPhone App puts Musiplex on your iPhone and renews it for 7 more days with one button.",
+                                 "Musiplex has a new logo: a record with an M on its label."]),
         WalkthroughPage(symbol: "sparkles", title: "For You",
                         text: "Musiplex learns what you play, on every device.",
                         points: ["Surprise (in the sidebar) picks the next song as it plays.",
@@ -37,7 +47,7 @@ enum Walkthrough {
                         points: ["The list button shows Up Next.",
                                  "Playback → Crossfade blends one song into the next.",
                                  "The mini player button shrinks Musiplex to a small player that floats on top."]),
-        WalkthroughPage(symbol: "slider.vertical.3", title: "Sound", isNew: true,
+        WalkthroughPage(symbol: "slider.vertical.3", title: "Sound",
                         text: "Sound in the sidebar shapes how music sounds on this Mac. Each device keeps its own settings.",
                         points: ["A ten-band equalizer with presets such as Bass Boost, Vocal and Podcast.",
                                  "Volume Boost goes up to 250 %, with a limiter that keeps loud songs clean.",
@@ -63,7 +73,7 @@ enum Walkthrough {
                                  "Plugged into this Mac with a cable, iPhone and iPad connect over USB, no network needed.",
                                  "The first time, enter the pairing PIN from Settings → Server.",
                                  "Away from home: turn on Tailscale (Settings → Listen From Anywhere)."]),
-        WalkthroughPage(symbol: "globe", title: "Musiplex Online", isNew: true,
+        WalkthroughPage(symbol: "globe", title: "Musiplex Online",
                         text: "Your own always-on server, with sign-in, so your music is there from anywhere, even when this Mac is off.",
                         points: ["No server yet? Android Server, Linux Server and Windows Server, in the sidebar, show every step to make a device at home your server. Set up two and one covers for the other.",
                                  "Settings → Musiplex Online → Send My Library sends your songs there, and keeps sending new ones.",
@@ -84,12 +94,17 @@ enum Walkthrough {
     static func pages(device: String) -> [WalkthroughPage] {
         let phone = device == "iPhone"   // pages are in the sidebar there, in tabs on iPad
         return [
-            WalkthroughPage(symbol: "music.note.house.fill", title: "Welcome to Musiplex",
+            WalkthroughPage(symbol: "musiplex", title: "Welcome to Musiplex",
                             text: "Your whole music library from your Mac, on this \(device). Here's a quick look around.",
                             points: ["It finds your Mac by itself: home Wi‑Fi, Bluetooth when there's no Wi‑Fi, or a USB cable to the Mac.",
                                      "Away from home, turn on Tailscale on both and it still connects.",
                                      "The pill at the top shows how you're connected. Tap it to pair or change Mac."]),
-            WalkthroughPage(symbol: phone ? "sidebar.left" : "rectangle.split.3x1.fill", title: "Finding your way", isNew: phone,
+            WalkthroughPage(symbol: "musiplex", title: "A new look", isNew: true,
+                            text: "Your covers stand on a shelf, the app takes the colors of the song that's playing, and the player is a record that spins.",
+                            points: ["Edit Home, at the bottom of Home, picks what Home shows and in which order.",
+                                     "The button by the song’s name switches between the words and the big record.",
+                                     "Settings → This App shows until when Musiplex works, if you put it on from your Mac."]),
+            WalkthroughPage(symbol: phone ? "sidebar.left" : "rectangle.split.3x1.fill", title: "Finding your way",
                             text: phone ? "Everything is in the new sidebar. Tap the menu button at the top left, or swipe in from the left edge."
                                         : "The tabs at the top take you around.",
                             points: ["Library: songs, albums, playlists, and what's saved for offline.",
@@ -98,7 +113,7 @@ enum Walkthrough {
                             text: "Open the player and pick where music plays: this \(device), your Mac, or another device. The others become remotes.",
                             points: ["Swipe down on the player to shrink it.",
                                      "Up Next, shuffle, repeat and crossfade are all in the player."]),
-            WalkthroughPage(symbol: "slider.vertical.3", title: "Sound", isNew: true,
+            WalkthroughPage(symbol: "slider.vertical.3", title: "Sound",
                             text: "\(phone ? "Sound & EQ, in the sidebar," : "The Sound tab") shapes how music sounds on this \(device). Each device keeps its own settings.",
                             points: ["A ten-band equalizer with presets such as Bass Boost, Vocal and Podcast.",
                                      "Volume Boost goes up to 250 %, with a limiter that keeps loud songs clean.",
@@ -108,12 +123,12 @@ enum Walkthrough {
                             points: ["Download Everything grabs your whole library.",
                                      "\(phone ? "Offline, in the sidebar," : "The Downloaded tab") shows what's here, and plays without your Mac.",
                                      "Covers come along, so offline songs still look right."]),
-            WalkthroughPage(symbol: "tray.and.arrow.down.fill", title: "Floaters", isNew: true,
+            WalkthroughPage(symbol: "tray.and.arrow.down.fill", title: "Floaters",
                             text: "Put songs in Files › On My \(device) › Musiplex › Floaters, or download them in the Browser.",
                             points: ["On Wi‑Fi they're sent to your Mac and join your library on every device.",
                                      "They stay on this \(device) for offline, without a second copy.",
                                      "Floaters, in \(phone ? "the sidebar" : "the tabs"), shows what's on its way and the Mac's Floating songs."]),
-            WalkthroughPage(symbol: "globe", title: "Musiplex Online", isNew: true,
+            WalkthroughPage(symbol: "globe", title: "Musiplex Online",
                             text: "Your own server online, so your music is here from anywhere, without your Mac.",
                             points: [phone ? "Open the menu and tap Musiplex Online, then sign in." : "Tap the cloud button at the top, then sign in.",
                                      "No server yet? The server guides\(phone ? ", in the menu," : ", at the top,") show every step to make a device at home your server. Set up two and one covers for the other.",
@@ -147,7 +162,7 @@ struct WalkthroughView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("\(index + 1) of \(pages.count)").font(.caption.weight(.semibold)).foregroundStyle(Theme.dim)
+                Text(pages.count > 1 ? "\(index + 1) of \(pages.count)" : "What's new in \(Walkthrough.version)").font(.caption.weight(.semibold)).foregroundStyle(Theme.dim)
                 Spacer()
                 if index < pages.count - 1 {
                     Button("Skip", action: finish).buttonStyle(.plain).foregroundStyle(Theme.dim)
@@ -171,7 +186,7 @@ struct WalkthroughView: View {
             #endif
 
             HStack(spacing: 6) {
-                ForEach(pages.indices, id: \.self) { i in
+                ForEach(pages.count > 1 ? Array(pages.indices) : [], id: \.self) { i in
                     Circle().fill(i == index ? Color.white : Color.white.opacity(0.25)).frame(width: 6, height: 6)
                 }
             }
@@ -189,7 +204,7 @@ struct WalkthroughView: View {
                     Text(index < pages.count - 1 ? "Next" : "Done")
                         .font(.headline).foregroundStyle(.black)
                         .padding(.horizontal, 28).padding(.vertical, 11)
-                        .background(.white, in: Capsule())
+                        .background(Theme.accent, in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.defaultAction)
@@ -203,10 +218,14 @@ struct WalkthroughView: View {
 
     private func pageView(_ page: WalkthroughPage) -> some View {
         VStack(spacing: 16) {
-            Image(systemName: page.symbol)
-                .font(.system(size: 54, weight: .semibold))
-                .foregroundStyle(Theme.gradient)
-                .padding(.top, 20)
+            Group {
+                if page.symbol == "musiplex" {
+                    LogoMark(size: 76)
+                } else {
+                    Image(systemName: page.symbol).font(.system(size: 54, weight: .semibold)).foregroundStyle(Theme.gradient)
+                }
+            }
+            .padding(.top, 20)
             HStack(spacing: 8) {
                 Text(page.title).font(.title.bold())
                 if page.isNew {

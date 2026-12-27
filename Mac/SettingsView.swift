@@ -1,5 +1,6 @@
 import AppKit
 import AuthenticationServices
+import CryptoKit
 import SwiftUI
 
 /// Settings: playlist version history, remote access (Tailscale) and power.
@@ -17,6 +18,8 @@ struct SettingsView: View {
             }
             .frame(maxWidth: 760)
             SettingsCard(title: "Server", symbol: "antenna.radiowaves.left.and.right") { DevicesCard() }
+            PhoneAppCard()
+            SettingsCard(title: "Home Page", symbol: "rectangle.3.group") { HomeLayoutEditor() }
             FocusCard()
             PlaybackCard()
             LyricsCard()
@@ -756,6 +759,7 @@ struct WorkloadCard: View {
 struct UpdatesCard: View {
     @State private var latest: String?
     @State private var pkg: URL?
+    @State private var digest = ""          // GitHub's fingerprint of that file
     @State private var page: URL?
     @State private var status = "Checking GitHub…"
     @State private var busy = false
@@ -793,8 +797,10 @@ struct UpdatesCard: View {
         let version = tag.trimmingCharacters(in: CharacterSet(charactersIn: "v"))
         latest = version
         page = (rel["html_url"] as? String).flatMap(URL.init)
-        pkg = (rel["assets"] as? [[String: Any]])?.first { ($0["name"] as? String)?.hasSuffix("-Mac.pkg") == true }
-            .flatMap { $0["browser_download_url"] as? String }.flatMap(URL.init)
+        let asset = (rel["assets"] as? [[String: Any]])?.first { ($0["name"] as? String)?.hasSuffix("-Mac.pkg") == true }
+        pkg = (asset?["browser_download_url"] as? String).flatMap {
+            $0.hasPrefix("https://github.com/Mozaix/Musiplex/releases/download/") ? URL(string: $0) : nil }
+        digest = asset?["digest"] as? String ?? ""
         status = Self.newer(version, than: current)
             ? "Musiplex \(version) is available (you have \(current)). The installer updates Musiplex and Workload together."
             : "You have the latest version (\(current))."
@@ -807,6 +813,12 @@ struct UpdatesCard: View {
         Task {
             defer { busy = false }
             guard let (file, _) = try? await URLSession.shared.download(from: pkg) else { status = "Download failed."; return }
+            // A damaged or swapped download is never opened (4.2).
+            if digest.hasPrefix("sha256:"), await Self.sha256(file) != digest.dropFirst(7).lowercased() {
+                try? FileManager.default.removeItem(at: file)
+                status = "The download doesn't match what GitHub listed, so it wasn't opened. Try again in a few minutes."
+                return
+            }
             let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
             let target = downloads.appendingPathComponent(pkg.lastPathComponent)
             try? FileManager.default.removeItem(at: target)
@@ -828,6 +840,13 @@ struct UpdatesCard: View {
             status = "The installer is open: it replaces Musiplex in Applications (and Workload, if you tick it). Then reopen Musiplex."
             NSWorkspace.shared.open(target)
         }
+    }
+
+    nonisolated static func sha256(_ file: URL) async -> String? {
+        await Task.detached {
+            guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return nil }
+            return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        }.value
     }
 
     /// Unpacks Musiplex from the installer and puts it where `app` is. Answers what went wrong, or nil.

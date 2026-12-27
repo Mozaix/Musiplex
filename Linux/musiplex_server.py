@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import errno
 import hashlib
 import json
@@ -41,6 +42,7 @@ from pathlib import Path
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
 import focus_mode
+import lastfm
 import song_sense
 
 try:
@@ -56,7 +58,7 @@ except ImportError:  # Bonjour is optional (Tailscale / typed address still work
 
 AUDIO = {".mp3", ".m4a", ".mp4", ".aac", ".wav", ".aif", ".aiff", ".flac", ".ogg", ".opus", ".caf"}
 WINDOWS = os.name == "nt"
-VERSION = "4.1.1"
+VERSION = "4.2"
 RELEASES = "https://api.github.com/repos/Mozaix/Musiplex/releases/latest"
 CONFIG = (Path(os.environ.get("APPDATA", Path.home())) / "Musiplex" if WINDOWS
           else Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "musiplex")
@@ -151,9 +153,13 @@ class Stats:
     def _song(self, tid):
         return self.songs.setdefault(tid, {"p": 0, "s": 0, "h": [0] * 24, "w": [0, 0]})
 
-    def played(self, tid, before=None):
+    def played(self, tid, before=None, seconds=0.0):
         s = self._song(tid)
         t = time.localtime()
+        # Per month and year, for Your Stats and Wrapped (4.2).
+        for part, when, much in (("m", time.strftime("%Y-%m", t), 1), ("y", str(t.tm_year), 1), ("t", str(t.tm_year), round(seconds))):
+            s.setdefault(part, {})
+            s[part][when] = s[part].get(when, 0) + much
         s["p"] += 1
         s["h"][t.tm_hour] += 1
         s["w"][1 if t.tm_wday >= 5 else 0] += 1
@@ -189,6 +195,54 @@ class Stats:
         near = h[t.tm_hour] + 0.5 * (h[(t.tm_hour - 1) % 24] + h[(t.tm_hour + 1) % 24])
         day = s["w"][1 if t.tm_wday >= 5 else 0] / max(1, sum(s["w"]))
         return min(1.0, near / max(1, s["p"])) * (0.5 + 0.5 * day)
+
+
+def listening(tracks: list[dict], songs: dict[str, dict]) -> dict:
+    """Your Stats and Wrapped for the web player (4.2): the same as the Mac's and iPhone's
+    (Shared/Wrapped.swift). Worked out here from your own plays; nothing is sent anywhere."""
+    t = time.localtime()
+    year = str(t.tm_year - (1 if t.tm_mon == 1 else 0))
+    months = [time.strftime("%Y-%m", t), f"{t.tm_year - (t.tm_mon == 1)}-{(t.tm_mon - 2) % 12 + 1:02d}"]
+
+    def plays(s, period):
+        if period == "all":
+            return s.get("p", 0)
+        if period == "recent":
+            if "m" in s:
+                return sum(s["m"].get(k, 0) for k in months)
+            return min(s.get("p", 0), 3) if s.get("last", 0) > now() - 28 * 86400 else 0
+        if "y" in s:
+            return s["y"].get(year, 0)
+        return s.get("p", 0) if s.get("last") and str(time.localtime(s["last"]).tm_year) == year else 0
+
+    def report(period):
+        top, artists, genres, hours, seconds, skips = [], {}, {}, [0] * 24, 0.0, 0
+        for track in tracks:
+            s = songs.get(track["id"])
+            n = plays(s, period) if s else 0
+            if not n:
+                continue
+            heard = (s.get("t") or {}).get(year) if period == "year" else None
+            heard = heard or n * (track.get("duration") or 0) * 0.9
+            seconds += heard
+            skips += s.get("s", 0)
+            top.append((n, track["id"]))
+            for name in {a.strip() for a in re.split("[,&]", track["artist"]) if a.strip()}:
+                artists[name] = artists.get(name, 0) + n
+            if track.get("genre"):
+                genres[track["genre"]] = genres.get(track["genre"], 0) + heard
+            hours = [a + b for a, b in zip(hours, s.get("h") or [0] * 24)]
+        whole = max(1.0, sum(genres.values()))
+        rank = lambda d, n: sorted(d.items(), key=lambda kv: (-kv[1], kv[0]))[:n]
+        return {"minutes": int(seconds / 60), "songs": len(top), "artists": len(artists), "plays": sum(n for n, _ in top), "skips": skips,
+                "top": [{"id": i, "plays": n} for n, i in sorted(top, key=lambda x: (-x[0], x[1]))[:30]],
+                "topArtists": [{"name": k, "plays": v} for k, v in rank(artists, 12)],
+                "genres": [{"name": k, "share": round(v / whole, 3)} for k, v in rank(genres, 5)], "hours": hours}
+
+    here = {track["id"] for track in tracks}
+    lately = sorted(((s["last"], i) for i, s in songs.items() if s.get("last") and i in here), reverse=True)
+    return {"year": int(year), "wrapped": t.tm_mon == 12 or (t.tm_mon, t.tm_mday) == (1, 1),
+            "again": [i for _, i in lately[:12]], "recent": report("recent"), "all": report("all"), "yearly": report("year")}
 
 
 def moment_name() -> str:
@@ -354,6 +408,12 @@ class Library:
         # Genres and how energetic songs sound, from your Mac (4.1.1): id -> {"genre", "energy"}
         self.details: dict[str, dict] = self._load(self.details_file, {})
         self.genres = song_sense.GenreLookup(CONFIG / "genres.json")
+        # Your own changes to songs' details (4.2), by song: the files aren't touched. Covers you chose are in
+        # `covers`, which goes to paired servers too (`art` is only what was found in the files).
+        self.edits_file = CONFIG / "song-edits.json"
+        self.edits: dict[str, dict] = self._load(self.edits_file, {})
+        self.edits_seen = self._mtime(self.edits_file)
+        self.covers = CONFIG / "covers"
         self.stamp = 0                           # goes up when songs or what's known about them change
         self.entries: dict[str, dict] = {}       # path -> {"mtime", "track"}
         self.paths: dict[str, str] = {}          # id -> path
@@ -364,6 +424,41 @@ class Library:
         if isinstance(cached, dict):
             self.entries = cached
         self._install()
+
+    @staticmethod
+    def _mtime(path: Path) -> int:
+        try:
+            return path.stat().st_mtime_ns
+        except OSError:
+            return 0
+
+    def edit(self, tid: str, change: dict) -> bool:
+        """Edit Song Info: new title, artist, album, genre or cover for one song."""
+        if tid not in self.by_id or not isinstance(change, dict):
+            return False
+        mine = dict(self.edits.get(tid) or {})
+        for k in ("title", "artist", "album", "genre"):
+            if isinstance(change.get(k), str) and change[k].strip():
+                mine[k] = change[k].strip()[:300]
+        if isinstance(change.get("cover"), str):
+            try:
+                data = base64.b64decode(change["cover"], validate=True)
+            except ValueError:
+                return False
+            if len(data) > 4 << 20 or not data.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")):       # pictures only
+                return False
+            self.covers.mkdir(parents=True, exist_ok=True)
+            tmp = self.covers / f"{tid}.tmp"
+            tmp.write_bytes(data)
+            tmp.replace(self.covers / f"{tid}.jpg")
+            mine["art"] = int(now())
+        if mine == self.edits.get(tid):
+            return False
+        self.edits[tid] = mine
+        self._save(self.edits_file, self.edits)
+        self.edits_seen = self._mtime(self.edits_file)
+        self._install()
+        return True
 
     @staticmethod
     def _load(path: Path, default):
@@ -407,6 +502,8 @@ class Library:
                         changed = True
         if set(seen) != set(self.entries):
             changed = True
+        if (at := self._mtime(self.edits_file)) != self.edits_seen:      # changed at another of your servers
+            self.edits, self.edits_seen, changed = self._load(self.edits_file, {}), at, True
         self.entries = seen
         if changed:
             self._save(self.cache_file, self.entries)
@@ -486,6 +583,12 @@ class Library:
                     t["genre"] = g
             if isinstance(d.get("energy"), (int, float)):
                 t["energy"] = d["energy"]
+            if (e := self.edits.get(t["id"])):
+                t.update({k: e[k] for k in ("title", "artist", "album", "genre") if e.get(k)})
+                if e.get("genre"):
+                    t.pop("noGenre", None)
+                if e.get("art"):
+                    t["artV"] = e["art"]        # a new number: devices ask for the cover again
             if path.startswith(floaters):
                 t["floater"] = True
             else:
@@ -689,6 +792,7 @@ class Session:
         self.lib = library
         self.on_change = on_change
         self.stats = stats or Stats()
+        self.on_heard = lambda track, seconds: None       # Last.fm (4.2)
         self.last_played: str | None = None
         self.state = {"queue": [], "index": 0, "isPlaying": False, "position": 0.0, "activeDevice": "",
                       "volume": 0.8, "shuffle": False, "repeatMode": "off", "crossfade": 0.0, "fade": 0.0}
@@ -860,7 +964,8 @@ class Session:
             return
         d = t.get("duration") or 0
         if finished or (d and pos >= d * 0.5):
-            self.stats.played(tid, self.last_played)
+            self.stats.played(tid, self.last_played, d if finished else pos)
+            self.on_heard(t, d if finished else pos)
             self.last_played = tid
         elif pos < 30 and (not d or pos < d * 0.4):
             self.stats.skipped(tid)
@@ -1020,7 +1125,9 @@ class Server:
         FLOATERS.mkdir(parents=True, exist_ok=True)
         self.library = Library(roots)
         self.stats = Stats()
+        self.lastfm = lastfm.LastFM(CONFIG / "lastfm.json")
         self.session = Session(self.library, self.state_changed, self.stats)
+        self.session.on_heard = lambda t, seconds: None if self.mac_plays() else self.lastfm.heard(t, seconds)
         self.ui_hook = None          # set by the Windows app: shows its windows (main, mini)
         self.guess_cache: tuple[str, list[str]] | None = None
         self.mix_cache: tuple[str, list[dict]] | None = None
@@ -1218,6 +1325,13 @@ class Server:
 
     def state_changed(self):
         self.broadcast({"type": "state", "state": self.session.snapshot()})
+        if self.session.state["isPlaying"] and not self.mac_plays():
+            self.lastfm.playing(self.library.by_id.get(self.session.current() or ""))
+
+    def mac_plays(self) -> bool:
+        """The sound is on your Mac, which logs its own music to Last.fm: never count a song twice."""
+        active = self.session.state["activeDevice"]
+        return any(c["deviceID"] == active and c.get("standby") for c in self.clients.values())
 
     def catalog_bytes(self):
         moment = time.strftime("%A ") + ("morning" if 5 <= time.localtime().tm_hour < 12 else
@@ -1347,12 +1461,22 @@ class Server:
         if self.for_leader(request):
             return await self.proxy(request)
         tid = "".join(ch for ch in request.match_info["id"] if ch in "0123456789abcdef")
-        path = self.library.art_dir / f"{tid}.jpg"
+        path = self.library.covers / f"{tid}.jpg"
+        if not path.exists():
+            path = self.library.art_dir / f"{tid}.jpg"
         if not path.exists():
             return web.Response(status=404)
         # Kept on the device (3.3.8): a cover is fetched once, not again every time it's shown.
         return web.FileResponse(path, headers={"Content-Type": "image/jpeg",
                                                "Cache-Control": "private, max-age=31536000, immutable"})
+
+    async def listening(self, request):
+        """Your Stats and Home's "Play again" (4.2)."""
+        if not self.authorized(request):
+            return web.Response(status=401)
+        if self.for_leader(request):
+            return await self.proxy(request)
+        return web.json_response(listening(self.library.tracks, self.stats.songs), headers={"Cache-Control": "no-store"})
 
     async def file(self, request):
         if not self.authorized(request):
@@ -1990,14 +2114,22 @@ class Server:
             return web.json_response({**info, "error": "Already up to date."})
         import tempfile
         folder = Path(tempfile.mkdtemp(prefix="musiplex-update-"))
-        target = folder / asset["name"]
+        target = folder / Path(asset["name"]).name
         try:
+            if not str(asset.get("browser_download_url")).startswith("https://github.com/Mozaix/Musiplex/releases/download/"):
+                raise RuntimeError("it isn't on Musiplex's page")
+            seen = hashlib.sha256()
             async with self.client.get(asset["browser_download_url"], headers={"User-Agent": "Musiplex-Updater"}) as r:
                 if r.status != 200:
                     raise RuntimeError(f"HTTP {r.status}")
                 with open(target, "wb") as f:
                     async for chunk in r.content.iter_chunked(1 << 20):
                         f.write(chunk)
+                        seen.update(chunk)
+            # GitHub lists each file's fingerprint: a damaged or swapped download isn't opened (4.2).
+            if (want := str(asset.get("digest") or "")).startswith("sha256:") and not secrets.compare_digest(want[7:].lower(), seen.hexdigest()):
+                target.unlink()
+                raise RuntimeError("it doesn't match what GitHub listed")
         except Exception as e:
             return web.json_response({**info, "error": f"Download failed ({e})."})
         if WINDOWS:
@@ -2012,7 +2144,8 @@ class Server:
                 tar.extractall(folder, members=safe, filter="data")
             else:
                 tar.extractall(folder, members=safe)
-        root = next((p for p in folder.iterdir() if p.is_dir() and (p / "Linux" / "install.sh").exists()), None)
+        # (With or without a folder of its own around it.)
+        root = next((p for p in [folder, *folder.iterdir()] if (p / "Linux" / "install.sh").exists()), None)
         if root is None:
             return web.json_response({**info, "error": "The download didn't contain the installer."})
         script = root / "Linux" / "install.sh"
@@ -2380,6 +2513,21 @@ class Server:
             except ValueError:
                 return
             self.broadcast({"type": "library"})
+        elif kind == "lastfm":              # its Settings card (4.2); the answer goes only to that device
+            try:
+                ask = json.loads(m.get("text") or "{}")
+            except (TypeError, ValueError):
+                return
+            if isinstance(ask, dict):
+                await self.send(ws, {"type": "lastfm", "text": json.dumps(await self.lastfm.ask(ask))})
+        elif kind == "editTrack":
+            try:
+                change = json.loads(m.get("text") or "")
+            except (TypeError, ValueError):
+                return
+            ids = m.get("ids") or []
+            if ids and self.library.edit(str(ids[0]), change):
+                self.broadcast({"type": "library"})
         # "taste", "exportPlaylist" and Bluetooth "fetch" are Mac-only: ignored here.
 
     # ---- Send My Library (3.3.5): this computer's songs and playlists to Musiplex Online, like the Mac
@@ -2595,6 +2743,8 @@ class Server:
                 self.broadcast({"type": "tick", "position": self.session.position(), "isPlaying": True})
             if n % 20 == 0:
                 self.stats.save()
+                if self.lastfm.pending:
+                    asyncio.ensure_future(self.lastfm.flush())
             if playing != self.awake:
                 self.awake = playing
                 if WINDOWS:                   # don't let the PC sleep while music plays
@@ -2645,6 +2795,7 @@ class Server:
         http.router.add_post("/jam/play", self.jam)
         http.router.add_get("/catalog", self.catalog)
         http.router.add_get("/art/{id}", self.art)
+        http.router.add_get("/stats", self.listening)
         http.router.add_get("/file/{name}", self.file)
         http.router.add_get("/pair", self.pair)
         http.router.add_get("/focus", self.focus_state)
@@ -2717,8 +2868,8 @@ DASHBOARD = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Musiplex</title>
 <style>
-:root{--bg:#f4f4f6;--card:#fff;--text:#16161a;--dim:#6b6b76;--line:#e4e4ea;--accent:#7c5cff;--ok:#1fa66a}
-@media (prefers-color-scheme:dark){:root{--bg:#111114;--card:#1c1c21;--text:#f2f2f5;--dim:#9a9aa6;--line:#2c2c33;--accent:#9b82ff;--ok:#3ccf8e}}
+:root{--bg:#f2ead9;--card:#fffaf0;--text:#20140b;--dim:#6f5f50;--line:#e0d3bd;--accent:#b8541f;--ok:#1fa66a}
+@media (prefers-color-scheme:dark){:root{--bg:#1f1611;--card:#2f221a;--text:#fbf3e6;--dim:#b9ab99;--line:#48362a;--accent:#f2b23c;--ok:#3ccf8e}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 main{max-width:760px;margin:0 auto;padding:20px 16px;display:grid;gap:14px}
 header{display:flex;align-items:center;gap:10px}h1{font-size:20px;margin:0}

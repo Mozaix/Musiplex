@@ -34,6 +34,7 @@ class Updater {
     private static final String RELEASES = "https://api.github.com/repos/Mozaix/Musiplex/releases/latest";
     private static final String FILES = "https://github.com/Mozaix/Musiplex/releases/download/";
     private static String asset;          // from our own check, never from the page
+    private static String digest = "";    // GitHub's fingerprint of that file (4.2)
 
     interface Tell { void now(JSONObject state); }
 
@@ -83,7 +84,10 @@ class Updater {
             JSONArray files = rel.optJSONArray("assets");
             for (int i = 0; files != null && i < files.length(); i++) {
                 String name = files.getJSONObject(i).optString("name"), url = files.getJSONObject(i).optString("browser_download_url");
-                if (name.startsWith("Musiplex-") && name.endsWith("-Android.apk") && url.startsWith(FILES)) asset = url;
+                if (name.startsWith("Musiplex-") && name.endsWith("-Android.apk") && url.startsWith(FILES)) {
+                    asset = url;
+                    digest = files.getJSONObject(i).optString("digest");
+                }
             }
             tell.now(state("checked").put("current", mine).put("latest", latest).put("newer", asset != null && newer(latest, mine))
                     .put("page", rel.optString("html_url")));
@@ -102,11 +106,13 @@ class Updater {
         try {
             HttpURLConnection c = open(asset);
             long total = c.getContentLengthLong(), got = 0, shown = 0;
+            java.security.MessageDigest seen = java.security.MessageDigest.getInstance("SHA-256");
             try (InputStream in = c.getInputStream(); FileOutputStream out = new FileOutputStream(apk)) {
                 byte[] buf = new byte[131072];
                 int n;
                 while ((n = in.read(buf)) > 0) {
                     out.write(buf, 0, n);
+                    seen.update(buf, 0, n);
                     got += n;
                     if (total > 0 && got - shown > total / 25) {
                         shown = got;
@@ -116,6 +122,9 @@ class Updater {
             } finally {
                 c.disconnect();
             }
+            StringBuilder hex = new StringBuilder();
+            for (byte b : seen.digest()) hex.append(String.format("%02x", b));
+            if (digest.startsWith("sha256:") && !digest.substring(7).equalsIgnoreCase(hex.toString())) throw new Exception("not the file GitHub listed");
             PackageManager pm = ctx.getPackageManager();
             PackageInfo fresh = info(pm, apk.getPath(), true), mine = info(pm, ctx.getPackageName(), false);
             if (fresh == null || !ctx.getPackageName().equals(fresh.packageName)) throw new Exception("not Musiplex");

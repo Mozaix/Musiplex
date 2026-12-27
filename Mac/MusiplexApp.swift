@@ -125,6 +125,7 @@ final class AppModel {
         }
         server.http.onJamCommand = { c in session.perform(c) }
         server.http.onBlendExport = { [weak self] in self?.blendExport() ?? Data() }
+        server.http.onStats = { [weak self] in self?.recommender.statsJSON(library.tracks) ?? Data() }
         server.http.onBlendImport = { [weak self] data in self?.blendImport(data) }
         server.onEditTrack = { id, edit in library.edit(id, edit) }
         library.onChange = { [weak self] in
@@ -248,7 +249,7 @@ final class AppModel {
         }
         // Re-guess at the top of each hour (one cheap timer, ±1 min tolerance).
         guessTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshGuess() }
+            MainActor.assumeIsolated { self?.refreshGuess(); self?.keepPhoneApp() }
         }
         guessTimer?.tolerance = 60
         library.onPlaylistsEdited = { [weak self] ids in self?.queueAutoPush(ids) }
@@ -585,6 +586,11 @@ final class AppModel {
         guard let first = recommender.surpriseNext(after: session.state.currentID, recent: recorder.recent,
                                                    tracks: library.tracks) else { return }
         session.perform(Command(action: "play", ids: [first], index: 0, text: "surprise"))
+    }
+
+    /// The iPhone app's 7 days (4.2): renews it when that's on and nothing is playing.
+    func keepPhoneApp() {
+        PhoneInstaller.shared.automaticCheck(quiet: !session.state.isPlaying && !online.live.isPlaying)
     }
 
     /// Rebuilds Guess when the hour changes (or the library first loads).

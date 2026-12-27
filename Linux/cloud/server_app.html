@@ -6,8 +6,8 @@
 <title>Musiplex Server</title>
 <link rel="icon" href="icon.svg">
 <style>
-:root{--bg:#0e0d14;--card:#1a1824;--line:rgba(255,255,255,.09);--text:#fff;--dim:rgba(255,255,255,.6);
---accent:#a38aff;--accent2:#ff6ea3;--grad:linear-gradient(135deg,var(--accent),var(--accent2));--red:#ff453a;--green:#30d158;--amber:#ffb340}
+:root{--bg:#1f1611;--card:#2f221a;--line:rgba(255,255,255,.09);--text:#fff;--dim:rgba(255,255,255,.6);
+--accent:#f2b23c;--accent2:#e8633a;--grad:linear-gradient(135deg,var(--accent),var(--accent2));--red:#ff453a;--green:#30d158;--amber:#ffb340}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif}
 main{max-width:680px;margin:0 auto;padding:22px 20px 60px}
@@ -19,32 +19,32 @@ h1{font-size:22px;margin:0}
 h2{font-size:16px;margin:0 0 10px}
 p{margin:6px 0}
 label{display:block;font-size:13px;color:var(--dim);margin:12px 0 5px}
-input[type=text],input[type=password],input[type=email],input[type=number]{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:#0f0e16;color:var(--text);font:inherit}
+input[type=text],input[type=password],input[type=email],input[type=number]{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:#1a120d;color:var(--text);font:inherit}
 input:focus{outline:2px solid var(--accent);outline-offset:0}
-button{font:inherit;border:0;border-radius:11px;padding:11px 16px;cursor:pointer;color:#fff;background:#2a2737}
-button.main{background:var(--grad);font-weight:600}
+button{font:inherit;border:0;border-radius:11px;padding:11px 16px;cursor:pointer;color:#fff;background:#48362a}
+button.main{background:var(--accent);color:#20140b;font-weight:600}
 button:disabled{opacity:.5;cursor:default}
 .choices{display:grid;gap:10px}
-.choice{display:block;text-align:left;padding:14px;border:1px solid var(--line);border-radius:12px;background:#15131e}
+.choice{display:block;text-align:left;padding:14px;border:1px solid var(--line);border-radius:12px;background:#271c15}
 .choice.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
 .choice b{display:block;margin-bottom:3px}
 .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
-.pill{display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border-radius:99px;background:#24212f;font-size:13px}
+.pill{display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border-radius:99px;background:#48362a;font-size:13px}
 .dot{width:9px;height:9px;border-radius:50%;background:var(--dim)}
 .ok .dot{background:var(--green)} .bad .dot{background:var(--red)} .warn .dot{background:var(--amber)}
 .big{font-size:20px;font-weight:650}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:14px;margin-top:8px}
 .kv span:nth-child(odd){color:var(--dim)}
 code,.mono{font-family:ui-monospace,"JetBrains Mono","DejaVu Sans Mono",monospace;font-size:13px}
-pre{white-space:pre-wrap;word-break:break-word;background:#0b0a10;border:1px solid var(--line);border-radius:10px;padding:12px;max-height:320px;overflow:auto;font-size:12.5px;margin:10px 0 0}
+pre{white-space:pre-wrap;word-break:break-word;background:#150e0a;border:1px solid var(--line);border-radius:10px;padding:12px;max-height:320px;overflow:auto;font-size:12.5px;margin:10px 0 0}
 .note{border-left:3px solid var(--amber);padding:8px 12px;background:rgba(255,179,64,.08);border-radius:6px;margin-top:10px}
 .err{color:#ff8a80;margin-top:10px;white-space:pre-wrap}
 .steps{margin:6px 0 0;padding-left:20px} .steps li{margin:4px 0}
-.code{font-size:20px;letter-spacing:1px;user-select:all;background:#0b0a10;padding:12px;border-radius:10px;text-align:center;margin-top:10px}
+.code{font-size:20px;letter-spacing:1px;user-select:all;background:#150e0a;padding:12px;border-radius:10px;text-align:center;margin-top:10px}
 a{color:var(--accent)}
 .hidden{display:none!important}
 .check{display:flex;gap:10px;align-items:flex-start;margin-top:8px} .check input{margin-top:4px;width:18px;height:18px}
-.progress{height:6px;border-radius:9px;background:#24212f;overflow:hidden;margin-top:12px}
+.progress{height:6px;border-radius:9px;background:#48362a;overflow:hidden;margin-top:12px}
 .progress i{display:block;height:100%;width:30%;background:var(--grad);animation:slide 1.4s infinite ease-in-out}
 @keyframes slide{0%{margin-left:-30%}100%{margin-left:100%}}
 </style>

@@ -8,11 +8,12 @@ mkdir -p "$dest" "$HOME/.config/systemd/user" "$HOME/Documents/Songs/Floaters"
 
 python3 -m venv "$dest/venv"
 "$dest/venv/bin/pip" install --quiet --upgrade pip
-"$dest/venv/bin/pip" install --quiet aiohttp mutagen zeroconf
+"$dest/venv/bin/pip" install --quiet --upgrade aiohttp mutagen zeroconf
 install -m 755 "$here/musiplex_server.py" "$dest/musiplex_server.py"
 install -m 644 "$here/workload_tasks.py" "$dest/workload_tasks.py"
 install -m 644 "$here/focus_mode.py" "$dest/focus_mode.py"
 install -m 644 "$here/song_sense.py" "$dest/song_sense.py"
+install -m 644 "$here/lastfm.py" "$dest/lastfm.py"
 install -m 644 "$here/focus_blocker.py" "$dest/focus_blocker.py"
 # The app window (shared with Android and Windows).
 install -m 644 "$here/../Client/musiplex.html" "$dest/musiplex.html"
@@ -49,7 +50,11 @@ Icon=musiplex
 Terminal=false
 Categories=AudioVideo;Audio;Player;
 StartupWMClass=Musiplex
-Actions=restart;floaters;
+Actions=mini;restart;floaters;
+
+[Desktop Action mini]
+Name=Mini Player
+Exec=$dest/musiplex-open mini
 
 [Desktop Action restart]
 Name=Restart server

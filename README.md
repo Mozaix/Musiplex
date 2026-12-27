@@ -157,6 +157,18 @@ Follow these in order.
 
 ---
 
+## Your Home page
+
+**Edit Home** (at the top of Home, at the bottom on iPhone, or in Settings → Home Page) picks what Home shows and in which order: Surprise and Guess, your mixes, newest albums, songs to play again, playlists, recently added, most played and your artists. Drag to reorder, switch off what you don't use. Each device keeps its own.
+
+## Keep the iPhone app going (free Apple account)
+
+An app you put on your iPhone with a free Apple account stops opening after 7 days. On the Mac, **Settings → iPhone App → Install on iPhone** (later **Refresh for 7 More Days**) gets a new certificate, builds Musiplex and puts it on the iPhone, over the cable or the same Wi‑Fi; your downloads and sign‑in stay. It can also do that by itself in the last two days. You need Xcode with your Apple account signed in, this project's folder on the Mac, and Developer Mode on the iPhone. The iPhone app shows its last day in its Settings.
+
+## Last.fm
+
+Settings → Last.fm sends the songs you play to your Last.fm profile, from the Mac, Windows and Linux servers. It needs your own free API key; the page shows where to get one.
+
 ## Playlist versions & Apple Music
 
 - **Versions:** every playlist change gets a version number (1.1, 1.2, 1.3, …) with the date and the device it came from: this Mac, your iPhone, your iPad, or "Apple Music on your iPhone".
