@@ -467,6 +467,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "the check doesn't find the 4.3 bug any more" }
           python Windows/check_notch.py --shots notch
           if ($LASTEXITCODE -ne 0) { throw "the notch covers more than itself" }
+      - name: A new logo shows straight away, on a real screen (4.4)
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          python -m pip install -q aiohttp mutagen zeroconf pillow pywebview pystray
+          python Windows/check_logo.py --shots notch
+          if ($LASTEXITCODE -ne 0) { throw "picking a logo doesn't change the app" }
       - name: Keep the pictures of the notch
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4

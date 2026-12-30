@@ -201,9 +201,9 @@ def check():
     until("the two backups know each other", lambda: all(json.loads((ROOT / NAMES[i] / "node.json").read_text())["others"] for i in (1, 2)))
 
     print("Song IDs, for real")
-    until("the main server knows its songs", lambda: len(ids(0)) >= 3)
+    until("the main server knows its songs", lambda: use(0) and len(ids(0)) >= 3, 60)
     for i in (1, 2):
-        until(f"music starts on the {NAMES[i]} one", lambda: use(i))
+        until(f"music starts on the {NAMES[i]} one", lambda: use(i), 60)
         until(f"they're the same on the {NAMES[i]} one", lambda: ids(i) == ids(0))
 
     print("Quiet afterwards")
@@ -256,6 +256,8 @@ except Exception as e:                                       # noqa: BLE001
     for n in NAMES:
         f = ROOT / f"{n}.log"
         print(f"---- {n}\n", f.read_text(encoding="utf-8", errors="replace")[-1800:] if f.exists() else "")
+        for own in (ROOT / n / "users").glob("*/server.log"):
+            print(f"-- {n}: {own.parent.name}'s own server\n", own.read_text(encoding="utf-8", errors="replace")[-1800:])
 finally:
     for i in list(running):
         stop(i)

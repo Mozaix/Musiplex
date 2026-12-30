@@ -60,7 +60,9 @@ AUDIO = {".mp3", ".m4a", ".mp4", ".aac", ".wav", ".aif", ".aiff", ".flac", ".ogg
 WINDOWS = os.name == "nt"
 VERSION = "4.3"
 RELEASES = "https://api.github.com/repos/Mozaix/Musiplex/releases/latest"
-CONFIG = (Path(os.environ.get("APPDATA", Path.home())) / "Musiplex" if WINDOWS
+# MUSIPLEX_CONFIG: Musiplex Online gives everyone's server a folder of its own. On Windows they all kept their
+# things in %APPDATA% before 4.4, where Musiplex Online didn't find their keys: sign-in worked, music didn't.
+CONFIG = (Path(os.environ["MUSIPLEX_CONFIG"]) if os.environ.get("MUSIPLEX_CONFIG") else Path(os.environ.get("APPDATA", Path.home())) / "Musiplex" if WINDOWS
           else Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "musiplex")
 HOME = Path.home()
 FLOATERS = Path(os.environ.get("MUSIPLEX_FLOATERS", HOME / "Documents" / "Songs" / "Floaters"))

@@ -18,7 +18,7 @@ on:
         required: false
         default: "true"
       only:
-        description: "Build just this one (windows, android or linux-server), and leave the release's other files as they are"
+        description: "Build just this one (windows, android, linux-server or mac-server), and leave the release's other files as they are"
         required: false
 
 # Each job gets only what it needs; building runs with read access where it can.
@@ -216,9 +216,60 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$TAG" "dist/Musiplex-${TAG#v}-Linux-Server.tar.gz" "dist/Musiplex-${TAG#v}-Linux-Server.run" "dist/Musiplex-${TAG#v}-Linux.tar.gz" --clobber -R "${{ github.repository }}"
 
+  mac-server:
+    if: ${{ !inputs.only || inputs.only == 'mac-server' }}
+    # Musiplex-Server-…-Mac.zip: Musiplex Server for a Mac at home (4.4), for Apple silicon and Intel.
+    strategy:
+      matrix:
+        include:
+          - { os: macos-latest, arch: arm64, name: Apple-Silicon }
+          - { os: macos-15-intel, arch: amd64, name: Intel }
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          ref: ${{ inputs.ref || env.TAG }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        with:
+          python-version: "3.12"
+      - name: Build Musiplex Server.app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eux
+          python -m pip install -q aiohttp mutagen zeroconf pyinstaller pillow
+          python -c "from PIL import Image; Image.open('Linux/musiplex.png').resize((1024, 1024), Image.LANCZOS).save('server.icns')"
+          bash Mac/get-caddy.sh bin ${{ matrix.arch }}
+          pyinstaller --windowed --onedir --name "Musiplex Server" --icon server.icns --osx-bundle-identifier com.musiplex.server \
+            --paths Linux --paths Linux/cloud --paths Windows --hidden-import musiplex_server --hidden-import musiplex_cloud \
+            --hidden-import server_app --hidden-import pair_code --hidden-import musiplex_pair \
+            --hidden-import workload_tasks --hidden-import focus_mode --hidden-import song_sense --hidden-import lastfm --collect-submodules zeroconf \
+            --add-data "Linux/cloud/server_app.html:." --add-data "Linux/cloud/musiplex-server.svg:." \
+            --add-data "Client/musiplex.html:." --add-data "Client/jam.html:." --add-data "Linux/musiplex.png:." \
+            --add-binary "bin/caddy:." Windows/musiplex_online_windows.py
+          plutil -replace CFBundleShortVersionString -string "${TAG#v}" "dist/Musiplex Server.app/Contents/Info.plist"
+          plutil -replace LSUIElement -bool true "dist/Musiplex Server.app/Contents/Info.plist"
+          codesign --force --deep --sign - "dist/Musiplex Server.app"
+          codesign --verify --deep "dist/Musiplex Server.app"
+          ditto -c -k --keepParent "dist/Musiplex Server.app" "dist/Musiplex-Server-${TAG#v}-Mac-${{ matrix.name }}.zip"
+      - name: It sets up and plays, from the download itself (selftest)
+        timeout-minutes: 5
+        env:
+          MUSIPLEX_ONLINE_HOME: ${{ runner.temp }}/musiplex-online
+        run: |
+          mkdir unpacked && ditto -x -k dist/Musiplex-Server-*.zip unpacked
+          "unpacked/Musiplex Server.app/Contents/MacOS/Musiplex Server" --selftest || { tail -60 "$MUSIPLEX_ONLINE_HOME"/*.log; exit 1; }
+      - name: Attach to the release
+        if: github.event_name == 'release' || inputs.upload != 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" dist/Musiplex-Server-*.zip --clobber -R "${{ github.repository }}"
+
   checksums:
     # SHA256SUMS.txt: every file's fingerprint, to check a download by hand (the apps' updaters check it themselves).
-    needs: [windows, android, linux-server]
+    needs: [windows, android, linux-server, mac-server]
     if: ${{ !failure() && !cancelled() && (github.event_name == 'release' || inputs.upload != 'false') }}   # also when `only` skipped some
     runs-on: ubuntu-latest
     permissions:

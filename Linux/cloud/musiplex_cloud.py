@@ -441,6 +441,7 @@ class Backend:
         while not self.stopping:
             (self.music / "Floaters").mkdir(parents=True, exist_ok=True)
             env = dict(os.environ, HOME=str(self.home), XDG_CONFIG_HOME=str(self.home / "config"),
+                       MUSIPLEX_CONFIG=str(self.config().parent),
                        MUSIPLEX_FLOATERS=str(self.music / "Floaters"),
                        MUSIPLEX_FILEBOX=str(self.home / "File Box"), PYTHONUNBUFFERED="1")
             # Two servers (main and backup) keep their data in different folders: songs get

@@ -343,6 +343,12 @@ html[data-look=studio] :is(.scrub i,#bar .mid .scrub i){border-radius:0;backgrou
 #minip .top .t{flex:1;min-width:0}#minip .top .t div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #minip .ctl{margin-top:0}#minip .ctl button{width:36px;height:36px;font-size:17px}#minip .ctl .big{width:42px;height:42px;font-size:18px}
 #minip .q{flex:1;overflow-y:auto;margin:8px -14px 0;border-top:1px solid var(--line)}
+/* Glass on a computer (4.4): big screens made it all shine. Fainter panels and edges, a darker page, and less of
+   the cover's color behind them. */
+html[data-look=glass] body.desk{--glass:rgba(255,255,255,.055);--panel:var(--glass);--edge:rgba(255,255,255,.075);--raised:rgba(255,255,255,.095);--hover:rgba(255,255,255,.05);--line:rgba(255,255,255,.08);--thin:rgba(33,43,54,.94);--float:rgba(30,40,50,.98)}
+html[data-look=glass] body.desk #glow{background:radial-gradient(80% 70% at 0 0,#22323f,transparent),var(--bg)}
+html[data-look=glass] body.desk #glow::after{opacity:.45}
+html[data-look=glass] body.desk .card{border-radius:14px;min-height:92px}html[data-look=glass] body.desk .sleeve{border-radius:14px}
 /* ---------------- notch window ---------------- */
 body.n{background:transparent}
 #notch{position:absolute;inset:0;background:#000;border-radius:0 0 16px 16px;overflow:hidden;display:flex;flex-direction:column;font-size:13px}
@@ -435,6 +441,9 @@ body.n{background:transparent}
 <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 11h4v9H4zM10 4h4v16h-4zM16 8h4v12h-4z"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm-1 5v6l5 3 1-1.7-4-2.3V7z"/></symbol>
 <symbol id="i-mini" viewBox="0 0 24 24"><path d="M3 4h18v16H3zm2 2v12h14V6zm6 5h7v6h-7z"/></symbol>
 <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 4h7v2H7.4l4.3 4.3-1.4 1.4L6 7.4V11H4zm16 16h-7v-2h3.6l-4.3-4.3 1.4-1.4 4.3 4.3V13h2z"/></symbol>
+<symbol id="i-server" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M5 3h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 2v4h14V5zm0 8h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2zm0 2v4h14v-4zM7 6h2v2H7zm0 10h2v2H7z"/></symbol>
+<symbol id="i-pc" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6v2h3v2H7v-2h3v-2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 2v10h16V5z"/></symbol>
+<symbol id="i-terminal" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M4 3h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 2v14h16V5zm2.7 3.3L10.4 12l-3.7 3.7-1.4-1.4L7.6 12 5.3 9.7zM11 14h6v2h-6z"/></symbol>
 <symbol id="i-penguinsrv" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M8 2C5.8 2 4.5 3.8 4.5 6C4.5 7.1 4 8.1 3.3 9.1C2.4 10.6 2 12.4 2 14C2 17.5 4.7 21 8 21C11.3 21 14 17.5 14 14C14 12.4 13.6 10.6 12.7 9.1C12 8.1 11.5 7.1 11.5 6C11.5 3.8 10.2 2 8 2ZM4.6 14.5a3.4 5 0 1 0 6.8 0a3.4 5 0 1 0-6.8 0ZM5.9 5.6a.8 .8 0 1 0 1.6 0a.8 .8 0 1 0-1.6 0ZM8.5 5.6a.8 .8 0 1 0 1.6 0a.8 .8 0 1 0-1.6 0ZM7 7.1h2L8 8.4ZM4.6 21.9a1.5 .8 0 1 0 3 0a1.5 .8 0 1 0-3 0ZM8.4 21.9a1.5 .8 0 1 0 3 0a1.5 .8 0 1 0-3 0ZM15.8 13.5h6.4a.8.8 0 0 1 .8.8v2.65a.8.8 0 0 1-.8.8h-6.4a.8.8 0 0 1-.8-.8V14.3a.8.8 0 0 1 .8-.8ZM16.3 15.6a.7.7 0 1 0 1.4 0a.7.7 0 1 0-1.4 0ZM15.8 18.75h6.4a.8.8 0 0 1 .8.8v2.65a.8.8 0 0 1-.8.8h-6.4a.8.8 0 0 1-.8-.8v-2.65a.8.8 0 0 1 .8-.8ZM16.3 20.85a.7.7 0 1 0 1.4 0a.7.7 0 1 0-1.4 0Z"/></symbol>
 <symbol id="i-pcsrv" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M2.4 3h10.2a1.4 1.4 0 0 1 1.4 1.4v7.2a1.4 1.4 0 0 1-1.4 1.4H2.4A1.4 1.4 0 0 1 1 11.6V4.4A1.4 1.4 0 0 1 2.4 3ZM2.6 4.6h9.8v6.8H2.6ZM6.6 13h1.8v3.5H6.6ZM4.8 16.5h5.4a.8.8 0 0 1 0 1.6H4.8a.8.8 0 0 1 0-1.6ZM15.8 13.5h6.4a.8.8 0 0 1 .8.8v2.65a.8.8 0 0 1-.8.8h-6.4a.8.8 0 0 1-.8-.8V14.3a.8.8 0 0 1 .8-.8ZM16.3 15.6a.7.7 0 1 0 1.4 0a.7.7 0 1 0-1.4 0ZM15.8 18.75h6.4a.8.8 0 0 1 .8.8v2.65a.8.8 0 0 1-.8.8h-6.4a.8.8 0 0 1-.8-.8v-2.65a.8.8 0 0 1 .8-.8ZM16.3 20.85a.7.7 0 1 0 1.4 0a.7.7 0 1 0-1.4 0Z"/></symbol>
 <symbol id="i-phonesrv" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M5 2h6a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2ZM4.6 4.2h6.8v14H4.6ZM7.2 19.9a.8.8 0 1 0 1.6 0a.8.8 0 1 0-1.6 0ZM15.8 13.5h6.4a.8.8 0 0 1 .8.8v2.65a.8.8 0 0 1-.8.8h-6.4a.8.8 0 0 1-.8-.8V14.3a.8.8 0 0 1 .8-.8ZM16.3 15.6a.7.7 0 1 0 1.4 0a.7.7 0 1 0-1.4 0ZM15.8 18.75h6.4a.8.8 0 0 1 .8.8v2.65a.8.8 0 0 1-.8.8h-6.4a.8.8 0 0 1-.8-.8v-2.65a.8.8 0 0 1 .8-.8ZM16.3 20.85a.7.7 0 1 0 1.4 0a.7.7 0 1 0-1.4 0Z"/></symbol>
@@ -491,6 +500,17 @@ function dress() {
   const art = document.getElementById(`i-logo-${logo}`);
   i.href = "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><clipPath id="c"><rect width="100" height="100" rx="22"/></clipPath><g clip-path="url(#c)">${art.innerHTML}</g></svg>`);
   try { if (bridge && bridge.look) bridge.look(getComputedStyle(d).getPropertyValue("--bg").trim(), getComputedStyle(d).getPropertyValue("--accent").trim(), look === "daylight" && isDay(), logo); } catch {}
+  desktopLogo();
+}
+/** Windows: the logo goes on the app itself too (its window, taskbar, tray and Start menu), as a picture (4.4). */
+function desktopLogo() {
+  if (typeof api === "undefined" || !api || !api.set_logo || MODE !== "full" || desktopLogo.on === logo) return;
+  const name = logo, img = new Image(); desktopLogo.on = name;
+  img.onload = () => {
+    const c = document.createElement("canvas"); c.width = c.height = 512; c.getContext("2d").drawImage(img, 0, 0, 512, 512);
+    if (logo === name) api.set_logo(name, c.toDataURL("image/png"));
+  };
+  img.src = document.querySelector("link[rel=icon]").href.replace("viewBox", 'width="512" height="512" viewBox'.replace(/[" ]/g, encodeURIComponent));
 }
 dress();
 dayTime.addEventListener("change", dress); window.onDay = dress;
@@ -2623,9 +2643,9 @@ function shareText(t) {
   if (navigator.share) return navigator.share({ text: t }).catch(() => {});
   copyText(t);
 }
-const SERVER_KINDS = { android: { title: "Android Server", icon: "phonesrv", to: "Android", detail: "An Android phone, tablet or TV box at home, set up with a few commands." },
-  linux: { title: "Linux Server", icon: "penguinsrv", to: "Computer", detail: "A Linux computer at home (a spare PC or a Raspberry Pi): one download that sets it all up." },
-  windows: { title: "Windows Server", icon: "pcsrv", to: "Computer", detail: "A Windows PC at home: the Musiplex installer, then a window that sets it all up." } };
+const SERVER_KINDS = { android: { title: "Android Server", icon: "phone", to: "Android", detail: "An Android phone, tablet or TV box at home, set up with a few commands." },
+  linux: { title: "Linux Server", icon: "terminal", to: "Computer", detail: "A Linux computer at home (a spare PC or a Raspberry Pi): one download that sets it all up." },
+  windows: { title: "Windows Server", icon: "pc", to: "Computer", detail: "A Windows PC at home: the Musiplex installer, then a window that sets it all up." } };
 const guideCommands = kind => (kind === "android" ? "Musiplex: commands for Termux, one at a time (press Enter after each):\n\n" : "Musiplex: commands for the computer's Terminal, one at a time (press Enter after each):\n\n")
   + [...new Set(SERVER_GUIDE[kind].map(s => s.command).filter(c => c && !c.startsWith("sv ") && !c.startsWith("sudo systemctl")))].join("\n\n");
 /** The sidebar's server shortcuts: until a server is set up (signed in as its owner) or turned off in Settings. */
@@ -2995,7 +3015,7 @@ function buildPhone() {
   <nav id="menu" aria-label="Menu"><div class="logo"><b>${icon("logo")}</b>Musiplex</div>
     ${PHONE_TABS.map(([v, t, i], n) => `${n === 0 ? `<div class="sec">LIBRARY</div>` : v === "sound" ? `<div class="sec">TOOLS</div>` : ""}<button class="nav" data-tab="${v}">${icon(i)}${t}${v === "focus" ? `<i class="focusdot hidden"></i>` : ""}</button>`).join("")}
     ${hasBrowser() ? `<button class="nav" id="mbrw">${icon("globe")}Browser</button>` : ""}
-    <div class="sec">ONLINE</div><button class="nav" id="monl">${icon("link")}Musiplex Online</button>${serverLinksOn() ? Object.entries(SERVER_KINDS).map(([k, K]) => `<button class="nav" data-srv="${k}">${icon(K.icon)}${K.title}</button>`).join("") : ""}
+    <div class="sec">ONLINE</div><button class="nav" id="monl">${icon("link")}Musiplex Online</button>${serverLinksOn() ? `<button class="nav" data-srv>${icon("server")}Your Own Server</button>` : ""}
     <div class="gap"></div><button class="nav" id="mtour">${icon("sparkles")}Walkthrough</button></nav>
   <div id="mini" class="hidden"><div class="disc"><div class="art np-art" id="miniart"></div></div><div class="t"><div class="n np-title"></div><div class="w">${icon("speaker")}<span class="np-where"></span></div></div><button class="np-toggle"></button><button class="np-next" style="font-size:20px">${icon("next")}</button></div>
   <div id="full"><div class="tint"></div><div class="in">
@@ -3097,7 +3117,7 @@ function drawTopTabs(s) {
   $("tpl").onclick = e => { e.stopPropagation(); showMenu([...myLists().map(p => ({ icon: "list", label: p.name, fn: open({ v: "list", id: p.id, kind: "Playlist" }) })), { sep: true },
     { icon: "plus", label: "New Playlist…", fn: async () => { const n = await ask("New playlist", "New Playlist"); if (n) newPlaylist(n); } }], "Playlists", ...under(e.currentTarget)); };
   $("tmore").onclick = e => { e.stopPropagation(); showMenu([...(hasBrowser() ? [{ icon: "globe", label: "Browser", fn: openBrowser }] : []), ...(local ? [{ icon: "plus", label: "Import Folder…", fn: importFolder }] : []), { icon: "link", label: "Musiplex Online", fn: signInOnline },
-    ...(serverLinksOn() ? Object.values(SERVER_KINDS).map(K => ({ icon: K.icon, label: K.title, fn: openServerSettings })) : [])], "More", ...under(e.currentTarget)); };
+    ...(serverLinksOn() ? [{ icon: "server", label: "Your Own Server", fn: openServerSettings }] : [])], "More", ...under(e.currentTarget)); };
   drawFocusBadges(); drawStatus();
 }
 function drawSidebar() {
@@ -3114,7 +3134,7 @@ function drawSidebar() {
     ${local ? `<button class="nav" id="imp">${icon("plus")}Import Folder…</button>` : ""}
     <button class="nav" id="conn"><span class="ring2 statusdot" style="margin:0 5px"></span><span class="statuslabel" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">…</span></button>
     <button class="nav" id="donl" title="Musiplex Online">${icon("link")}${mini ? "" : "Musiplex Online"}</button>
-    ${serverLinksOn() ? Object.entries(SERVER_KINDS).map(([k, K]) => `<button class="nav" data-srv="${k}" title="${K.title}">${icon(K.icon)}${mini ? "" : K.title}</button>`).join("") : ""}
+    ${serverLinksOn() ? `<button class="nav" data-srv title="Your Own Server">${icon("server")}${mini ? "" : "Your Own Server"}</button>` : ""}
     <div class="sec">${mini ? "" : "FOR YOU"}</div>
     <button class="fy${route.v === "surprise" ? " sel" : ""}" id="fys" title="Surprise"><b>${icon("sparkles")}</b>${mini ? "" : `<div>Surprise<span>Picks as it plays</span></div>`}</button>
     ${guess ? `<button class="fy${route.v === "list" && route.id === "auto-guess" ? " sel" : ""}" id="fyg" title="Guess"><b>${icon("wand")}</b>${mini ? "" : `<div>Guess<span>${esc(moment(guess))}</span></div>`}</button>` : ""}
@@ -3781,7 +3801,7 @@ async function signInOnline() {
 }
 let wasWide = wide();
 addEventListener("resize", () => { if (wide() !== wasWide) { wasWide = wide(); if (wasWide && !["songs", "albums", "playlists", "history"].includes(route.v)) route = { v: "home" }; build(); } });
-window.addEventListener("pywebviewready", () => { api = window.pywebview.api; if (MODE === "full") build(); });
+window.addEventListener("pywebviewready", () => { api = window.pywebview.api; desktopLogo(); if (MODE === "full") build(); });
 async function boot() {
   build();
   if (ONLINE_PAGE) {

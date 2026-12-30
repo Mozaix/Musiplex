@@ -25,6 +25,7 @@ import argparse
 import ctypes
 import json
 import os
+import platform
 import re
 import secrets
 import socket
@@ -46,6 +47,7 @@ else:
     sys.path[:0] = [str(REPO / "Linux" / "cloud"), str(REPO / "Linux")]
 
 WINDOWS, MAC = os.name == "nt", sys.platform == "darwin"
+MAC_KIND = "Apple-Silicon" if platform.machine() == "arm64" else "Intel"      # which download it is
 APPS = (Path.home() / "Library" / "Application Support" if MAC else
         Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local"))
 HOME = Path(os.environ.get("MUSIPLEX_ONLINE_HOME") or APPS / "Musiplex Online")
@@ -443,7 +445,7 @@ def make_app():
             try:
                 with urllib.request.urlopen(req, timeout=15) as r:
                     rel = json.loads(r.read())
-                kind = r"Musiplex-[0-9.]+-Windows-Setup\.exe" if WINDOWS else r"Musiplex-Server-[0-9.]+-Mac\.zip"
+                kind = r"Musiplex-[0-9.]+-Windows-Setup\.exe" if WINDOWS else rf"Musiplex-Server-[0-9.]+-Mac-{MAC_KIND}\.zip"
                 asset = next(x for x in rel.get("assets", []) if re.fullmatch(kind, str(x.get("name", ""))))
                 url = asset["browser_download_url"]
                 if not url.startswith(server_app.DOWNLOADS):
@@ -454,7 +456,7 @@ def make_app():
                 server_app.check_download(data, asset.get("digest"))
                 path.write_bytes(data)
             except (OSError, ValueError, StopIteration, KeyError):
-                raise ValueError("Couldn't download the newest Musiplex for Windows. Try again in a few minutes.")
+                raise ValueError(f"Couldn't download the newest Musiplex for {'Windows' if WINDOWS else 'Mac'}. Try again in a few minutes.")
             if MAC:                       # Finder unpacks it: you put the new app over the old one
                 subprocess.Popen(["open", str(path)])
                 return str(rel.get("tag_name", "")).lstrip("v")
@@ -632,10 +634,19 @@ def selftest() -> int:
                                      data=json.dumps({"user": "owner1", "password": "test-pass-111", "device": "ci"}).encode(),
                                      headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=20) as r:
-            ok = b"token" in r.read()
+            key = json.loads(r.read()).get("token")
+        ok, music = bool(key), False
+        for _ in range(40):                    # the person's own server starts now; the music comes through it (4.4)
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{GATEWAY_PORT}/library/files?t={key}", timeout=10) as r:
+                    music = r.status == 200
+                    break
+            except OSError:
+                time.sleep(1)
+        show("music answers:", music)
         https = listening(int(read_json(INFO)["https_port"]))
         show("sign-in:", ok, "· HTTPS port answers:", https)
-        if not (ok and https):
+        if not (ok and music and https):
             return 1
         ip = os.environ.get("MUSIPLEX_PAIR_TAILNET")               # a stand-in for a Tailscale address
         if ip:

@@ -36,6 +36,7 @@ EXE = HOME / "Musiplex.exe"
 LOG = APPDATA / "server.log"
 PREFS = APPDATA / "windows.json"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+LOGO = APPDATA / "logo.ico"                  # the logo picked in Settings (4.4); none: the one in Musiplex.exe
 SHORTCUT = Path(os.environ.get("APPDATA", Path.home())) / "Microsoft/Windows/Start Menu/Programs/Musiplex.lnk"
 NO_WINDOW = 0x08000000
 BUNDLE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
@@ -114,14 +115,21 @@ def install() -> Path:
             pass
     target = EXE if EXE.exists() else me
     set_startup(prefs()["startup"], target)
+    make_shortcut(target)
+    return target
+
+
+def make_shortcut(target: Path):
+    """Musiplex in the Start menu, with the logo you picked (4.4)."""
     ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:LNK);"
-          "$s.TargetPath=$env:EXE;$s.IconLocation=$env:EXE+',0';$s.Description='Musiplex';$s.Save()")
+          "$s.TargetPath=$env:EXE;$s.IconLocation=$env:ICO+',0';$s.Description='Musiplex';$s.Save()")
     try:
+        SHORTCUT.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
-                       env={**os.environ, "LNK": str(SHORTCUT), "EXE": str(target)}, creationflags=NO_WINDOW, timeout=20)
+                       env={**os.environ, "LNK": str(SHORTCUT), "EXE": str(target), "ICO": str(LOGO if LOGO.exists() else target)},
+                       creationflags=NO_WINDOW, timeout=20)
     except Exception:
         pass
-    return target
 
 
 def uninstall():
@@ -232,6 +240,38 @@ class Api:
             w.show()
             w.restore()
 
+    def set_logo(self, name: str, picture: str):
+        """The logo you picked, as the page draws it (a PNG): on the windows, the taskbar, the tray and
+        in the Start menu, straight away (4.4; before, only the page itself changed)."""
+        try:
+            import base64
+            import io
+            from PIL import Image
+            data = base64.b64decode(picture.split(",", 1)[1])
+            if len(data) > 2_000_000:
+                return False
+            img = Image.open(io.BytesIO(data), formats=["PNG"]).convert("RGBA")
+            sizes = [(n, n) for n in (16, 20, 24, 32, 40, 48, 64, 128, 256)]
+            out = io.BytesIO()
+            img.resize((256, 256), Image.LANCZOS).save(out, "ICO", sizes=sizes)
+            if LOGO.exists() and LOGO.read_bytes() == out.getvalue():
+                return True
+            LOGO.parent.mkdir(parents=True, exist_ok=True)
+            tmp = LOGO.with_suffix(".tmp")
+            tmp.write_bytes(out.getvalue())
+            tmp.replace(LOGO)
+            for w in list(windows.values()):
+                use_logo(w)
+            if tray_icon:
+                tray_icon[0].icon = Image.open(LOGO)
+            make_shortcut(EXE if EXE.exists() else Path(sys.executable))
+            # Windows keeps old icons in memory until it's told that they changed.
+            ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)
+            return True
+        except Exception as e:
+            print("logo:", repr(e), flush=True)
+            return False
+
     def toggle_mini(self):
         import webview
         w = windows.get("mini")
@@ -239,6 +279,7 @@ class Api:
             windows["mini"] = webview.create_window(
                 "Musiplex Mini Player", URL + "app?mode=mini", width=MINI[0], height=MINI[1], on_top=True,
                 resizable=False, background_color="#121218", js_api=self, x=screen_w - MINI[0] - 24, y=60)
+            windows["mini"].events.shown += lambda: use_logo(windows.get("mini"))
             windows["mini"].events.closed += lambda: windows.pop("mini", None)
             main = windows.get("main")
             if main:
@@ -322,6 +363,25 @@ class Api:
                 make_notch(self)
             elif not value and "notch" in windows:
                 windows.pop("notch").destroy()
+
+
+tray_icon: list = []
+
+
+def use_logo(window):
+    """Puts the picked logo on a window (and so on its button in the taskbar)."""
+    form = getattr(window, "native", None)
+    if not LOGO.exists() or form is None:
+        return
+    try:
+        from System import Action
+        from System.Drawing import Icon
+
+        def put():
+            form.Icon = Icon(str(LOGO))
+        form.BeginInvoke(Action(put))
+    except Exception as e:
+        print("logo:", repr(e), flush=True)
 
 
 class NotchShape:
@@ -784,7 +844,9 @@ def tray(api: Api, srv):
                          checked=lambda _: srv.stay_awake),
         pystray.MenuItem("Quit Musiplex", quit_all),
     )
-    pystray.Icon("Musiplex", Image.open(BUNDLE / "musiplex.png"), "Musiplex", menu).run_detached()
+    icon = pystray.Icon("Musiplex", Image.open(LOGO if LOGO.exists() else BUNDLE / "musiplex.png"), "Musiplex", menu)
+    icon.run_detached()
+    tray_icon[:] = [icon]
 
 
 # ----------------------------------------------------------------------------- start
@@ -843,6 +905,7 @@ def main():
         main_win.hide()          # like the Mac: closing the window keeps Musiplex (and the music) going
         return False
     main_win.events.closing += closing
+    main_win.events.shown += lambda: use_logo(main_win)
     if prefs()["notch"]:
         make_notch(api)
     threading.Thread(target=watch_clipboard, daemon=True).start()
