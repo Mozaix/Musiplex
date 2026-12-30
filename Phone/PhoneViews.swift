@@ -503,7 +503,7 @@ struct PhoneRoot: View {
                 }
                 .accessibilityLabel("Musiplex Online")
                 if ServerLinks.visible(on: serverLinks, owner: model.online?.owner == true) {
-                    ForEach(ServerKind.allCases.filter { $0 != .windows }) { kind in     // room for two; both open the same list
+                    ForEach([ServerKind.android, .linux]) { kind in     // room for two; both open the same list
                         Button { showServer = true } label: {
                             ServerIcon(kind: kind, size: 24).foregroundStyle(Theme.dim)
                         }

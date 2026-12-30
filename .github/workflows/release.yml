@@ -56,7 +56,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          pyinstaller --onefile --noconsole --name MusiplexServer --icon Linux/musiplex.png `
+          pyinstaller --onefile --noconsole --name MusiplexServer --icon Linux/cloud/musiplex-server.png `
             --paths Linux --paths Linux/cloud --hidden-import musiplex_server --hidden-import musiplex_cloud `
             --hidden-import server_app --hidden-import pair_code --hidden-import musiplex_pair `
             --hidden-import workload_tasks --hidden-import focus_mode --hidden-import song_sense --hidden-import lastfm --collect-submodules zeroconf `
@@ -240,7 +240,7 @@ jobs:
         run: |
           set -eux
           python -m pip install -q aiohttp mutagen zeroconf pyinstaller pillow
-          python -c "from PIL import Image; Image.open('Linux/musiplex.png').resize((1024, 1024), Image.LANCZOS).save('server.icns')"
+          python -c "from PIL import Image; Image.open('Linux/cloud/musiplex-server.png').resize((1024, 1024), Image.LANCZOS).save('server.icns')"
           bash Mac/get-caddy.sh bin ${{ matrix.arch }}
           pyinstaller --windowed --onedir --name "Musiplex Server" --icon server.icns --osx-bundle-identifier com.musiplex.server \
             --paths Linux --paths Linux/cloud --paths Windows --hidden-import musiplex_server --hidden-import musiplex_cloud \

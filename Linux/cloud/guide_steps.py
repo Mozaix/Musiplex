@@ -6,16 +6,24 @@
 Keep the examples made up: no real addresses, names or codes.
 """
 import json, sys
-GUIDES = {"android": [], "linux": [], "windows": []}
+GUIDES = {"android": [], "linux": [], "windows": [], "mac": []}
 S = GUIDES["android"]
 def step(title, body, scene, command=None, link=None, label=None):
     S.append(dict(title=title, body=body, command=command, link=link, label=label, scene=scene))
 def sc(kind, bar, *lines): return dict(kind=kind, bar=bar, lines=[dict(s=s, t=t) for s, t in lines])
 
+def tailscale(where, *how):
+    """Every guide's second step (4.4): Tailscale, in place of the router's ports."""
+    step("Router ports, or Tailscale?",
+         "There are two ways to reach your server. With ports, you open two on your router and get a free address: it works on any device, also for people you invite. With Tailscale, you set nothing on the router, and it also works when your provider shares one address between homes: install the free Tailscale app on " + where + " and on every device you listen on, and sign in to the same account on all of them. The setup asks which one you want. If you choose Tailscale, skip the steps about your internet, DuckDNS, the router and checking from outside, and sign in with the address that the setup shows at the end.",
+         sc("browser", "How do your devices reach it?", ("out", "○ Ports on my router"), ("hl", "◉ Tailscale"), *how),
+         link="https://tailscale.com/download", label="Get Tailscale")
+
 # ---- an Android device at home (Termux)
 step("What you need",
      "An Android phone, tablet or TV box that can stay at home, plugged in and on Wi‑Fi (Android 7 or newer, with free space for the music). Your router's password, which is usually on a sticker on the router. About 30 minutes. It's free, and nothing asks for a card.",
      sc("phone", "Your Android device", ("ok", "✓ Plugged in"), ("ok", "✓ On your home Wi‑Fi"), ("ok", "✓ Android 7 or newer"), ("ok", "✓ Free space for music")))
+tailscale("the Android device (from Google Play)", ("ok", "✓ Nothing to set on the router"))
 step("Check your internet allows it",
      "On your home Wi‑Fi, open api.ipify.org and note the number. Then open your router's page (often 192.168.1.1 or 192.168.0.1) and find its WAN or Internet IP. The same number means you're fine. A different one means your provider shares one address between homes (CGNAT): ask them for a public IPv4 address first.",
      sc("browser", "api.ipify.org", ("big", "203.0.113.7"), ("out", "Router › WAN IP: 203.0.113.7"), ("ok", "Same number ✓")),
@@ -71,7 +79,7 @@ step("Sign in everywhere",
      "iPhone and iPad: menu › Musiplex Online. Mac: Settings › Musiplex Online, then Send My Library (songs and playlists). Windows and Linux: Settings › Musiplex Online, then Send My Library. Android: Settings › Musiplex Online. Any browser: open your address. To add someone: Settings › Account › Invite Someone.",
      sc("phone", "Musiplex › Musiplex Online", ("field", "yourname-music.duckdns.org"), ("field", "Name or email"), ("field", "Password"), ("btn", "Sign In")))
 step("Add a backup server (optional)",
-     "A second Android device or a Linux computer at home can keep a copy of everything and take over by itself when this one is off. On this server, paste the line below: it shows a pairing code. On the other device, run its setup, type 2 (a backup) and then the code. Then forward one more port on the router: TCP 8444 → the backup's address and the port its setup shows. Add more the same way: each gets the next port (8445, 8446 …).",
+     "A second Android device, a Windows PC, a Mac or a Linux computer can keep a copy of everything and take over by itself when this one is off. On this server, paste the line below: it shows a pairing code. On the other device, run its setup, type 2 (a backup) and then the code. With router ports, then forward one more port on the router: TCP 8444 → the backup's address and the port its setup shows. Add more the same way: each gets the next port (8445, 8446 …). With Tailscale there are no ports to set.",
      sc("terminal", "Termux", ("cmd", "musiplex-cloud pair"), ("out", "Pairing code for your backup server (works for an hour):"), ("hl", "7K3Q-D2XM-9APB-40RT"), ("out", "On the backup, choose \"a backup for my first server\"")),
      command="musiplex-cloud pair")
 step("Keep it up to date",
@@ -84,6 +92,7 @@ S = GUIDES["linux"]
 step("What you need",
      "A Linux computer that can stay on at home: a spare PC, a laptop or a Raspberry Pi, with Ubuntu, Debian, Linux Mint, Raspberry Pi OS, CachyOS, Arch, Manjaro, EndeavourOS or Fedora. A cable to the router is best. Your router's password, usually on its sticker. About 20 minutes. It's free, and nothing asks for a card.",
      sc("terminal", "Your Linux computer", ("ok", "✓ Stays on, plugged in"), ("ok", "✓ On your home network"), ("ok", "✓ Ubuntu, Debian, Mint, CachyOS, Arch or Fedora"), ("ok", "✓ Free space for music")))
+tailscale("the Linux computer", ("ok", "✓ Nothing to set on the router"))
 step("Check your internet allows it",
      "On your home network, open api.ipify.org and note the number. Then open your router's page (often 192.168.1.1 or 192.168.0.1) and find its WAN or Internet IP. The same number means you're fine. A different one means your provider shares one address between homes (CGNAT): ask them for a public IPv4 address first.",
      sc("browser", "api.ipify.org", ("big", "203.0.113.7"), ("out", "Router › WAN IP: 203.0.113.7"), ("ok", "Same number ✓")),
@@ -114,7 +123,7 @@ step("Sign in everywhere",
      "iPhone and iPad: menu › Musiplex Online. Mac: Settings › Musiplex Online, then Send My Library (songs and playlists). Windows and Linux: menu › Musiplex Online, then Settings › Send My Library. Android: menu › Musiplex Online. Any browser: open your address. To add someone: Settings › Account › Invite Someone.",
      sc("phone", "Musiplex › Musiplex Online", ("field", "yourname-music.duckdns.org"), ("field", "Name or email"), ("field", "Password"), ("btn", "Sign In")))
 step("Add a backup server (optional)",
-     "An Android device or another Linux computer at home can keep a copy of everything and take over by itself when this one is off. Open Musiplex Server here and press Add a Backup: it shows a pairing code. On the other one, run its setup, choose a backup and type the code. Then forward one more port on the router: TCP 8444 → the backup's address and the port it shows. Add more the same way: each gets the next port (8445, 8446 …). Both have to be on the same home network.",
+     "An Android device, a Windows PC, a Mac or another Linux computer can keep a copy of everything and take over by itself when this one is off. Open Musiplex Server here and press Add a Backup: it shows a pairing code. On the other one, run its setup, choose a backup and type the code. With router ports, then forward one more port on the router: TCP 8444 → the backup's address and the port it shows. Add more the same way: each gets the next port (8445, 8446 …). With Tailscale there are no ports to set. With router ports, both have to be on the same home network; with Tailscale they can be anywhere.",
      sc("browser", "Musiplex Server", ("btn", "Add a Backup"), ("out", "Type this on the backup (works for an hour):"), ("hl", "7K3Q-D2XM-9APB-40RT")),
      command="sudo musiplex-cloud pair")
 step("Your server's app",
@@ -129,6 +138,7 @@ S = GUIDES["windows"]
 step("What you need",
      "A Windows 10 or 11 PC that can stay on at home: a desktop or a laptop that stays plugged in. A cable to the router is best. Your router's password, usually on its sticker. About 15 minutes. It's free, and nothing asks for a card.",
      sc("browser", "Your Windows PC", ("ok", "✓ Stays on, plugged in"), ("ok", "✓ On your home network"), ("ok", "✓ Windows 10 or 11"), ("ok", "✓ Free space for music")))
+tailscale("the PC", ("ok", "✓ Nothing to set on the router"))
 step("Check your internet allows it",
      "On your home network, open api.ipify.org and note the number. Then open your router's page (often 192.168.1.1 or 192.168.0.1) and find its WAN or Internet IP. The same number means you're fine. A different one means your provider shares one address between homes (CGNAT): ask them for a public IPv4 address first.",
      sc("browser", "api.ipify.org", ("big", "203.0.113.7"), ("out", "Router › WAN IP: 203.0.113.7"), ("ok", "Same number ✓")),
@@ -157,11 +167,45 @@ step("Sign in everywhere",
      "iPhone and iPad: menu › Musiplex Online. Mac: Settings › Musiplex Online, then Send My Library (songs and playlists). Windows and Linux: menu › Musiplex Online, then Settings › Send My Library. Android: menu › Musiplex Online. Any browser: open your address. To add someone: Settings › Account › Invite Someone.",
      sc("phone", "Musiplex › Musiplex Online", ("field", "yourname-music.duckdns.org"), ("field", "Name or email"), ("field", "Password"), ("btn", "Sign In")))
 step("Your server's app",
-     "Open Musiplex Server from the Start menu at any time. It shows whether the server is running, and has buttons to restart it and to invite someone. The server itself runs in the background whenever you're signed in to Windows, even with the window closed. For a backup that takes over when this PC is off, set up an Android device or a Linux computer.",
+     "Open Musiplex Server from the Start menu at any time. It shows whether the server is running, and has buttons to restart it and to invite someone. The server itself runs in the background whenever you're signed in to Windows, even with the window closed. For a backup that takes over when this PC is off, press Add a Backup and type its code in the setup on another PC, a Mac, a Linux computer or an Android device. You can have two backups, three servers in all, and any of them can be the first.",
      sc("browser", "Musiplex Server", ("ok", "● Running"), ("out", "Address: https://yourname-music.duckdns.org"), ("btn", "Invite Someone")))
 step("Keep it up to date",
      "Open Musiplex Server: when there's a new Musiplex, it says so under Updates. Press Download and Install: it gets the newest installer from GitHub and opens it. Your accounts, songs and settings stay.",
      sc("browser", "Musiplex Server › Updates", ("big", "Musiplex 3.4 is out"), ("out", "Your accounts, songs and settings stay."), ("btn", "Download and Install")))
+
+# ---- a Mac at home (4.4)
+S = GUIDES["mac"]
+step("What you need",
+     "A Mac that can stay on at home, best one that stays plugged in, such as a Mac mini or an iMac. A MacBook works with its lid open, or closed with a screen connected. About 15 minutes. It's free, and nothing asks for a card. This is a separate app from Musiplex: the Mac app plays your music, Musiplex Server makes it reachable from anywhere.",
+     sc("browser", "Your Mac", ("ok", "✓ Stays on, plugged in"), ("ok", "✓ On your home network"), ("ok", "✓ Free space for music")))
+tailscale("the Mac", ("ok", "✓ Nothing to set on the router"))
+step("Check your internet allows it",
+     "Only for router ports. On your home network, open api.ipify.org and note the number. Then open your router's page (often 192.168.1.1 or 192.168.0.1) and find its WAN or Internet IP. The same number means you're fine. A different one means your provider shares one address between homes (CGNAT): use Tailscale instead, or ask them for a public IPv4 address.",
+     sc("browser", "api.ipify.org", ("big", "203.0.113.7"), ("out", "Router › WAN IP: 203.0.113.7"), ("ok", "Same number ✓")),
+     link="https://api.ipify.org", label="Open api.ipify.org")
+step("Get a free address",
+     "Only for router ports. Open duckdns.org and sign in (Google is fine). Type a name such as yourname-music and click add domain. Keep the page open: the setup asks for the name and the token at the top. The token is like a password, so don't share it.",
+     sc("browser", "duckdns.org", ("out", "token: a1b2c3d4-…"), ("hl", "yourname-music  .duckdns.org"), ("btn", "add domain")),
+     link="https://www.duckdns.org", label="Open duckdns.org")
+step("Download and open it",
+     "On Musiplex's download page, under Assets, click the file that starts with Musiplex-Server and ends in Mac-Apple-Silicon.zip (or Mac-Intel.zip on an older Mac: Apple menu › About This Mac says which chip you have). Drag Musiplex Server into Applications and open it. If your Mac says it can't check it, open System Settings › Privacy & Security, scroll down and click Open Anyway.",
+     sc("browser", "github.com/Mozaix/Musiplex/releases", ("out", "▾ Assets"), ("hl", "Musiplex-Server-…-Mac-Apple-Silicon.zip"), ("out", "Musiplex-Server-…-Mac-Intel.zip")),
+     link="https://github.com/Mozaix/Musiplex/releases/latest", label="Open the download page")
+step("Set it up",
+     "The setup opens in your browser. Choose whether this is your first server or a backup, and router ports or Tailscale. Then pick a name and password for you: you'll be the owner, who can invite people. Press Set It Up. No administrator password is needed. If your Mac asks about its firewall, choose Allow.",
+     sc("browser", "Musiplex Server", ("hl", "◉ Yes, my first (or only) server"), ("field", "sam"), ("field", "Password"), ("btn", "Set It Up")))
+step("Set up the router",
+     "Only for router ports. At the end the setup shows this Mac's address and two ports. On the router's page: reserve that address for this Mac (DHCP reservation or Static IP), then forward TCP 80 and TCP 443 to it, to the ports shown. Don't use DMZ or UPnP. Then, on your phone with Wi‑Fi off, open your address: you should see the sign-in with a padlock.",
+     sc("router", "Router › Forward Rules › Port Mapping", ("field", "Internal host: 192.168.1.40"), ("hl", "TCP  80 → 80"), ("hl", "TCP  443 → 443"), ("btn", "Apply")))
+step("Sign in everywhere",
+     "iPhone and iPad: menu › Musiplex Online. Mac: Settings › Musiplex Online, then Send My Library (songs and playlists). Windows and Linux: menu › Musiplex Online, then Settings › Send My Library. Android: menu › Musiplex Online. To add someone: Settings › Account › Invite Someone.",
+     sc("phone", "Musiplex › Musiplex Online", ("field", "yourname-music.duckdns.org"), ("field", "Name or email"), ("field", "Password"), ("btn", "Sign In")))
+step("Add a backup server (optional)",
+     "In Musiplex Server, press Add a Backup. On the other device (a Mac, a PC, a Linux computer or an Android device), run its setup, choose a backup for my first server and type the code. It keeps a copy of everything and takes over when this Mac is off. You can have two backups.",
+     sc("browser", "Musiplex Server › Add a Backup", ("big", "K7QX-2M9D-TR4H-…"), ("out", "Works for an hour"), ("ok", "✓ Copies everything by itself")))
+step("Keep it up to date",
+     "Open Musiplex Server from Applications at any time: it shows whether the server is running, and says so when there's a new version. Press Download and Install, then drag the new app into Applications, over the old one. Your accounts, songs and settings stay.",
+     sc("browser", "Musiplex Server › Updates", ("big", "A new Musiplex is out"), ("out", "Your accounts, songs and settings stay."), ("btn", "Download and Install")))
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["js"]:

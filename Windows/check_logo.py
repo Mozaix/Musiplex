@@ -21,6 +21,7 @@ import musiplex_windows as mw
 import webview
 from PIL import Image, ImageGrab
 
+mw.BUNDLE = HERE.parent / "Linux"         # run from the source, the pictures are there
 SHOTS = Path(sys.argv[sys.argv.index("--shots") + 1]) if "--shots" in sys.argv else None
 bad: list = []
 
