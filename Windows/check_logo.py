@@ -102,7 +102,7 @@ for _ in range(60):
 api = mw.Api()
 main = webview.create_window("Musiplex", mw.URL + "app", width=900, height=640, js_api=api)
 mw.windows["main"] = main
-main.events.shown += lambda: mw.use_logo(main)
+main.events.shown += lambda: (mw.use_logo(main), mw.color_title(main))
 mw.tray(api, srv)
 main.events.loaded += lambda: threading.Thread(target=run, daemon=True).start() if not getattr(run, "on", None) and not setattr(run, "on", 1) else None
 webview.start()

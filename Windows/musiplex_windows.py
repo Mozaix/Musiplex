@@ -254,6 +254,15 @@ class Api:
         if w:
             w.toggle_fullscreen()
 
+    def set_look(self, background: str, light: bool):
+        """The title bar in the look's own color (it was white over a dark app)."""
+        if len(background) == 4:
+            background = "#" + "".join(c * 2 for c in background[1:])
+        if len(background) == 7 and background[0] == "#":
+            title_bar.update(color=int(background[5:7] + background[3:5] + background[1:3], 16), light=bool(light))
+            for w in list(windows.values()):
+                color_title(w)
+
     def set_logo(self, name: str, picture: str):
         """The logo you picked, as the page draws it (a PNG): on the windows, the taskbar, the tray and
         in the Start menu, straight away (4.4; before, only the page itself changed)."""
@@ -299,7 +308,7 @@ class Api:
             windows["mini"] = webview.create_window(
                 "Musiplex Mini Player", URL + "app?mode=mini", width=MINI[0], height=MINI[1], on_top=True,
                 resizable=False, background_color="#121218", js_api=self, x=screen_w - MINI[0] - 24, y=60)
-            windows["mini"].events.shown += lambda: use_logo(windows.get("mini"))
+            windows["mini"].events.shown += lambda: (use_logo(windows.get("mini")), color_title(windows.get("mini")))
             windows["mini"].events.closed += lambda: windows.pop("mini", None)
             main = windows.get("main")
             if main:
@@ -386,6 +395,17 @@ class Api:
 
 
 tray_icon: list = []
+title_bar = {"color": 0x2B2016, "light": False}          # 0xBBGGRR
+
+
+def color_title(window):
+    try:
+        hwnd = ctypes.c_void_p(int(window.native.Handle.ToInt64()))
+        for what, value in ((20, 0 if title_bar["light"] else 1), (35, title_bar["color"])):    # dark mode, caption color (Windows 11)
+            v = ctypes.c_int(value)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, what, ctypes.byref(v), ctypes.sizeof(v))
+    except Exception as e:
+        print("title bar:", repr(e), flush=True)
 
 
 def use_logo(window):
@@ -926,7 +946,7 @@ def main():
         main_win.hide()          # like the Mac: closing the window keeps Musiplex (and the music) going
         return False
     main_win.events.closing += closing
-    main_win.events.shown += lambda: use_logo(main_win)
+    main_win.events.shown += lambda: (use_logo(main_win), color_title(main_win))
     if prefs()["notch"]:
         make_notch(api)
     threading.Thread(target=watch_clipboard, daemon=True).start()
