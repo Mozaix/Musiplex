@@ -1225,7 +1225,7 @@ struct PhoneHome: View {
     var body: some View {
         if Theme.look == .poster, let track = model.currentTrack {
             PosterHero(title: track.title, line: track.artist, artID: track.id, playing: model.session.state.isPlaying,
-                       toggle: { model.send("toggle") }, next: { model.send("next") }, size: 58)
+                       toggle: { model.send("toggle") }, next: { model.send("next") }, size: 58, open: { model.showPlayer = true })
                 .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 20)
         } else {
             Text(PhoneTab.greeting).pageTitle(22).padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 12)
@@ -1581,14 +1581,118 @@ struct NowPlayingView: View {
     @AppStorage("visualizer") private var visualizer = false
 
     var body: some View {
+        GeometryReader { geo in
+            // The iPad has room for the lyrics in big type (4.4); a narrow window beside another app is like a phone.
+            if geo.size.width >= 700, UIDevice.current.userInterfaceIdiom == .pad { stage } else { column }
+        }
+        .sheet(isPresented: $showQueue) {
+            PhoneQueueView().presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        }
+    }
+
+    private var stage: some View {
+        let session = model.session, state = session.state, track = model.currentTrack
+        return StagePlayer(track: track, state: state, position: { session.livePosition },
+                           send: { model.send($0, value: $1) }, close: close, top: 8) {
+            RecordView(id: track?.id, playing: state.isPlaying)
+                .matchedGeometryEffect(id: "art", in: space)
+                .aspectRatio(1, contentMode: .fit)
+        } bar: {
+            StageButton(symbol: "list.bullet", label: "Up next") { showQueue = true }
+        } buttons: {
+            songButtons
+        } foot: {
+            if visualizer, track != nil { VisualizerView(playing: state.isPlaying).frame(height: 36) }
+            speakers
+        }
+        .background(GlowView(id: state.currentID))
+    }
+
+    /// Add to a playlist, sleep timer and the rest; Split; and the download.
+    @ViewBuilder private var songButtons: some View {
+        let state = model.session.state, track = model.currentTrack, linked = model.isLinked
+        Menu {
+            if let track {                                  // 3.3.8
+                PhoneAddToPlaylistMenu(ids: [track.id])
+            }
+            PlayerMenuItems(state: state, track: track,
+                            send: { a, v, t in model.send(Command(action: a, value: v, text: t)) },
+                            radio: { if let track { model.startRadio(song: track.id) } },
+                            share: { model.sharing = track },
+                            together: { model.showTogether = true },
+                            edit: model.isLinked ? { model.editing = track } : nil,
+                            visualizer: $visualizer)
+        } label: {
+            Image(systemName: "ellipsis.circle").font(.title2)
+                .foregroundStyle(state.sleepAt != nil || state.jam != nil ? Theme.accent : Theme.text)
+        }
+        .accessibilityLabel("More")
+        .padding(.trailing, 6)
+        if model.isOnline, let mac = model.devices.first(where: { $0.kind == "mac" }) {
+            // Split (3.3.8): your Mac leaves, so it and this phone each play their own music.
+            Button { model.splitFromMac() } label: {
+                Image(systemName: "rectangle.split.2x1").font(.title2).foregroundStyle(Theme.text)
+            }
+            .accessibilityLabel("Split from \(mac.name)")
+            .padding(.trailing, 6)
+        }
+        if let track {
+            if model.isDownloaded(track.id) {
+                Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(Theme.accent)
+            } else if model.downloads.isBusy(track.id) {
+                ProgressView()
+            } else if linked {
+                Button { model.download(track) } label: {
+                    Image(systemName: "arrow.down.circle").font(.title2).foregroundStyle(Theme.text)
+                }
+            }
+        }
+    }
+
+    private var speakers: some View {
+        let state = model.session.state, track = model.currentTrack, linked = model.isLinked
+        let audible = linked ? state.activeDevice : model.deviceID
+        // Which device is audible. Every other one mirrors silently.
+        return VStack(spacing: 10) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(model.pickableDevices) { device in
+                        chip(device, selected: audible == device.id) { model.send("device", text: device.id) }
+                    }
+                }
+                .padding(4)
+            }
+            .glass(24)
+
+            if linked, audible == "mac" {
+                HStack(spacing: 10) {
+                    Image(systemName: "speaker.fill")
+                    Slider(value: Binding(get: { state.volume }, set: { model.send("volume", value: $0) }))
+                        .tint(Theme.accent)
+                    Image(systemName: "speaker.wave.3.fill")
+                }
+                .font(.footnote).foregroundStyle(Theme.dim)
+            }
+            // How loud it is at your ears, when the sound is on this phone, and where it plays: AirPlay
+            // speakers, headphones, the TV (4.2).
+            if audible == model.deviceID || !linked {
+                HStack(spacing: 14) {
+                    HearingBadge(app: 1)
+                    RoutePicker().frame(width: 36, height: 36).accessibilityLabel("AirPlay and headphones")
+                }
+            }
+            Text(hint(audible: audible, track: track))
+                .font(.caption2).foregroundStyle(Theme.dim).multilineTextAlignment(.center)
+        }
+    }
+
+    private var column: some View {
         let session = model.session
         let state = session.state
         let track = model.currentTrack
-        let linked = model.isLinked
-        let audible = linked ? state.activeDevice : model.deviceID
         // A song without lyrics gives their room to the record.
         let words = showLyrics && track != nil && !([.none, .offline].contains(LyricsStore.shared.status) && LyricsStore.shared.trackID == track?.id)
-        ZStack {
+        return ZStack {
             GlowView(id: state.currentID)
             VStack(spacing: 22) {
                 // Grabber: tap it (or swipe down anywhere) to shrink back to the mini player.
@@ -1653,42 +1757,7 @@ struct NowPlayingView: View {
                     }
                     .accessibilityLabel(showLyrics ? "Hide lyrics" : "Show lyrics")
                     .padding(.trailing, 6)
-                    Menu {
-                        if let track {                                  // 3.3.8
-                            PhoneAddToPlaylistMenu(ids: [track.id])
-                        }
-                        PlayerMenuItems(state: state, track: track,
-                                        send: { a, v, t in model.send(Command(action: a, value: v, text: t)) },
-                                        radio: { if let track { model.startRadio(song: track.id) } },
-                                        share: { model.sharing = track },
-                                        together: { model.showTogether = true },
-                                        edit: model.isLinked ? { model.editing = track } : nil,
-                                        visualizer: $visualizer)
-                    } label: {
-                        Image(systemName: "ellipsis.circle").font(.title2)
-                            .foregroundStyle(state.sleepAt != nil || state.jam != nil ? Theme.accent : Theme.text)
-                    }
-                    .accessibilityLabel("More")
-                    .padding(.trailing, 6)
-                    if model.isOnline, let mac = model.devices.first(where: { $0.kind == "mac" }) {
-                        // Split (3.3.8): your Mac leaves, so it and this phone each play their own music.
-                        Button { model.splitFromMac() } label: {
-                            Image(systemName: "rectangle.split.2x1").font(.title2).foregroundStyle(Theme.text)
-                        }
-                        .accessibilityLabel("Split from \(mac.name)")
-                        .padding(.trailing, 6)
-                    }
-                    if let track {
-                        if model.isDownloaded(track.id) {
-                            Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(Theme.accent)
-                        } else if model.downloads.isBusy(track.id) {
-                            ProgressView()
-                        } else if linked {
-                            Button { model.download(track) } label: {
-                                Image(systemName: "arrow.down.circle").font(.title2).foregroundStyle(Theme.text)
-                            }
-                        }
-                    }
+                    songButtons
                 }
 
                 if !words {
@@ -1719,45 +1788,11 @@ struct NowPlayingView: View {
                 }
                 .buttonStyle(.plain)
 
-                // Which device is audible. Every other one mirrors silently.
-                VStack(spacing: 10) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(model.pickableDevices) { device in
-                                chip(device, selected: audible == device.id) { model.send("device", text: device.id) }
-                            }
-                        }
-                        .padding(4)
-                    }
-                    .glass(24)
-
-                    if linked, audible == "mac" {
-                        HStack(spacing: 10) {
-                            Image(systemName: "speaker.fill")
-                            Slider(value: Binding(get: { state.volume }, set: { model.send("volume", value: $0) }))
-                                .tint(Theme.accent)
-                            Image(systemName: "speaker.wave.3.fill")
-                        }
-                        .font(.footnote).foregroundStyle(Theme.dim)
-                    }
-                    // How loud it is at your ears, when the sound is on this phone, and where it plays: AirPlay
-                    // speakers, headphones, the TV (4.2).
-                    if audible == model.deviceID || !linked {
-                        HStack(spacing: 14) {
-                            HearingBadge(app: 1)
-                            RoutePicker().frame(width: 36, height: 36).accessibilityLabel("AirPlay and headphones")
-                        }
-                    }
-                    Text(hint(audible: audible, track: track))
-                        .font(.caption2).foregroundStyle(Theme.dim).multilineTextAlignment(.center)
-                }
+                speakers
                 Spacer(minLength: 8)
             }
             .frame(maxWidth: 520)
             .padding(.horizontal, 26)
-        }
-        .sheet(isPresented: $showQueue) {
-            PhoneQueueView().presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
         }
     }
 

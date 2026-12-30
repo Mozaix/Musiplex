@@ -568,11 +568,14 @@ struct PosterHero: View {
     let playing: Bool
     let toggle: () -> Void, next: () -> Void
     var size: CGFloat = 84
+    /// The song was clicked: over the whole screen (4.4).
+    var open: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: size * 0.22) {
             Text(title).font(.system(size: size, weight: .black)).tracking(-size * 0.045).lineSpacing(-size * 0.16)
                 .lineLimit(3).minimumScaleFactor(0.4).fixedSize(horizontal: false, vertical: true)
+                .contentShape(Rectangle()).onTapGesture(perform: open)
             HStack(spacing: 14) {
                 Button(action: toggle) {
                     Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.ink)
@@ -587,7 +590,7 @@ struct PosterHero: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .bottomTrailing) {
-            if artID != nil { ArtworkView(id: artID, radius: 400).frame(width: size * 1.5, height: size * 1.5) }
+            if artID != nil { ArtworkView(id: artID, radius: 400).frame(width: size * 1.5, height: size * 1.5).onTapGesture(perform: open) }
         }
     }
 }

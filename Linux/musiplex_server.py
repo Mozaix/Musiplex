@@ -821,6 +821,22 @@ class Session:
         self.unshuffled = None
         self.timer: asyncio.TimerHandle | None = None
         self.recent: list[str] = []
+        self.heard: list[str] = []        # songs before this queue, for Back at its start (4.4)
+
+    def saved(self) -> dict:
+        """What's playing, to carry on with after a restart (4.4)."""
+        s = self.state
+        start = max(0, s["index"] - 50)
+        return {"queue": s["queue"][start:start + 500], "index": s["index"] - start, "position": self.position()}
+
+    def restore(self, was: dict):
+        q, i = was.get("queue") or [], was.get("index") or 0
+        if self.state["queue"] or not (0 <= i < len(q)) or q[i] not in self.lib.by_id:
+            return
+        before = [t for t in q[:i] if t in self.lib.by_id]
+        self.state["queue"] = before + [t for t in q[i:] if t in self.lib.by_id]
+        self.state["index"] = len(before)
+        self._seek(float(was.get("position") or 0))
 
     def position(self) -> float:
         return self.anchor_pos + ((now() - self.anchor_at) * (self.state.get("rate") or 1) if self.state["isPlaying"] else 0)
@@ -842,6 +858,9 @@ class Session:
         s = self.state
         action = c.get("action")
         pos = self.position()
+        was = self.current()
+        if action in ("toggle", "resume") and was is None:
+            action = "surprise"           # nothing to carry on with: play something rather than nothing (4.4)
         self._seek(pos)
         s["fade"] = 0.0
         seek = None
@@ -888,8 +907,17 @@ class Session:
             seek = 0
             self._smart_and_autoplay()
         elif action == "prev":
-            if pos < 3 and s["index"] > 0:
-                s["index"] -= 1
+            if pos < 3:
+                if s["index"] > 0:
+                    s["index"] -= 1
+                    if self.heard and self.heard[-1] == self.current():
+                        self.heard.pop()
+                else:
+                    while self.heard:
+                        before = self.heard.pop()
+                        if before != was and before in self.lib.by_id:
+                            s["queue"] = [before] + s["queue"]
+                            break
             seek = 0
         elif action == "seek":
             seek = max(0.0, c.get("value") or 0)
@@ -957,6 +985,8 @@ class Session:
             return
         if seek is not None:
             self._seek(seek)
+        if was and action != "prev" and self.current() != was:
+            self.heard = (self.heard + [was])[-50:]
         self._keep_surprise_going()
         self._schedule()
         self.on_change()
@@ -1147,6 +1177,7 @@ class Server:
         self.stats = Stats()
         self.lastfm = lastfm.LastFM(CONFIG / "lastfm.json")
         self.session = Session(self.library, self.state_changed, self.stats)
+        self.saved_spot = None
         self.session.on_heard = lambda t, seconds: None if self.mac_plays() else self.lastfm.heard(t, seconds)
         self.ui_hook = None          # set by the Windows app: shows its windows (main, mini)
         self.guess_cache: tuple[str, list[str]] | None = None
@@ -2761,6 +2792,11 @@ class Server:
             playing = self.session.state["isPlaying"] and bool(self.phones())
             if playing:
                 self.broadcast({"type": "tick", "position": self.session.position(), "isPlaying": True})
+            s = self.session.state
+            spot = (self.session.current(), s["index"], len(s["queue"]), s["isPlaying"])
+            if s["queue"] and (spot != self.saved_spot or playing and n % 20 == 0):
+                self.saved_spot = spot
+                Library._save(CONFIG / "playing.json", self.session.saved())
             if n % 20 == 0:
                 self.stats.save()
                 if self.lastfm.pending:
@@ -2866,6 +2902,7 @@ class Server:
             await web.TCPSite(runner, "127.0.0.1" if self.cloud else "0.0.0.0", port).start()
             runners.append(runner)
         await asyncio.get_running_loop().run_in_executor(None, self.library.scan)
+        self.session.restore(Library._load(CONFIG / "playing.json", {}))       # what was playing before a restart (4.4)
         zc = await self.advertise()
         print(f"Musiplex server '{self.name}' running", flush=True)
         print(f"  songs: {len(self.library.tracks)}  ·  PIN: {self.pin}", flush=True)

@@ -187,6 +187,41 @@ final class PlayerCore {
     }
 }
 
+/// The songs you heard, for Back at the start of the queue (4.4): a new playlist, a song picked by itself or
+/// shuffle starts a new queue, and Back should still go to the song before.
+struct Heard {
+    private var songs: [String] = []
+    private var last: String?
+
+    /// The song that's on now.
+    mutating func saw(_ id: String?) {
+        guard let id, id != last else { return }
+        if songs.last == id { songs.removeLast() }                  // went back to it
+        else if let last { songs = (songs + [last]).suffix(50) }
+        last = id
+    }
+
+    /// Went back to `id`: it isn't behind you any more, and neither is the song you left.
+    mutating func wentBack(to id: String?) {
+        if songs.last == id { songs.removeLast() }
+        last = id
+    }
+
+    /// The song before this one, when the queue has none before it.
+    mutating func before(_ current: String?) -> String? {
+        while let id = songs.popLast() { if id != current { return id } }
+        return nil
+    }
+
+    /// Back, for a session that runs on a server: at the start of its queue it only knows how to start the
+    /// song again, so the song before goes in front. Nil: the server's own "prev" is right.
+    mutating func back(_ s: SessionState, position: Double) -> Command? {
+        guard position < 3, s.index == 0, let id = before(s.currentID) else { return nil }
+        last = id
+        return Command(action: "play", ids: [id] + s.queue, index: 0, text: s.radio)
+    }
+}
+
 /// Runs a playback session. In authoritative mode (the Mac, or the phone when
 /// offline) it applies commands and owns the timeline. In follower mode (the
 /// phone while connected) it mirrors the state it is sent.
@@ -194,6 +229,7 @@ final class PlayerCore {
 final class SessionController {
     var state = SessionState()
     var isFollower = false
+    @ObservationIgnored var heard = Heard()
     let device: String
 
     @ObservationIgnored let core = PlayerCore()
@@ -311,7 +347,14 @@ final class SessionController {
         case "crossfade":
             state.crossfade = min(max(c.value ?? 0, 0), 12)
         case "prev":
-            if core.position < 3, state.index > 0 { state.index -= 1 }
+            if core.position < 3 {
+                if state.index > 0 {
+                    state.index -= 1
+                } else if let id = heard.before(state.currentID) {
+                    state.queue.insert(id, at: 0)
+                }
+                heard.wentBack(to: state.currentID)
+            }
             seek = 0
         case "seek":
             seek = max(0, c.value ?? 0)
@@ -364,7 +407,21 @@ final class SessionController {
         default:
             return
         }
+        heard.saw(state.currentID)
         apply(seek: seek)
+        onChange?(snapshot)
+        onApplied?()
+    }
+
+    /// Opening again: the songs from last time, paused where they were (4.4). Before, Play did nothing until
+    /// you picked a song.
+    func restore(queue: [String], index: Int, position: Double) {
+        guard !isFollower, state.queue.isEmpty, queue.indices.contains(index) else { return }
+        state.queue = queue
+        state.index = index
+        state.isPlaying = false
+        heard.saw(state.currentID)
+        apply(seek: position)
         onChange?(snapshot)
         onApplied?()
     }
@@ -407,6 +464,7 @@ final class SessionController {
     func follow(_ s: SessionState) {
         isFollower = true
         if state != s { state = s }
+        heard.saw(s.currentID)
         sync(position: s.position)
     }
 

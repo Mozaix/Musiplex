@@ -250,7 +250,7 @@ private struct QuickActions: View {
     }
 }
 
-@MainActor private func openMain() {
+@MainActor func openMain() {
     NSApp.activate(ignoringOtherApps: true)
     (NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }
         ?? NSApp.windows.first { $0.canBecomeMain })?.makeKeyAndOrderFront(nil)

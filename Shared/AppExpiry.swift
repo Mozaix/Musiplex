@@ -3,11 +3,19 @@ import Foundation
 /// When an app you built yourself stops opening: 7 days after its certificate profile was made, with a free
 /// Apple account (4.2). A profile is a signed envelope around a plain list, which is all that's read here.
 enum AppExpiry {
-    static func read(_ file: URL) -> (app: String, free: Bool, ends: Date)? {
+    private static func list(_ file: URL) -> [String: Any]? {
         guard let data = try? Data(contentsOf: file), let from = data.range(of: Data("<?xml".utf8)),
               let to = data.range(of: Data("</plist>".utf8), in: from.lowerBound..<data.endIndex),
-              let p = try? PropertyListSerialization.propertyList(from: data[from.lowerBound..<to.upperBound], format: nil) as? [String: Any],
-              let ends = p["ExpirationDate"] as? Date,
+              let p = try? PropertyListSerialization.propertyList(from: data[from.lowerBound..<to.upperBound], format: nil) as? [String: Any]
+        else { return nil }
+        return p
+    }
+
+    /// The devices it's for (nil: it doesn't say, so any).
+    static func devices(_ file: URL) -> [String]? { list(file)?["ProvisionedDevices"] as? [String] }
+
+    static func read(_ file: URL) -> (app: String, free: Bool, ends: Date)? {
+        guard let p = list(file), let ends = p["ExpirationDate"] as? Date,
               let id = (p["Entitlements"] as? [String: Any])?["application-identifier"] as? String else { return nil }
         return (id.split(separator: ".", maxSplits: 1).last.map(String.init) ?? id, p["LocalProvision"] as? Bool ?? false, ends)
     }

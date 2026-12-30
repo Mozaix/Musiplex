@@ -214,6 +214,7 @@ struct NotchMusic: View {
                     HStack(alignment: .top, spacing: 18) {
                         VStack(spacing: 8) {
                             ShownCover(size: 112, radius: 10)
+                                .onTapGesture { model.openPlayer(); openMain() }
                                 .shadow(color: .black.opacity(0.6), radius: 10, y: 5)
                             ScrubBar(duration: track.duration, position: { model.shownPosition },
                                      onSeek: { model.send("seek", value: $0) }, showTimes: false, playing: state.isPlaying)
@@ -234,6 +235,7 @@ struct NotchMusic: View {
                 } else {
                     HStack(spacing: 18) {
                         ShownCover(size: 128, radius: 12)
+                            .onTapGesture { model.openPlayer(); openMain() }
                             .shadow(color: .black.opacity(0.6), radius: 12, y: 6)
                         VStack(alignment: .leading, spacing: 8) {
                             VStack(alignment: .leading, spacing: 2) {

@@ -146,7 +146,45 @@ final class OnlineLive {
             s.isPlaying.toggle()
             state = s
         }
-        transmit(Message(type: "command", command: Command(action: action, value: value, text: text)))
+        // The sound here too, right away: it used to wait for the server's answer (4.4).
+        if ["toggle", "pause", "resume"].contains(action), let s = state, isAudibleHere, mirror == nil {
+            player.tick(position: player.core.position, isPlaying: action == "toggle" ? s.isPlaying : action == "resume")
+        }
+        var command = Command(action: action, value: value, text: text)
+        if action == "prev", let s = state, let back = heard.back(s, position: livePosition) { command = back }
+        transmit(Message(type: "command", command: command))
+        expectAnswer()
+    }
+    @ObservationIgnored private var heard = Heard()
+    @ObservationIgnored private var heardFrom = Date()              // the server's last word
+    @ObservationIgnored private var checking: Task<Void, Never>?
+
+    /// A button was pressed: if the server says nothing, the link may have died without telling (the Wi‑Fi changed,
+    /// the server went to sleep). Then it starts over, instead of taking presses that go nowhere (4.4).
+    private func expectAnswer() {
+        guard checking == nil, let task else { return }
+        let asked = Date()
+        checking = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.5))
+            defer { self?.checking = nil }
+            guard let self, !Task.isCancelled, self.heardFrom < asked, self.task === task else { return }
+            if await !Self.answers(task) { task.cancel(with: .goingAway, reason: nil) }
+        }
+    }
+
+    /// Whether the other end still answers, within three seconds.
+    private static func answers(_ task: URLSessionWebSocketTask) async -> Bool {
+        await withCheckedContinuation { done in
+            let once = Once()
+            task.sendPing { error in if once.first() { done.resume(returning: error == nil) } }
+            Task { try? await Task.sleep(for: .seconds(3)); if once.first() { done.resume(returning: false) } }
+        }
+    }
+
+    private final class Once: @unchecked Sendable {
+        private let lock = NSLock()
+        private var used = false
+        func first() -> Bool { lock.withLock { defer { used = true }; return !used } }
     }
 
     /// The session's volume (shows at once; sent at most every 0.15 s while dragging).
@@ -199,13 +237,18 @@ final class OnlineLive {
             macSent = Date()
             attached = false
             player.follow(SessionState(activeDevice: ""))           // the Mac's own player plays it, not this one
-            var ids = [online]                                       // and what comes next, so Next on the phone follows the Mac
+            var ids: [String] = []                                   // what came before, so Back works on the phone (4.4)…
+            for past in queue[..<index].suffix(50) {
+                if let n = describe(past), let o = byName[Self.key(n.title, n.artist)] { ids.append(o) }
+            }
+            let at = ids.count
+            ids.append(online)                                       // …and what comes next, so Next follows the Mac
             for next in queue[(index + 1)...].prefix(50) {
                 if let n = describe(next), let o = byName[Self.key(n.title, n.artist)] { ids.append(o) }
             }
             send("device", text: deviceID)                           // first, so your phone goes quiet before the song changes
             send("volume", value: now.volume)
-            transmit(Message(type: "command", command: Command(action: "play", ids: ids, index: 0)))
+            transmit(Message(type: "command", command: Command(action: "play", ids: ids, index: at)))
             if now.position > 2 { send("seek", value: now.position) }
             if !now.playing { send("pause") }
             return
@@ -275,7 +318,7 @@ final class OnlineLive {
             var wait: Double = 3
             while !Task.isCancelled {
                 guard let self else { return }
-                if await self.runOnce() { wait = 3 } else { wait = min(wait * 2, 60) }
+                if await self.runOnce() { wait = 3 } else { wait = min(wait * 2, 20) }
                 self.clear()
                 if self.split { return }
                 try? await Task.sleep(for: .seconds(wait))
@@ -330,8 +373,22 @@ final class OnlineLive {
         // A panel first (older servers: never the speaker), then standby (newer: listed under Play on).
         transmit(Message(type: "hello", token: token, name: Host.current().localizedName ?? "Mac", deviceID: deviceID, kind: "panel"))
         var welcomed = false
+        heardFrom = Date()
+        // A quiet link is asked now and then whether it's still there; a dead one never says so by itself.
+        let alive = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(20))
+                guard let self, !Task.isCancelled else { return }
+                if Date().timeIntervalSince(self.heardFrom) > 18, await !Self.answers(task) {
+                    task.cancel(with: .goingAway, reason: nil)
+                    return
+                }
+            }
+        }
+        defer { alive.cancel() }
         while !Task.isCancelled {
             guard let incoming = try? await task.receive() else { break }
+            heardFrom = Date()
             let raw: Data
             switch incoming {
             case .string(let s): raw = Data(s.utf8)
@@ -383,6 +440,7 @@ final class OnlineLive {
     }
 
     private func take(_ s: SessionState) {
+        heard.saw(s.currentID)
         if let m = mirror, followMirror(m, s) { shareJam(); return }
         if mirror == nil, adopt(s) { shareJam(); return }
         let wasHere = isAudibleHere

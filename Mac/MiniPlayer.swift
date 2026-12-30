@@ -19,6 +19,7 @@ struct MiniPlayerView: View {
                     else { RecordView(id: track?.id, playing: state.isPlaying) }
                 }
                 .frame(width: 236, height: 236)
+                .onTapGesture { model.openPlayer(); model.showFullWindow(openWindow) }
                     .shadow(color: .black.opacity(0.5), radius: 18, y: 8)
                     .padding(.top, 30)
 

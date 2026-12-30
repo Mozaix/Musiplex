@@ -234,11 +234,19 @@ class Api:
         size = NOTCH_OPEN if open_ else NOTCH_IDLE if idle_hidden else NOTCH_SMALL
         notch_shape.go(size)
 
-    def show_main(self):
+    def show_main(self, player: bool = False):
+        """The big window; `player`: with the current song over it (4.4)."""
         w = windows.get("main")
         if w:
             w.show()
             w.restore()
+            if player:
+                w.evaluate_js("window.expand && expand(true)")
+
+    def fullscreen(self):
+        w = windows.get("main")
+        if w:
+            w.toggle_fullscreen()
 
     def set_logo(self, name: str, picture: str):
         """The logo you picked, as the page draws it (a PNG): on the windows, the taskbar, the tray and

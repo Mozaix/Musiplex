@@ -17,6 +17,10 @@ struct RootView: View {
         }
         .foregroundStyle(Theme.text)
         .background(GlowView(id: model.onlineHere ? model.online.live.localArtID : model.session.state.currentID))
+        .overlay {
+            if model.showPlayer, model.shownTrack != nil { FullPlayer().transition(.move(edge: .bottom)) }
+        }
+        .animation(.spring(response: 0.42, dampingFraction: 0.88), value: model.showPlayer)
         .ignoresSafeArea()
         .dropDestination(for: URL.self) { urls, _ in
             model.library.add(urls)
@@ -653,7 +657,7 @@ struct HomeView: View {
                 let track = model.shownTrack
                 PosterHero(title: track?.title ?? greeting, line: track?.artist ?? "Pick a song to start",
                            artID: model.onlineHere ? model.online.live.localArtID : track?.id, playing: model.shownState.isPlaying,
-                           toggle: { model.send("toggle") }, next: { model.send("next") })
+                           toggle: { model.send("toggle") }, next: { model.send("next") }, open: { model.openPlayer() })
                     .padding(.top, 6)
             }
             HStack {
@@ -1188,6 +1192,7 @@ struct QueuePanel: View {
                     if let track = model.currentTrack {
                         VStack(spacing: 3) {
                             RecordView(id: track.id, playing: state.isPlaying).frame(width: 196, height: 196)
+                                .onTapGesture { model.openPlayer() }.help("Full screen")
                                 .shadow(color: .black.opacity(0.4), radius: 14, y: 8).padding(.bottom, 12)
                             Text(track.title).font(.headline).lineLimit(1)
                             Text(track.artist).font(.callout).foregroundStyle(Theme.dim).lineLimit(1)

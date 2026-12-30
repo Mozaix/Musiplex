@@ -19,6 +19,9 @@ final class AppModel {
     var route: Route = .home
     var search = ""
     var showQueue = false
+    /// The song over the whole window (4.4).
+    var showPlayer = false
+    func openPlayer() { if shownTrack != nil { showPlayer = true } }
     /// The feature tour: shown once per release, and from Help → Musiplex Walkthrough.
     var showWalkthrough = Walkthrough.isDue || Looks.shared.isDue
     /// The Android or Linux server guide, when it's open.
@@ -121,6 +124,7 @@ final class AppModel {
             if let a = session.state.autoplay { UserDefaults.standard.set(a, forKey: "autoplay") }
             self?.publishJam()
             self?.lastfm.observe(library.track(session.state.currentID), playing: session.state.isPlaying)
+            self?.rememberPlaying()
             self?.mirrorOnline()                       // your phone shows the same song (one sound at a time)
         }
         server.http.onJamCommand = { c in session.perform(c) }
@@ -236,6 +240,7 @@ final class AppModel {
             self.online.live.onAudible = { [weak self] in
                 if self?.session.state.isPlaying == true { self?.session.perform(Command(action: "pause")) }
             }
+            self.restorePlaying()
             self.online.start()
             // Workload: this Mac keeps tasks (and checks Toddle) when it's the hub; Workload on
             // this Mac asks /local/workload where to sync. Refreshed as the link changes.
@@ -249,9 +254,15 @@ final class AppModel {
         }
         // Re-guess at the top of each hour (one cheap timer, ±1 min tolerance).
         guessTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshGuess(); self?.keepPhoneApp() }
+            MainActor.assumeIsolated {
+                self?.refreshGuess(); self?.keepPhoneApp()
+                if self?.session.state.isPlaying == true { self?.rememberPlaying() }
+            }
         }
         guessTimer?.tolerance = 60
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.rememberPlaying() }
+        }
         library.onPlaylistsEdited = { [weak self] ids in self?.queueAutoPush(ids) }
         notch = NotchController(model: self)
         if let report = UserDefaults.standard.string(forKey: "browserTest") {
@@ -523,6 +534,10 @@ final class AppModel {
 
     /// Song and artist radio ("song:<id>" or "artist:<name>"), from any device.
     private func custom(_ c: Command) -> Bool {
+        if ["toggle", "resume"].contains(c.action), session.state.currentID == nil, !library.tracks.isEmpty {
+            startSurprise()                              // nothing to carry on with: something rather than nothing (4.4)
+            return true
+        }
         guard c.action == "radio", let text = c.text else { return false }
         let ids = text.hasPrefix("artist:")
             ? recommender.artistRadio(String(text.dropFirst(7)), tracks: library.tracks)
@@ -545,6 +560,27 @@ final class AppModel {
     }
 
     /// The Mac's own song, for your online session (3.3.9).
+    // MARK: What was playing, for the next time Musiplex opens (4.4)
+
+    @ObservationIgnored private var restored = false
+
+    private func rememberPlaying() {
+        guard restored, let id = session.state.currentID else { return }
+        let s = session.state, d = UserDefaults.standard
+        let from = max(0, s.index - 50)
+        d.set(["queue": Array(s.queue[from...].prefix(500)), "index": s.index - from, "id": id, "position": session.core.position],
+              forKey: "lastPlaying")
+    }
+
+    private func restorePlaying() {
+        defer { restored = true }
+        guard let last = UserDefaults.standard.dictionary(forKey: "lastPlaying"), let id = last["id"] as? String,
+              let was = last["queue"] as? [String], let i = last["index"] as? Int, was.indices.contains(i), library.track(id) != nil else { return }
+        let before = was[..<i].filter { library.track($0) != nil }           // songs may be gone since
+        session.restore(queue: before + was[i...].filter { library.track($0) != nil }, index: before.count,
+                        position: last["position"] as? Double ?? 0)
+    }
+
     private func mirrorOnline() {
         let library = self.library
         online.live.localChanged(queue: session.state.queue, index: session.state.index) { id in

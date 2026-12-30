@@ -165,6 +165,18 @@ background:var(--thin);backdrop-filter:blur(24px) saturate(1.4);-webkit-backdrop
 #flyr{display:none;flex:1;min-height:0;gap:16px;margin-top:6px}#full.lyr-on #flyr{display:flex}#full.lyr-on #bigdisc,#full.lyr-on .mainscrub{display:none}
 #flyr .side{width:136px;flex:none}#flyr .disc{width:136px;height:136px}#flyr .lyr{flex:1;min-width:0;font-size:19px}
 #lyrbtn.on{color:var(--accent)}
+#full .fbar{display:none}#bar .now,.hero .np-title,.hero .np-art,#drawer .deck .disc,#minip .disc,.mus .np-art{cursor:pointer}
+@media (min-width:700px) and (min-height:560px){
+#full .in{max-width:640px}#full .in::before,#full .in::after{content:"";flex:1 0 0}#full .grab{position:absolute;left:0;top:0}
+#full .fbar{display:flex;gap:6px;position:fixed;right:18px;top:12px;z-index:2}#full .fbar .ib{width:40px;height:40px;font-size:19px;color:var(--text)}
+#full #bigdisc{max-width:min(560px,50vh)}#ftitle{font-size:28px}#fartist{font-size:18px}
+#full.lyr-on .in{max-width:none;padding-left:48px;padding-right:48px}#full.lyr-on .in::before,#full.lyr-on .in::after{display:none}
+#full.lyr-on #flyr{gap:36px;margin-top:60px}#flyr .side{width:26vw}#flyr .disc{width:26vw;height:26vw}#flyr .side .scrub{display:none}#full.lyr-on .mainscrub{display:block}#full.lyr-on .times.mainscrub{display:flex}
+#flyr .lyr{font-size:clamp(25px,4.2vw,38px)}}
+@media (min-width:820px) and (min-height:560px) and (orientation:landscape){
+#full.lyr-on .in{padding-left:max(5vw,calc(23vw - 230px));padding-right:calc(59vw)}#full.lyr-on .in::before,#full.lyr-on .in::after{display:block}
+#full.lyr-on #flyr{display:contents}#flyr .side{width:100%;flex:none}#flyr .disc{width:min(100%,calc(100vh - 400px));height:auto;aspect-ratio:1;margin:0 auto}
+#full.lyr-on .grab{width:100vw}#flyr .lyr{position:fixed;left:46vw;right:5vw;top:64px;bottom:24px;padding:26vh 0;font-size:clamp(25px,2.8vw,46px)}}
 .np{display:flex;align-items:center;gap:12px;margin-top:24px}.np .t{flex:1;min-width:0}.np .t div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #ftitle{font-size:22px;font-weight:700}#fartist{color:var(--dim)}
 .np>button:not(.t){font-size:24px;width:36px;height:36px;display:grid;place-items:center}
@@ -797,6 +809,9 @@ function offlinePick(avoid) {
 }
 
 // ======================================================================= offline playback (downloads, no server)
+// Songs before this queue, for Back at its start (4.4).
+let heard = [], heardLast = "";
+function sawSong(id) { if (!id || id === heardLast) return; if (heard[heard.length - 1] === id) heard.pop(); else if (heardLast) heard = [...heard, heardLast].slice(-50); heardLast = id; }
 const offline = {
   active: false,
   perform(c) {
@@ -818,7 +833,7 @@ const offline = {
         if (s.index < s.queue.length - 1) s.index++; else if (s.repeatMode === "all") s.index = 0; else s.isPlaying = false;
         if (c.action === "auto") { s.fade = s.crossfade || 0; if (s.sleepAt === -1) { s.sleepAt = null; s.isPlaying = false; } }
         restart = true; break;
-      case "prev": if (now() < 3 && s.index > 0) s.index--; restart = true; break;
+      case "prev": if (now() < 3) { if (s.index > 0) s.index--; else { let b; while ((b = heard.pop()) && (b === s.queue[0] || !downloads[b])); if (b) { s.queue.unshift(b); heardLast = b; } } } restart = true; break;
       case "seek": s.position = c.value || 0; P().currentTime = s.position; break;
       case "jump": s.index = c.index; s.isPlaying = true; restart = true; break;
       case "shuffle": if (s.shuffle && !s.smart) s.smart = true; else { s.smart = null; s.shuffle = !s.shuffle; } break;
@@ -880,7 +895,7 @@ let lastCur = null, lastPos = 0;
 function setState(s) {
   const prev = cur();
   if (prev && prev !== (s.queue || [])[s.index]) noteListen(prev, lastPos);
-  state = s; stateAt = Date.now();
+  state = s; stateAt = Date.now(); sawSong(cur());
   drawPlayer(); syncAudio();
   document.querySelectorAll(".row[data-id]").forEach(r => { r.classList.toggle("cur", r.dataset.id === cur()); r.classList.toggle("playing", r.dataset.id === cur() && !!state.isPlaying); });
   drawQueue();
@@ -1161,7 +1176,7 @@ function fxMeters() {
 // ---- live lyrics, line by line, from LRCLIB (lrclib.net): free, no account. Only the song's
 // title, artist, album and length are sent, and only on Wi-Fi or a cable (never mobile data).
 // Found lyrics are kept on this device. Same as Shared/Lyrics.swift. Shown in the notch on
-// computers (Settings › Show lyrics in the notch) and in the full player on phones (mic button).
+// computers (Settings › Show lyrics in the notch) and in the full player (mic button).
 const lyr = { id: null, status: "idle", lines: [], timed: false, instrumental: false, mem: new Map(), job: 0 };
 function onWiFi() {
   if (bridge && bridge.onWifi) { try { return !!bridge.onWifi(); } catch {} }
@@ -1217,7 +1232,7 @@ function lyricsFor(t) {
     .catch(() => { if (job === lyr.job) { lyr.status = "none"; drawLyrics(); } });
   return true;
 }
-// Phones: the full player puts the cover on the left and the lyrics beside it (mic button).
+// The full player puts the cover on the left and the lyrics beside it (mic button).
 function drawLyrics() {
   const full = $("full");
   if (full) {
@@ -1247,7 +1262,7 @@ function lyricsTick() {
     if (box.dataset.i === String(i)) return;
     box.dataset.i = i;
     box.querySelectorAll("p").forEach((p, k) => { p.classList.toggle("on", k === i); p.classList.toggle("past", k < i); });
-    const p = box.children[Math.max(0, i)]; if (p) box.scrollTop = p.offsetTop - box.offsetTop - box.clientHeight * 0.35;
+    const p = box.children[Math.max(0, i)]; if (p) box.scrollTop = p.offsetTop - (p.offsetParent === box ? 0 : box.offsetTop) - box.clientHeight * 0.35;
   });
 }
 
@@ -1623,7 +1638,7 @@ function showMenu(items, title, x, y) {
 }
 function hidePop() { $("pop").classList.add("hidden"); }
 addEventListener("click", e => { if (!e.target.closest("#pop")) hidePop(); });
-addEventListener("keydown", e => { if (e.key === "Escape") { hidePop(); closeSheet(); } });
+addEventListener("keydown", e => { if (e.key === "Escape") { const top = !$("pop").classList.contains("hidden") || $("sheet").classList.contains("open"); hidePop(); closeSheet(); if (!top && fullOpen()) expand(false); } });
 let sheetName = "";
 function sheet(name, html) {
   sheetName = name;
@@ -1968,7 +1983,7 @@ function viewHome(c) {
   if (look === "poster" && cur() && byId[cur()]) {
     const hero = h(`<div class="hero"><div><h1 class="np-title"></h1><div class="hc"><button class="np-toggle" aria-label="Play or pause"></button><button class="np-next" aria-label="Next song">${icon("next")}</button><span class="np-artist"></span></div></div><div class="art np-art"></div></div>`), t = byId[cur()];
     hero.querySelector(".np-title").textContent = t.title; hero.querySelector(".np-artist").textContent = t.artist; hero.querySelector(".np-toggle").innerHTML = icon(state && state.isPlaying ? "pause" : "play"); setArt(hero.querySelector(".np-art"), cur());
-    wireControls(hero); c.appendChild(hero);
+    wireControls(hero); c.appendChild(hero); hero.querySelectorAll(".np-title,.np-art").forEach(e => e.onclick = () => expand(true));
   }
   top.querySelector("button").onclick = editHome; c.appendChild(top);
   const recent = (catalog.tracks || []).slice().sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
@@ -2996,7 +3011,7 @@ function drawQueue() {
   if (MODE === "mini") drawMiniQueue();
 }
 function openQueue() {
-  if (wide()) { $("drawer").classList.toggle("open"); drawQueue(); return; }
+  if (wide() && !fullOpen()) { $("drawer").classList.toggle("open"); drawQueue(); return; }
   const box = sheet("queue", `<h3>Up Next <button class="x" data-close>Close</button></h3><div id="ql"></div>`); queueRows(box.querySelector("#ql"));
 }
 
@@ -3019,20 +3034,7 @@ function buildPhone() {
     <div class="sec">ONLINE</div><button class="nav" id="monl">${icon("link")}Musiplex Online</button>${serverLinksOn() ? `<button class="nav" data-srv>${icon("server")}Your Own Server</button>` : ""}
     <div class="gap"></div><button class="nav" id="mtour">${icon("sparkles")}Walkthrough</button></nav>
   <div id="mini" class="hidden"><div class="disc"><div class="art np-art" id="miniart"></div></div><div class="t"><div class="n np-title"></div><div class="w">${icon("speaker")}<span class="np-where"></span></div></div><button class="np-toggle"></button><button class="np-next" style="font-size:20px">${icon("next")}</button></div>
-  <div id="full"><div class="tint"></div><div class="in">
-    <button class="grab" id="grab" aria-label="Close player"><i></i></button>
-    <div class="disc" id="bigdisc"><div class="art np-art" id="bigart"></div></div>
-    <div id="flyr"><div class="side"><div class="disc"><div class="art np-art" id="flyrart"></div></div><div class="scrub" style="margin-top:12px"><div class="track"><i class="np-fill"></i></div></div></div><div class="lyr" id="flyrics"></div></div>
-    <div class="np"><button class="t" id="openqueue" style="text-align:left"><div id="ftitle" class="np-title">—</div><div id="fartist" class="np-artist"></div><span class="qbadge np-quality"></span><span class="pinfo np-pinfo"></span></button><button id="morebtn" aria-label="More">${icon("more")}</button><button id="lyrbtn" aria-label="Lyrics">${icon("mic")}</button><button id="queuebtn">${icon("list")}</button><button id="dlbtn"></button></div>
-    <div class="scrub mainscrub" style="margin-top:18px"><div class="track"><i class="np-fill"></i></div></div>
-    <div class="times mainscrub"><span class="np-pos">0:00</span><span class="np-dur">0:00</span></div>
-    <div class="viz np-viz">${"<i></i>".repeat(24)}</div>
-    ${controlsHTML(true)}
-    <div class="chips" id="chips"></div>
-    <div class="vol hidden" id="fvol" style="margin-top:12px">${icon("speaker")}<input type="range" min="0" max="1" step="0.01" class="np-vol">${icon("speaker")}</div>
-    <div class="ear hidden" style="justify-content:center;margin-top:10px"></div>
-    <div class="hint" id="hint"></div>
-  </div></div>`;
+  ${fullHTML()}`;
   document.querySelectorAll("#menu [data-tab]").forEach(b => b.onclick = () => { menu(false); if (route.v !== b.dataset.tab) { query = $("search").value = ""; go({ v: b.dataset.tab }); } });
   $("menubtn").onclick = () => menu(true);
   $("monl").onclick = () => { menu(false); signInOnline(); };
@@ -3048,22 +3050,46 @@ function buildPhone() {
   $("status").onclick = () => openLink();
   $("gear").onclick = () => go({ v: "settings" }, true);
   $("mini").onclick = () => expand(true);
-  $("grab").onclick = () => expand(false);
+  wireFull();
+  wireControls($("root"));
+}
+// The song over everything (4.4): the phone's full player, and on a wide screen the cover and buttons on one
+// side with the lyrics in big type on the other. Click the song in the player bar to open it.
+function fullHTML() { return `
+  <div id="full"><div class="tint"></div><div class="in">
+    <button class="grab" id="grab" aria-label="Close player"><i></i></button>
+    <div class="fbar"><button class="ib" id="ffull" title="Fill the whole screen, or go back">${icon("expand")}</button><button class="ib" id="fclose" title="Close (Esc)" aria-label="Close player">${icon("x")}</button></div>
+    <div class="disc" id="bigdisc"><div class="art np-art" id="bigart"></div></div>
+    <div id="flyr"><div class="side"><div class="disc"><div class="art np-art" id="flyrart"></div></div><div class="scrub" style="margin-top:12px"><div class="track"><i class="np-fill"></i></div></div></div><div class="lyr" id="flyrics"></div></div>
+    <div class="np"><button class="t" id="openqueue" style="text-align:left"><div id="ftitle" class="np-title">—</div><div id="fartist" class="np-artist"></div><span class="qbadge np-quality"></span><span class="pinfo np-pinfo"></span></button><button id="fmore" aria-label="More">${icon("more")}</button><button id="lyrbtn" aria-label="Lyrics">${icon("mic")}</button><button id="queuebtn">${icon("list")}</button><button id="dlbtn"></button></div>
+    <div class="scrub mainscrub" style="margin-top:18px"><div class="track"><i class="np-fill"></i></div></div>
+    <div class="times mainscrub"><span class="np-pos">0:00</span><span class="np-dur">0:00</span></div>
+    <div class="viz np-viz">${"<i></i>".repeat(24)}</div>
+    ${controlsHTML(true)}
+    <div class="chips" id="chips"></div>
+    <div class="vol hidden" id="fvol" style="margin-top:12px">${icon("speaker")}<input type="range" min="0" max="1" step="0.01" class="np-vol">${icon("speaker")}</div>
+    <div class="ear hidden" style="justify-content:center;margin-top:10px"></div>
+    <div class="hint" id="hint"></div>
+  </div></div>`; }
+function wireFull() {
+  $("grab").onclick = $("fclose").onclick = () => expand(false);
+  $("ffull").classList.toggle("hidden", !(api && api.fullscreen) && !document.fullscreenEnabled);
+  $("ffull").onclick = () => { if (api && api.fullscreen) api.fullscreen(); else if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); };
   $("queuebtn").onclick = $("openqueue").onclick = openQueue;
   $("lyrbtn").onclick = () => { settings.lyrics = settings.lyrics === false; saveSettings(); drawLyrics(); if (settings.lyrics && lyr.status === "none") toast("No lyrics for this song."); };
-  $("morebtn").onclick = () => moreMenu();
-  wireControls($("root"));
+  $("fmore").onclick = e => moreMenu(e.clientX, e.clientY);
   const f = $("full"); let y0 = null, dy = 0;
   f.addEventListener("touchstart", e => { if (e.target.closest(".scrub,.chips,.vol")) { y0 = null; return; } y0 = e.touches[0].clientY; dy = 0; }, { passive: true });
   f.addEventListener("touchmove", e => { if (y0 === null) return; dy = Math.max(0, e.touches[0].clientY - y0); if (dy > 4) { f.style.transition = "none"; f.style.transform = `translateY(${dy}px)`; } }, { passive: true });
   f.addEventListener("touchend", () => { if (y0 === null) return; y0 = null; f.style.transition = ""; if (dy > 140) expand(false); else f.style.transform = ""; });
 }
+const fullOpen = () => !!$("full") && $("full").classList.contains("open");
 function expand(on) {
   const full = $("full"), big = $("bigart"); if (!full) return;
   if (on === full.classList.contains("open")) return;
   if (on) {
     if (!cur()) return;
-    const from = $("miniart").getBoundingClientRect();
+    const from = ($("miniart") || document.querySelector("#barnow .np-art")).getBoundingClientRect();
     full.classList.add("open"); drawPlayer();
     const art = full.classList.contains("lyr-on") ? $("flyrart") : big, to = art.getBoundingClientRect();
     if (to.width && from.width) {
@@ -3082,13 +3108,14 @@ function buildDesk() {
     <div style="position:relative;overflow:hidden;display:flex;flex-direction:column"><main id="main"><div id="content"></div></main>
       <aside id="drawer"><div class="deck"><div class="disc"><div class="art np-art"></div></div><b class="np-title"></b><span class="np-artist"></span></div><h3>Up Next</h3><div id="qlist"></div></aside></div>
     <footer id="bar">
-      <button class="now" id="barnow" title="Up next"><div class="disc"><div class="art np-art"></div></div><div><b class="np-title">Nothing playing</b><span class="np-artist"></span><span class="qbadge np-quality"></span><span class="pinfo np-pinfo"></span></div></button>
+      <button class="now" id="barnow" title="Full screen, with lyrics"><div class="disc"><div class="art np-art"></div></div><div><b class="np-title">Nothing playing</b><span class="np-artist"></span><span class="qbadge np-quality"></span><span class="pinfo np-pinfo"></span></div></button>
       <div class="mid">${controlsHTML(false)}<div class="sc"><span class="np-pos">0:00</span><div class="scrub"><div class="track"><i class="np-fill"></i></div></div><span class="np-dur">0:00</span></div></div>
       <div class="right"><button class="spk" title="Choose the speaker">${icon("hifi")}<span>This computer</span></button><div class="vol">${icon("speaker")}<input type="range" min="0" max="1" step="0.01" class="np-vol"></div>
         ${local ? `<button class="ib" id="cupbtn">${icon("cup")}</button>` : ""}<button class="ib" id="morebtn" title="Sleep timer, speed, song radio, Listen Together…">${icon("more")}</button><button class="ib" id="qbtn" title="Up next">${icon("list")}</button>${api ? `<button class="ib" id="minibtn" title="Mini player">${icon("mini")}</button>` : ""}</div>
     </footer>
-  </div>`;
-  $("barnow").onclick = openQueue; $("qbtn").onclick = openQueue;
+  </div>${fullHTML()}`;
+  wireFull();
+  $("barnow").onclick = () => expand(true); document.querySelector("#drawer .deck .disc").onclick = () => expand(true); $("qbtn").onclick = openQueue;
   $("morebtn").onclick = e => moreMenu(e.clientX, e.clientY);
   sidebarGrip();
   if ($("minibtn")) $("minibtn").onclick = () => api.toggle_mini();
@@ -3188,10 +3215,13 @@ function buildMini() {
     <div class="scrub" style="margin-top:8px"><div class="track"><i class="np-fill"></i></div></div><div class="times"><span class="np-pos">0:00</span><span class="np-dur">0:00</span></div>
     ${controlsHTML(false)}
     <div class="q hidden" id="mql"></div></div>`;
+  document.querySelector("#minip .disc").onclick = songInMain;
   $("mexp").onclick = () => api ? api.show_main() : window.open(location.pathname, "_blank");
   $("mq").onclick = () => { const q = $("mql"); q.classList.toggle("hidden"); $("mq").classList.toggle("on", !q.classList.contains("hidden")); const open = !q.classList.contains("hidden"); if (api) api.mini_queue(open); else window.resizeTo(outerWidth, open ? 520 : 206); drawMiniQueue(); };
   wireControls($("root"));
 }
+// The cover in the mini player or the notch: the big window opens with the song over it.
+function songInMain() { if (api) api.show_main(true); else window.open(location.pathname, "_blank"); }
 function drawMiniQueue() { const q = $("mql"); if (q && !q.classList.contains("hidden")) queueRows(q); }
 
 // ======================================================================= Calendar (Workload's school tasks)
@@ -3350,7 +3380,7 @@ function drawNotch() {
       else p.innerHTML = `<div class="mus"><div class="art np-art"></div><div style="flex:1;min-width:0"><div class="np-title" style="font-size:16px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div><div class="np-artist dim" style="font-size:13px"></div>
         <div class="scrub" style="padding:6px 0"><div class="track" style="height:4px"><i class="np-fill" style="background:var(--grad)"></i></div></div><div class="times"><span class="np-pos"></span><span class="np-dur"></span></div>
         <div style="display:flex;align-items:center;gap:10px">${controlsHTML(false).replace('class="ctl"', 'class="ctl" style="flex:1"')}<div class="nspk"><button class="spk">${icon("hifi")}<span></span></button><div style="display:flex;align-items:center;gap:6px"><div class="ear hidden"></div><input type="range" min="0" max="1" step="0.01" class="np-vol" title="Volume"></div></div></div></div></div>`;
-      wireControls(p);
+      wireControls(p); p.querySelector(".np-art").onclick = songInMain;
       ["np-title", "np-artist", "np-art", "np-toggle", "np-shuffle", "np-repeat", "spk"].forEach(() => {});
       const save = notchDrawnFor; notchDrawnFor = ""; drawPlayerParts(p); notchDrawnFor = save;
       drawLyrics();

@@ -1398,6 +1398,8 @@ final class PhoneModel {
     /// Sends a command to the Mac when linked; otherwise plays locally.
     func send(_ command: Command) {
         if isLinked {
+            var command = command
+            if command.action == "prev", let back = session.heard.back(session.state, position: session.livePosition) { command = back }
             transmit(Message(type: "command", command: command))
             // Don't wait for the round trip: pause/play this device right away.
             if session.isAudibleHere, session.state.currentID != nil {

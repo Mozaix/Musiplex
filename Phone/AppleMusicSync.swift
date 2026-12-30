@@ -14,7 +14,8 @@ import Observation
 ///   Songs that couldn't be added yet are retried on later syncs.
 ///
 /// Changes are worked out by comparing with the last sync, so edits never
-/// bounce back and forth. Apple doesn't let apps remove songs from Apple
+/// bounce back and forth. Songs that vanish because Apple Music itself went
+/// away (deleted, signed out) are never taken out of Musiplex. Apple doesn't let apps remove songs from Apple
 /// Music playlists, so removing a song in Musiplex leaves Apple Music as is.
 @MainActor @Observable
 final class AppleMusicSync {
@@ -107,6 +108,10 @@ final class AppleMusicSync {
         }
         let fingerprint = hasher.finalize()
         if fingerprint == lastFingerprint { return }
+        // No songs at all: Apple Music was deleted, signed out of or is still loading. That's not you
+        // emptying your playlists, so nothing is synced (and nothing forgotten) until it's back.
+        let librarySongs = MPMediaQuery.songs().items ?? []
+        guard !librarySongs.isEmpty else { return }
         running = true
         defer {
             running = false
@@ -125,7 +130,7 @@ final class AppleMusicSync {
 
         // Apple Music on this device.
         var libraryByKey: [String: MPMediaItem] = [:]
-        for item in MPMediaQuery.songs().items ?? [] where libraryByKey[key(item)] == nil {
+        for item in librarySongs where libraryByKey[key(item)] == nil {
             libraryByKey[key(item)] = item
         }
         let amLists = (MPMediaQuery.playlists().collections as? [MPMediaPlaylist] ?? []).filter(Self.isUserPlaylist)
@@ -137,7 +142,7 @@ final class AppleMusicSync {
         // Looser match for the same song tagged a bit differently on each side:
         // "Song (feat. X)" vs "Song", "A, B" vs "A & B".
         var libraryByLoose: [String: MPMediaItem] = [:]
-        for item in MPMediaQuery.songs().items ?? [] {
+        for item in librarySongs {
             let k = Self.looseKey(item.title ?? "", item.artist ?? "")
             if libraryByLoose[k] == nil { libraryByLoose[k] = item }
         }
@@ -156,7 +161,9 @@ final class AppleMusicSync {
                     removed.subtract(keysNow)
                     link.removed = Array(removed)
                     let add = keysNow.filter { !before.contains($0) }.compactMap { byKey[$0] }
-                    let remove = link.lastAM.filter { !now.contains($0) }.compactMap { byKey[$0] }
+                    let gone = link.lastAM.filter { !now.contains($0) }
+                    let remove = Self.removedByYou(gone, of: link.lastAM.count) { libraryByKey[$0] != nil }
+                        .compactMap { byKey[$0] }
                     let renamed = name != link.name ? name : nil
                     if !add.isEmpty || !remove.isEmpty || renamed != nil {
                         send(Message(type: "playlist", name: renamed, ids: add, text: link.mp,
@@ -245,6 +252,14 @@ final class AppleMusicSync {
         notInAppleMusic = missing
         lastSync = Date()
         if let data = try? JSONEncoder().encode(next) { try? data.write(to: fileURL, options: .atomic) }
+    }
+
+    /// Of the songs that left an Apple Music playlist, the ones you took out yourself. A song that left the
+    /// whole Apple Music library too (Apple Music deleted, subscription ended), or most of a playlist
+    /// vanishing at once, isn't you editing the playlist: those songs stay in Musiplex.
+    nonisolated static func removedByYou(_ gone: [String], of count: Int, inLibrary: (String) -> Bool) -> [String] {
+        guard gone.count <= max(5, count / 2) else { return [] }
+        return gone.filter(inLibrary)
     }
 
     static func looseKey(_ title: String, _ artist: String) -> String {

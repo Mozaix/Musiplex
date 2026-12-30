@@ -27,8 +27,8 @@ struct PlayerBar: View {
         }
         HStack(spacing: 16) {
             // Now playing
-            // Click the song to see the queue.
-            Button { withAnimation(.easeOut(duration: 0.2)) { model.showQueue.toggle() } } label: {
+            // Click the song and it fills the window, with its lyrics (4.4). The queue is the list button's.
+            Button { model.openPlayer() } label: {
                 HStack(spacing: 12) {
                     RecordView(id: track?.id, playing: state.isPlaying, small: true).frame(width: 62, height: 62)
                     VStack(alignment: .leading, spacing: 3) {
@@ -52,7 +52,7 @@ struct PlayerBar: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Show the queue")
+            .help("Full screen, with lyrics")
             .frame(maxWidth: .infinity, alignment: .leading)
 
             // Transport
@@ -251,13 +251,14 @@ struct OnlineLiveStrip: View {
 /// its buttons act on that music, the speaker button picks where it plays (this Mac or your phone),
 /// and Split disconnects this Mac from your other devices.
 struct OnlinePlayerBar: View {
+    @Environment(AppModel.self) private var model
     let live: OnlineLive
     @State private var showDevices = false
 
     var body: some View {
         if let now = live.nowPlaying {
             HStack(spacing: 16) {
-                HStack(spacing: 12) {
+                Button { model.openPlayer() } label: { HStack(spacing: 12) {
                     OnlineRecord(live: live, small: true).frame(width: 62, height: 62)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(now.song.title).font(.callout.weight(.semibold)).lineLimit(1)
@@ -265,7 +266,9 @@ struct OnlinePlayerBar: View {
                         Label("\(live.isPlaying ? "Playing" : "Paused") on \(now.device)", systemImage: "dot.radiowaves.left.and.right")
                             .font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.accent).lineLimit(1)
                     }
-                }
+                }.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .help("Full screen, with lyrics")
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 VStack(spacing: 4) {
