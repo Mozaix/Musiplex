@@ -1262,7 +1262,7 @@ function lyricsTick() {
   const now = (scrubbing ?? position()) + 0.2;
   let i = -1; for (let k = 0; k < lyr.lines.length && lyr.lines[k].time <= now; k++) i = k;
   document.querySelectorAll(".lyr").forEach(box => {
-    if (!box.offsetParent) { box.dataset.i = ""; return; }      // hidden: scroll again the moment it's shown
+    if (!box.getClientRects().length) { box.dataset.i = ""; return; }      // hidden: scroll again the moment it's shown
     if (box.dataset.i === String(i)) return;
     box.dataset.i = i;
     box.querySelectorAll("p").forEach((p, k) => { p.classList.toggle("on", k === i); p.classList.toggle("past", k < i); });
