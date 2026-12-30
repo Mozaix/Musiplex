@@ -12,7 +12,8 @@ import time
 import traceback
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent / "Linux")]
 import ctypes
 
 import musiplex_windows as mw
@@ -21,10 +22,14 @@ from PIL import ImageGrab
 
 OLD = "--old" in sys.argv
 SHOTS = Path(sys.argv[sys.argv.index("--shots") + 1]) if "--shots" in sys.argv else None
-mw.URL = "data:text/html,<body style='background:%23000'><!--"      # a black page: no server needed
 if OLD:
     real = webview.create_window
     webview.create_window = lambda *a, **k: real(*a, **{n: v for n, v in k.items() if n != "min_size"})
+
+
+class Quiet(mw.Api):
+    def notch(self, *_):            # the page asks for its own size; here the check does
+        pass
 
 
 class RECT(ctypes.Structure):
@@ -57,6 +62,9 @@ def look(name, size):
         bad.append(f"{len(covered)} of {len(around)} spots around it are covered, e.g. {covered[0]} is {shot.getpixel(covered[0])}")
     if green(shot.getpixel((x + w // 2, max(1, h // 2)))):
         bad.append("the notch itself isn't there")
+    edge = [shot.getpixel((px, py)) for px in range(x + w - 18, x + w - 6) for py in range(1, max(2, min(h - 1, 5)))]
+    if any(min(px) > 120 for px in edge):
+        bad.append("a scroll bar shows in it")
     print(f"{name} {size}, screen {shot.size}, scale {scale}:", "; ".join(bad) or "good", flush=True)
     return bad
 
@@ -64,9 +72,14 @@ def look(name, size):
 def run():
     code = 1
     try:
-        time.sleep(4)
-        mw.make_notch(mw.Api())
-        time.sleep(4)
+        for _ in range(60):
+            if mw.running():
+                break
+            time.sleep(0.25)
+        else:
+            raise RuntimeError("the server didn't start")
+        mw.make_notch(Quiet())             # the real page, from the real server
+        time.sleep(6)
         found = []
         for name, size in (("small", mw.NOTCH_SMALL), ("idle", mw.NOTCH_IDLE), ("open", mw.NOTCH_OPEN), ("idle-again", mw.NOTCH_IDLE)):
             found += look(name, size)
@@ -78,7 +91,8 @@ def run():
     os._exit(code)
 
 
-threading.Timer(60, lambda: (print("timed out", flush=True), os._exit(1))).start()
+threading.Timer(90, lambda: (print("timed out", flush=True), os._exit(1))).start()
+mw.start_server([])
 back = webview.create_window("Behind", html="<body style='margin:0;background:#00c800'>", fullscreen=True, background_color="#00c800")
 back.events.shown += lambda: threading.Thread(target=run, daemon=True).start()
 webview.start()
