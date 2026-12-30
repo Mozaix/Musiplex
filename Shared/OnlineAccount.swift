@@ -43,7 +43,12 @@ struct OnlineAccount: Codable, Equatable {
     static func origin(from typed: String) -> String? {
         var text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
-        if !text.lowercased().hasPrefix("http://"), !text.lowercased().hasPrefix("https://") { text = "https://" + text }
+        if !text.lowercased().hasPrefix("http://"), !text.lowercased().hasPrefix("https://") {
+            // A Tailscale address is a server reached over Tailscale (4.4), which does the encrypting.
+            let host = text.prefix { $0 != ":" && $0 != "/" }
+            let tailscale = host.hasPrefix("100.") && isHome(String(host))
+            text = tailscale ? "http://" + (text.contains(":") ? text : host + ":8780") : "https://" + text
+        }
         guard let url = URL(string: text), let host = url.host, host.contains("."),
               let scheme = url.scheme?.lowercased() else { return nil }
         // Plain http only for a server on this device or its own network: elsewhere, others on the way could

@@ -56,7 +56,7 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from musiplex_pair import Node, Pair, join_command, servers_command, unpair_command, pair_command  # noqa: E402
+from musiplex_pair import Node, Pair, join_command, servers_command, tailscale_command, unpair_command, pair_command  # noqa: E402
 SERVER = HERE.parent / "musiplex_server.py"
 DATA = Path(os.environ.get("MUSIPLEX_CLOUD_DATA", Path.home() / "musiplex-cloud"))
 NAME_RULE = re.compile(r"^[a-z0-9][a-z0-9_.-]{1,23}$")
@@ -446,8 +446,9 @@ class Backend:
             # Two servers (main and backup) keep their data in different folders: songs get
             # their IDs from the main server's folder names, so playlists work on both.
             root = self.accounts.settings.get("id_root")
-            if root and Path(root) != self.accounts.data:
-                env.update(MUSIPLEX_ID_FROM=str(self.music), MUSIPLEX_ID_AS=str(Path(root) / "users" / self.name / "Music"))
+            if root and root != str(self.accounts.data):
+                sep = "\\" if "\\" in root else "/"          # the main server may be a Windows PC (4.4)
+                env.update(MUSIPLEX_ID_FROM=str(self.music), MUSIPLEX_ID_AS=sep.join((root, "users", self.name, "Music")))
             log = open(self.home / "server.log", "ab")
             # Windows (3.3.9): Musiplex Server is one .exe, which runs an account's server with --backend.
             program = [sys.executable, "--backend"] if getattr(sys, "frozen", False) else [sys.executable, str(SERVER)]
@@ -555,7 +556,9 @@ class Cloud:
 
     @staticmethod
     def address(request) -> str:
-        if request.secure:                     # the backup's own HTTPS: nobody in front to say who it is
+        # Only Caddy, on this computer, may say who's asking. The backup's own HTTPS and Tailscale (4.4)
+        # have nobody in front.
+        if request.secure or (request.remote or "") not in ("127.0.0.1", "::1"):
             return request.remote or ""
         fwd = request.headers.get("X-Forwarded-For", "")
         return (fwd.split(",")[-1].strip() if fwd else "") or (request.remote or "")
@@ -1256,9 +1259,11 @@ def main():
     j.add_argument("--https-port", type=int, default=8443, help="the port this backup serves HTTPS on")
     j.add_argument("--url", help="how the main server reaches this one, e.g. https://192.168.1.30:8443")
     j.add_argument("--yes", action="store_true")
+    j.add_argument("--here", type=int, default=8780, help="the port this server runs on (over Tailscale)")
     j.add_argument("--domain", help="the address this backup is set up for (the setup gives it): the main server must have that one")
     sub.add_parser("servers")
-    sub.add_parser("unpair").add_argument("which", help="the backup's outside port, e.g. 8445")
+    sub.add_parser("tailscale", help="reach this server over Tailscale, instead of opening ports on the router")
+    sub.add_parser("unpair").add_argument("which", help="the backup's outside port, e.g. 8445 (over Tailscale: its address)")
     args = parser.parse_args()
     accounts = Accounts(Path(args.data).expanduser())
 
@@ -1269,7 +1274,9 @@ def main():
             raise SystemExit("Set this server's address first: musiplex-cloud address https://YOUR-ADDRESS")
         pair_command(accounts.data, args.port, args.ip)
     elif args.cmd == "join":
-        join_command(accounts.data, args.code, args.url, args.port, args.https_port, args.yes, args.domain)
+        join_command(accounts.data, args.code, args.url, args.port, args.https_port, args.yes, args.domain, args.here)
+    elif args.cmd == "tailscale":
+        tailscale_command(accounts, args.port)
     elif args.cmd == "servers":
         servers_command(accounts.data)
     elif args.cmd == "unpair":

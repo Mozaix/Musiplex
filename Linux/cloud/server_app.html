@@ -25,9 +25,9 @@ button{font:inherit;border:0;border-radius:11px;padding:11px 16px;cursor:pointer
 button.main{background:var(--accent);color:#20140b;font-weight:600}
 button:disabled{opacity:.5;cursor:default}
 .choices{display:grid;gap:10px}
-.choice{display:block;text-align:left;padding:14px;border:1px solid var(--line);border-radius:12px;background:#271c15}
-.choice.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
-.choice b{display:block;margin-bottom:3px}
+.choice,.net{display:block;text-align:left;padding:14px;border:1px solid var(--line);border-radius:12px;background:#271c15}
+.choice.on,.net.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.choice b,.net b{display:block;margin-bottom:3px}
 .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
 .pill{display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border-radius:99px;background:#48362a;font-size:13px}
 .dot{width:9px;height:9px;border-radius:50%;background:var(--dim)}
@@ -72,7 +72,23 @@ a{color:var(--accent)}
   </div>
 
   <div class="card">
-    <h2>2. Your free address (duckdns.org)</h2>
+    <h2>2. How do your devices reach it?</h2>
+    <div class="choices">
+      <button class="net on" data-net="ports"><b>Ports on my router</b><span class="sub">Works everywhere, for you and people you invite. You open ports on your router and get a free address.</span></button>
+      <button class="net" data-net="tailscale"><b>Tailscale</b><span class="sub">Nothing to set on the router, and your servers can be in different homes. Every device needs the free Tailscale app, signed in with the same account.</span></button>
+    </div>
+    <p class="sub backupOnly hidden">Choose the same as on your first server.</p>
+    <div class="tailOnly hidden">
+      <ol class="steps">
+        <li>Install Tailscale on this computer: <a href="https://tailscale.com/download" target="_blank" rel="noopener">tailscale.com/download</a>.</li>
+        <li>Sign in and turn it on. Do the same on your phone and your other computers.</li>
+      </ol>
+      <p class="sub" id="tailState"></p>
+    </div>
+  </div>
+
+  <div class="card portsOnly">
+    <h2>Your free address (duckdns.org)</h2>
     <ol class="steps">
       <li>On any device, open <a href="https://www.duckdns.org" target="_blank" rel="noopener">duckdns.org</a> and sign in (Google, GitHub… any of them).</li>
       <li>Type a name, e.g. <i>sam-music</i>, and press <b>add domain</b>.</li>
@@ -103,15 +119,18 @@ a{color:var(--accent)}
     <p>On your first server, make a pairing code (it works for an hour):</p>
     <ul class="steps">
       <li><b>Android:</b> in Termux, type <code>musiplex-cloud pair</code></li>
+      <li><b>Windows or Mac:</b> open <b>Musiplex Server</b> there and press <b>Add a Backup</b></li>
       <li><b>A Linux computer:</b> open <b>Musiplex Server</b> there and press <b>Add a Backup</b> (or type <code>sudo musiplex-cloud pair</code> in a terminal)</li>
     </ul>
     <label for="code">The pairing code</label>
     <input id="code" type="text" autocomplete="off" spellcheck="false" class="mono" placeholder="7K3Q-D2XM-9APB-40RT">
     <p class="sub">There's no letter O in pairing codes: every round character is the number zero (typing O works too). Lower case and missing dashes are fine.</p>
+    <div class="portsOnly">
     <label for="outside">The router's outside port for this backup</label>
     <input id="outside" type="number" value="8444" min="1" max="65535">
     <p class="sub">Keep 8444. If another backup already has it, this one gets the next free port (8445, 8446 …) and shows it at the end. Your router sends this port to this computer (that's set up at the end).</p>
     <p class="sub">Both servers have to be on the same home network. A Wi‑Fi repeater that makes its own network keeps them apart.</p>
+    </div>
   </div>
 
   <div class="card laptopOnly hidden">
@@ -229,7 +248,7 @@ a{color:var(--accent)}
 <script>
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-let role = "main", state = null, logFrom = 0, mode = "";
+let role = "main", net = "ports", state = null, logFrom = 0, mode = "";
 
 async function api(path, body) {
   const r = await fetch("api/" + path, body === undefined ? {} :
@@ -243,9 +262,18 @@ function show(id) { for (const s of ["wizard", "working", "status"]) $("#" + s).
 function setRole(r) {
   role = r;
   $$(".choice").forEach(b => b.classList.toggle("on", b.dataset.role === r));
+  setNet(net);
   $$("#wizard .mainOnly").forEach(e => e.classList.toggle("hidden", r !== "main"));
   $$("#wizard .backupOnly").forEach(e => e.classList.toggle("hidden", r !== "backup"));
 }
+/** Router ports, or Tailscale (4.4). */
+function setNet(n) {
+  net = n;
+  $$(".net").forEach(b => b.classList.toggle("on", b.dataset.net === n));
+  $$(".portsOnly").forEach(e => e.classList.toggle("hidden", n !== "ports"));
+  $$(".tailOnly").forEach(e => e.classList.toggle("hidden", n !== "tailscale"));
+}
+$$(".net").forEach(b => b.onclick = () => setNet(b.dataset.net));
 $$(".choice").forEach(b => b.onclick = () => setRole(b.dataset.role));
 
 function ago(t, now) {
@@ -257,7 +285,9 @@ function ago(t, now) {
 async function refresh() {
   try { state = await api("state"); } catch (e) { return; }
   $$(".laptopOnly").forEach(e => e.classList.toggle("hidden", !state.laptop));
-  if (state.platform === "windows") windowsWords();
+  if (state.platform) desktopWords(state.platform === "mac");
+  const tail = state.tailscale ? `Tailscale is on here: ${state.tailscale}` : "Tailscale isn't on here yet. This updates by itself once it is.";
+  if ($("#tailState").textContent !== tail) $("#tailState").textContent = tail;
   $("#ver").textContent = state.version ? `Musiplex ${state.version}` : (state.sourceVersion ? `Musiplex ${state.sourceVersion}` : "Your own Musiplex Online, on this computer");
   if (state.job.running && mode !== "working") { show("working"); poll(); return; }
   if (mode === "working") return;
@@ -273,14 +303,12 @@ async function refresh() {
   checkLatest(false);
 }
 
-// Musiplex Server for Windows (3.3.9): the same window, with what's different there.
-function windowsWords() {
-  const backup = $(".choice[data-role=backup]");
-  if (backup) backup.classList.add("hidden");
-  if (role !== "main") setRole("main");
-  $("#goNote").textContent = "If Windows asks whether to let Musiplex or Caddy through its firewall, choose Allow. No administrator password is needed.";
-  $("#footNote").textContent = "The server runs in the background whether this window is open or not, and starts whenever you sign in to Windows.";
-  $("#cPair").classList.add("hidden");
+// Musiplex Server for Windows (3.3.9) and the Mac (4.4): the same window, with what's different there.
+function desktopWords(mac) {
+  const it = mac ? "your Mac" : "Windows";
+  $("#goNote").textContent = `If ${it} asks whether to let Musiplex or Caddy through its firewall, choose Allow. No administrator password is needed.`;
+  $("#footNote").textContent = `The server runs in the background whether this window is open or not, and starts whenever you sign in to ${it}.`;
+  if (mac) for (const id of ["#awake", "#stAwake"]) $(id).nextElementSibling.textContent = "Keep this Mac awake while the server runs. (The screen still turns off. With its lid closed, a Mac laptop sleeps anyway, unless it has a screen connected.)";
 }
 
 function renderStatus() {
@@ -294,15 +322,17 @@ function renderStatus() {
   $("#bStop").classList.toggle("hidden", !s.service);
   $("#bStart").classList.toggle("hidden", s.service);
   $("#bRestart").classList.toggle("hidden", !s.service);
-  const addr = s.domain ? `https://${s.domain}${main ? "" : ":" + s.outside}` : "";
+  const tailnet = s.net === "tailscale";
+  const addr = tailnet ? (s.domain ? "http://" + s.domain : "") : s.domain ? `https://${s.domain}${main ? "" : ":" + s.outside}` : "";
   $("#bOpen").classList.toggle("hidden", !s.domain);
   const rows = [["Address", addr || "—"], ["This computer at home", (s.lan || "not on a network") + (s.wifi ? ` (Wi‑Fi: ${s.wifi})` : "")]];
-  if (main) rows.push(["Router sends", `80 → ${s.lanAtSetup}:${s.httpPort}, 443 → ${s.lanAtSetup}:${s.httpsPort}`]);
+  if (tailnet) rows.push(["Reached over", s.tailscale ? "Tailscale (on)" : "Tailscale (off: turn it on)"]);
+  else if (main) rows.push(["Router sends", `80 → ${s.lanAtSetup}:${s.httpPort}, 443 → ${s.lanAtSetup}:${s.httpsPort}`]);
   else rows.push(["Router sends", `${s.outside} → ${s.lanAtSetup}:${s.httpsPort}`]);
-  if (main && s.service) rows.push(["HTTPS (Caddy)", s.caddy ? "on" : "off"]);
+  if (main && !tailnet && s.service) rows.push(["HTTPS (Caddy)", s.caddy ? "on" : "off"]);
   $("#stKv").innerHTML = rows.map(([k, v]) => `<span>${esc(k)}</span><span>${esc(v)}</span>`).join("");
   let notes = "";
-  if (s.lan && s.lanAtSetup && s.lan !== s.lanAtSetup) {
+  if (!tailnet && s.lan && s.lanAtSetup && s.lan !== s.lanAtSetup) {
     notes += `<div class="note">This computer's home address is now <b>${esc(s.lan)}</b>, but your router sends Musiplex to <b>${esc(s.lanAtSetup)}</b> (its address at setup). ` +
       `Either give this computer ${esc(s.lanAtSetup)} again in the router's fixed-address (DHCP reservation) list, or change the router's port forwarding to ${esc(s.lan)}. ` +
       `If you're on a Wi‑Fi repeater with its own network, connect to your main Wi‑Fi instead. At home, the two servers find each other's new address by themselves.</div>`;
@@ -326,7 +356,7 @@ function renderStatus() {
   const list = s.servers || [];
   if (s.statusAt && (list.length > 1 || (main && list.length))) {
     p = (!main && s.serving === false ? `<p><b>This backup isn't serving yet.</b> ${esc(s.problem || "")}</p>` : "") + list.map(x => {
-      const port = (String(x.address || "").match(/:(\d+)$/) || [])[1];
+      const port = (String(x.address || "").match(tailnet ? /\/\/([\d.]+):/ : /:(\d+)$/) || [])[1];
       return `<div class="row" style="justify-content:space-between;align-items:center"><span><b>${x.role === "main" ? "First server" : "Backup"}</b> ${esc(x.address || x.home || "")}<br>` +
         `${x.online ? "answers" : "isn't answering"}. Last copied: ${ago(x.lastSync, s.now)}.</span>${main && port && s.canUnpair !== false ? `<button data-unpair="${esc(port)}">Take Out</button>` : ""}</div>`;
     }).join("");
@@ -352,7 +382,7 @@ function renderGuard(s) {
     if (f.on === undefined || f.on === null) t = "This server's guard isn't set up yet: update Musiplex here, and it's turned on.";
     else if (!f.on) t = `<div class="note">The guard is off: other programs on this computer can be reached from the internet if your router lets them.</div>`;
     else if (!f.active) t = `<div class="note">The guard isn't working: ${esc(f.problem)}</div>`;
-    else t = `From the internet, only Musiplex's own ${f.ports.length > 1 ? "ports" : "port"} (${esc(f.ports.join(", "))}) can be reached. Everything else on this computer is blocked.` +
+    else t = (!f.ports.length ? "From the internet, nothing on this computer can be reached: Musiplex uses Tailscale." : `From the internet, only Musiplex's own ${f.ports.length > 1 ? "ports" : "port"} (${esc(f.ports.join(", "))}) can be reached. Everything else on this computer is blocked.`) +
       (f.ssh.length ? ` Remote sign-in (SSH, ${esc(f.ssh.join(", "))}) stays open, because it's used from outside.` : "") +
       (f.blocked ? ` Blocked so far: ${Number(f.blocked).toLocaleString()} tries.` : "") +
       f.open.map(p => `<div class="row" style="justify-content:space-between;align-items:center"><span>Port <b>${esc(p)}</b> is open: you opened it.</span><button data-close="${esc(p)}">Close It</button></div>`).join("");
@@ -388,15 +418,15 @@ async function act(what, title, fmt, btn) {
 $("#bRestart").onclick = (e) => act("restart", "Restart", null, e.target);
 $("#bStop").onclick = (e) => act("stop", "Stop", () => "<p>Stopped. It starts again when you press Start or turn this computer on.</p>", e.target);
 $("#bStart").onclick = (e) => act("start", "Start", () => "<p>Started.</p>", e.target);
-$("#bOpen").onclick = () => window.open(`https://${state.domain}${state.role === "main" ? "" : ":" + state.outside}`, "_blank", "noopener");
+$("#bOpen").onclick = () => window.open(state.net === "tailscale" ? `http://${state.domain}` : `https://${state.domain}${state.role === "main" ? "" : ":" + state.outside}`, "_blank", "noopener");
 $("#bInvite").onclick = (e) => act("invite", "Invite someone", t => {
   const code = (t.match(/:\s*(\S+)\s*$/) || [])[1] || t;
-  return `<p>Send them this code. It works once, for 14 days. In Musiplex they open <b>Musiplex Online</b>, type <b>${esc(state.domain)}</b> and choose <b>I have an invite code</b>.</p><div class="code mono">${esc(code)}</div>`;
+  return `<p>Send them this code. It works once, for 14 days. In Musiplex they open <b>Musiplex Online</b>, type <b>${esc(state.net === "tailscale" ? "http://" + state.domain : state.domain)}</b> and choose <b>I have an invite code</b>.</p><div class="code mono">${esc(code)}</div>${state.net === "tailscale" ? `<p class="sub">They need Tailscale too, and you have to share this computer with them in Tailscale (Machines › Share).</p>` : ""}`;
 }, e.target);
 $("#bUsers").onclick = (e) => act("users", "Accounts", null, e.target);
 $("#bPair").onclick = (e) => act("pair", "Add a backup", t => {
   const code = (t.match(/[0-9A-Z]{4}(?:-[0-9A-Z]{1,4}){3,}/) || [])[0];
-  return code ? `<p>On the backup (an Android device or another computer, on this same home network), run its setup, choose <b>a backup for my first server</b>, and type this code. It works for an hour.</p><div class="code mono">${esc(code)}</div><p class="sub">There's no letter O in it: every round character is the number zero. You can add as many backups as you like, each with its own code.</p>`
+  return code ? `<p>On the backup (an Android device or another computer${state.net === "tailscale" ? ", with Tailscale on" : ", on this same home network"}), run its setup, choose <b>a backup for my first server</b>, and type this code. It works for an hour.</p><div class="code mono">${esc(code)}</div><p class="sub">There's no letter O in it: every round character is the number zero. You can add as many backups as you like, each with its own code.</p>`
               : `<pre>${esc(t)}</pre>`;
 }, e.target);
 $("#pairText").onclick = (e) => {
@@ -476,7 +506,7 @@ $("#go").onclick = async () => {
   $("#wizErr").textContent = "";
   const v = (id) => $(id).value.trim();
   if (role === "main" && $("#pw").value !== $("#pw2").value) { $("#wizErr").textContent = "The two passwords aren't the same."; return; }
-  const body = {role, sub: v("#sub"), token: v("#token"), owner: v("#owner"), password: $("#pw").value,
+  const body = {role, net, sub: v("#sub"), token: v("#token"), owner: v("#owner"), password: $("#pw").value,
                 email: v("#email"), code: v("#code"), outside: v("#outside"), awake: $("#awake").checked,
                 resume: !!(state && state.half && !v("#sub") && !v("#token"))};
   if (body.resume && role === "main" && !body.owner) delete body.owner;
@@ -508,7 +538,7 @@ async function poll() {
       const ok = j.code === 0;
       $("#workTitle").textContent = ok ? "All set" : "It didn't finish";
       const lines = $("#log").textContent.trim().split("\n");
-      $("#workStep").innerHTML = ok ? "Musiplex Online is set up. The steps for your router are at the end below."
+      $("#workStep").innerHTML = ok ? "Musiplex Online is set up. The last step is at the end below."
         : esc(lines.slice(-2).join(" ")) || "Something went wrong.";
       $("#workDone").classList.remove("hidden");
       $("#toStatus").classList.toggle("hidden", !ok);

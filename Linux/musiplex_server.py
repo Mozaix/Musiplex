@@ -263,10 +263,28 @@ def song_key(title: str, artist: str) -> str:
 ID_FROM, ID_AS = os.environ.get("MUSIPLEX_ID_FROM"), os.environ.get("MUSIPLEX_ID_AS")
 
 
+# Windows can't have these in a file's name, and no dot or space at its end. Songs from other devices
+# do ("What?", "AC/DC: Live"): there, each is kept as a stand-in letter and shown as itself (4.4).
+NOT_ON_WINDOWS = re.compile(r'[<>:"|?*\x00-\x1f]|[. ]$|^(?=(?:CON|PRN|AUX|NUL|COM\d|LPT\d)(?:\.|$)).', re.I)
+
+
+def disk_name(rel: str) -> str:
+    """How a path (with /) is written on a Windows disk."""
+    return "/".join(NOT_ON_WINDOWS.sub(lambda m: chr(0xF000 + ord(m.group())), x) for x in rel.split("/"))
+
+
+def real_name(rel: str) -> str:
+    """disk_name, back again."""
+    return "".join(chr(ord(c) - 0xF000) if "\uf001" <= c <= "\uf07f" else c for c in rel)
+
+
 def track_id(path: str) -> str:
     """Same as the Mac: first 8 bytes of SHA-256 of the NFC path, as hex."""
+    if WINDOWS:
+        path = real_name(path)
     if ID_FROM and ID_AS and (path == ID_FROM or path.startswith(ID_FROM + os.sep)):
-        path = ID_AS + path[len(ID_FROM):]
+        # The first server's own way of writing it: C:\\Music\\Song or /music/Song (4.4: they may differ).
+        path = ID_AS + path[len(ID_FROM):].replace(os.sep, "\\" if "\\" in ID_AS else "/")
     normal = unicodedata.normalize("NFC", path)
     return hashlib.sha256(normal.encode()).hexdigest()[:16]
 
@@ -534,9 +552,9 @@ class Library:
             album = parts[-2]
         if not title:
             import re
-            title = re.sub(r"^(\d+-)?\d{1,3}[\s._-]+(?=\S)", "", p.stem)
+            title = re.sub(r"^(\d+-)?\d{1,3}[\s._-]+(?=\S)", "", real_name(p.stem))
         return {
-            "id": tid, "title": title.strip() or p.stem, "artist": (artist or "Unknown Artist").strip(),
+            "id": tid, "title": title.strip() or real_name(p.stem), "artist": (artist or "Unknown Artist").strip(),
             "album": (album or "Unknown Album").strip(), "duration": duration,
             "ext": p.suffix.lower().lstrip("."), "size": st.st_size,
             "addedAt": getattr(st, "st_birthtime", st.st_mtime),   # seconds since 1970, like the Mac
@@ -1824,7 +1842,7 @@ class Server:
         parts = [x for x in parts if x and x not in (".", "..")]
         if not parts or len(parts) > 7 or any(x.startswith(".") for x in parts) or Path(parts[-1]).suffix.lower() not in AUDIO:
             return None
-        return Path(*parts)
+        return Path(*(disk_name(x) if WINDOWS else x for x in parts))
 
     async def library_files(self, request):
         """The songs in the first music folder (path and size), so a computer can send only what's missing."""
@@ -1842,7 +1860,7 @@ class Server:
                             continue
                         full = Path(dirpath) / name
                         try:
-                            out.append({"path": full.relative_to(root).as_posix(), "size": full.stat().st_size})
+                            out.append({"path": real_name(full.relative_to(root).as_posix()) if WINDOWS else full.relative_to(root).as_posix(), "size": full.stat().st_size})
                         except OSError:
                             pass
             return out
@@ -1859,7 +1877,7 @@ class Server:
         root = self.library.roots[0]
         target = root / rel
         if target.exists() and request.content_length is not None and target.stat().st_size == request.content_length:
-            return web.json_response({"id": track_id(str(target)), "path": rel.as_posix(), "kept": True})
+            return web.json_response({"id": track_id(str(target)), "path": real_name(rel.as_posix()), "kept": True})
         target.parent.mkdir(parents=True, exist_ok=True)
         part = target.parent / f".incoming-{secrets.token_hex(8)}"
         try:
@@ -1874,7 +1892,7 @@ class Server:
             return web.Response(status=500)
         if getattr(self, "rescan_now", None):
             self.rescan_now.set()
-        return web.json_response({"id": track_id(str(target)), "path": rel.as_posix()})
+        return web.json_response({"id": track_id(str(target)), "path": real_name(rel.as_posix())})
 
     async def library_playlists(self, request):
         """Playlists from a computer's library, after its songs: {"source": "…", "playlists":

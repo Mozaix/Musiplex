@@ -50,7 +50,7 @@ def load() -> dict:
     got = got if isinstance(got, dict) else {}
     clean = lambda k: sorted({p for p in got.get(k) or [] if isinstance(p, int) and 0 < p < 65536})
     return {"on": got.get("on", True) is not False, "ports": clean("ports"), "open": clean("open"),
-            "ssh": clean("ssh")}
+            "ssh": clean("ssh"), "tailscale": got.get("tailscale") is True}
 
 
 def write(path: Path, data: dict, mode: int):
@@ -180,7 +180,7 @@ def apply() -> dict:
     status = {"on": cfg["on"], "ports": cfg["ports"], "open": cfg["open"], "ssh": [], "problem": None, "blocked": 0}
     if not cfg["on"]:
         remove()
-    elif not cfg["ports"]:
+    elif not cfg["ports"] and not cfg["tailscale"]:
         status["problem"] = "The setup hasn't said which ports Musiplex uses."
     elif not shutil.which("nft"):
         status["problem"] = "nftables isn't installed on this computer."
@@ -219,7 +219,8 @@ def words(s: dict) -> str:
         return "The guard isn't working: " + s["problem"]
     names = lambda ports: ", ".join(map(str, ports))
     return "\n".join(filter(None, [
-        f"The guard is on. From the internet, only Musiplex's ports can be reached: {names(s['ports'])}.",
+        f"The guard is on. From the internet, only Musiplex's ports can be reached: {names(s['ports'])}." if s["ports"] else
+        "The guard is on. From the internet, nothing here can be reached: Musiplex uses Tailscale.",
         f"Also open, because you opened them: {names(s['open'])}." if s["open"] else "",
         f"Remote sign-in (SSH) stays open: {names(s['ssh'])}." if s["ssh"] else "",
         f"Tries blocked: {s['blocked']}."]))
@@ -233,6 +234,7 @@ def main(args: list[str]) -> int:
     cfg = load()
     if what == "setup":                                    # from the setup: the ports Musiplex uses here
         cfg["ports"] = sorted({int(p) for p in args[1:] if p.isdigit() and 0 < int(p) < 65536})
+        cfg["tailscale"] = "tailscale" in args[1:]          # then it needs none (4.4)
         if "ssh" in args[1:]:
             cfg["ssh"] = ssh_ports()
         write(CONFIG, cfg, 0o600)

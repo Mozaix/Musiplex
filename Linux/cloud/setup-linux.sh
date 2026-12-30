@@ -11,7 +11,7 @@
 #
 # The Musiplex Server app (server_app.py) runs it for you with its answers in a file:
 #   setup-linux.sh --answers FILE     (lines of key=value: role, sub, token, owner, password, email,
-#                                      code, outside, awake; nothing is asked in a terminal)
+#                                      code, outside, awake, net; nothing is asked in a terminal)
 set -euo pipefail
 
 say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
@@ -130,8 +130,28 @@ else
 fi
 echo "$role" > "$conf/role"
 
+# ---- router ports, or Tailscale (4.4)
+if grep -q '"net": "tailscale"' "$data/node.json" 2>/dev/null; then net=tailscale
+elif [[ -f "$conf/net" ]]; then net="$(cat "$conf/net")"
+elif [[ -f "$conf/domain" || ( -n "$answers" && ! -v "answer[net]" ) ]]; then net=ports
+else
+  say "How do your devices reach it?"
+  echo "  1) Ports on my router: works everywhere, with a free address from duckdns.org"
+  echo "  2) Tailscale: nothing to set on the router, but every device needs the free Tailscale app,"
+  echo "     signed in with the same account"
+  [[ "$role" = backup ]] && echo "  Choose the same as on your first server."
+  ask pick net "Type 1 or 2: "
+  case "$pick" in 2|tailscale) net=tailscale ;; *) net=ports ;; esac
+fi
+echo "$net" > "$conf/net"
+if [[ "$net" = tailscale ]]; then
+  tail_ip="$("$py" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import pair_code; print(pair_code.tail_ip() or "")' "$dest/Linux/cloud")"
+  [[ -n "$tail_ip" || -f "$data/node.json" ]] || { rm -f "$conf/net"; die "Tailscale isn't on here yet. Install it (https://tailscale.com/download/linux), run: sudo tailscale up   Then run this again."; }
+fi
+
 # ---- free address (DuckDNS)
-if [[ -f "$conf/domain" ]]; then
+if [[ "$net" = tailscale ]]; then domain="$tail_ip"
+elif [[ -f "$conf/domain" ]]; then
   domain="$(cat "$conf/domain")"
 else
   say "Your free address (duckdns.org)"
@@ -156,7 +176,7 @@ TXT
   echo "$domain" > "$conf/domain"
   echo "DuckDNS now points $domain at your home."
 fi
-if [[ -f "$conf/duckdns" ]]; then
+if [[ "$net" = ports && -f "$conf/duckdns" ]]; then
   # Your home network (like 192.168.1): the address is only updated from there (3.3.6).
   net="$("$py" -c 'import ipaddress,socket
 s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
@@ -189,7 +209,8 @@ EOF
 fi
 
 # ---- ports
-if [[ -f "$conf/ports" ]]; then
+if [[ "$net" = tailscale ]]; then http_port=0; https_port=0
+elif [[ -f "$conf/ports" ]]; then
   read -r http_port https_port < "$conf/ports"
 else
   systemctl stop musiplex-caddy musiplex-cloud 2>/dev/null || true
@@ -255,7 +276,7 @@ SystemCallArchitectures=native
 WantedBy=multi-user.target
 EOF
 
-if [[ "$role" = main ]]; then
+if [[ "$role" = main && "$net" = ports ]]; then
   say "HTTPS for $domain (Caddy)"
   had_caddy=""
   command -v caddy >/dev/null && had_caddy=1
@@ -346,6 +367,17 @@ else
   systemctl disable --now musiplex-caddy >/dev/null 2>&1 || true
   rm -f /etc/systemd/system/musiplex-caddy.service
 fi
+if [[ "$net" = tailscale ]]; then
+  systemctl disable --now musiplex-duckdns.timer >/dev/null 2>&1 || true
+  # Only from Tailscale's own addresses, if this computer has a firewall turned on.
+  if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+    ufw allow in on tailscale0 to any port 8780 proto tcp >/dev/null
+  fi
+  if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
+    firewall-cmd --quiet --permanent --add-rich-rule='rule family="ipv4" source address="100.64.0.0/10" port port="8780" protocol="tcp" accept'
+    firewall-cmd --quiet --reload
+  fi
+fi
 
 # Open the port(s) if this computer has a firewall turned on (ufw: Ubuntu, CachyOS; firewalld: Fedora).
 if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
@@ -358,7 +390,7 @@ fi
 
 # ---- the guard (4.1): from the internet, only Musiplex's own ports can be reached (firewall.py)
 say "Blocking every other port from the internet"
-bash "$dest/Linux/cloud/guard.sh" "$dest" "$http_port" "$https_port" || true
+bash "$dest/Linux/cloud/guard.sh" "$dest" "$http_port" "$https_port" $([[ "$net" = tailscale ]] && echo tailscale) || true
 
 # ---- a laptop: keep it awake (a server that sleeps can't play your music)
 if compgen -G "/sys/class/power_supply/BAT*" >/dev/null; then
@@ -395,6 +427,9 @@ if [[ "$role" = backup ]] && ! grep -q '"role": "backup"' "$data/node.json" 2>/d
   echo "On your first server, run:   musiplex-cloud pair"
   echo "(Android: in Termux. Linux: in a terminal.) It shows a code like 7K3Q-D2XM-9APB-40RT (no letter O: round characters are zeros)."
   ask code code "Type the code here: "
+  if [[ "$net" = tailscale ]]; then
+    musiplex-cloud join "$code"
+  else
   ask outside outside "The router's outside port for this backup [8444; the next free one if another backup has it]: "
   outside="${outside:-8444}"
   [[ "$outside" =~ ^[0-9]+$ ]] || die "That isn't a port number."
@@ -403,14 +438,16 @@ if [[ "$role" = backup ]] && ! grep -q '"role": "backup"' "$data/node.json" 2>/d
   # Another backup may have that port already: then the first server gave this one the next free one.
   given="$(sed -nE 's/.*"public": *"https:\/\/[^":]+:([0-9]+)".*/\1/p' "$data/node.json" 2>/dev/null | head -n 1)"
   [ -n "$given" ] && [ "$given" != "$outside" ] && { outside="$given"; echo "$outside" > "$conf/outside"; }
+  fi
 fi
+[[ "$role" = main && "$net" = tailscale && -n "$tail_ip" ]] && { say "Your Tailscale address"; musiplex-cloud tailscale; }
 
 say "Starting it (and whenever this computer turns on)"
 systemctl daemon-reload
 units="musiplex-cloud"
-[[ "$role" = main ]] && units="$units musiplex-caddy"
+[[ "$role" = main && "$net" = ports ]] && units="$units musiplex-caddy"
 for u in $units; do systemctl enable "$u" >/dev/null 2>&1; systemctl restart "$u"; done
-[[ -f "$conf/duckdns" && "${MUSIPLEX_SETUP_TEST:-}" != 1 ]] && systemctl enable --now musiplex-duckdns.timer >/dev/null 2>&1 || true
+[[ "$net" = ports && -f "$conf/duckdns" && "${MUSIPLEX_SETUP_TEST:-}" != 1 ]] && systemctl enable --now musiplex-duckdns.timer >/dev/null 2>&1 || true
 
 if [[ "$role" = main ]] && ! musiplex-cloud users | grep -qw owner; then
   say "Make your own account (you'll be the owner, who can invite others)"
@@ -448,18 +485,33 @@ for _ in $(seq 1 15); do
   sleep 2
 done
 lan="$("$py" -c 'import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("192.0.2.1", 9)); print(s.getsockname()[0])' 2>/dev/null || echo "this computer's address")"
-"$py" - "$dest/server-info.json" "$role" "$domain" "$lan" "$http_port" "$https_port" "$(cat "$conf/outside" 2>/dev/null || echo 0)" "$version" "${ok:+1}" <<'PY'
+"$py" - "$dest/server-info.json" "$role" "$domain" "$lan" "$http_port" "$https_port" "$(cat "$conf/outside" 2>/dev/null || echo 0)" "$version" "${ok:+1}" "$net" <<'PY'
 import json, sys
-f, role, domain, lan, http, https, outside, version, ok = sys.argv[1:]
+f, role, domain, lan, http, https, outside, version, ok, net = sys.argv[1:]
+if net == "tailscale": domain += ":8780"
 json.dump({"role": role, "domain": domain, "lan": lan, "http_port": int(http), "https_port": int(https),
-           "outside": int(outside), "version": version, "ok": ok == "1"}, open(f, "w"), indent=1)
+           "outside": int(outside), "version": version, "ok": ok == "1", "net": net}, open(f, "w"), indent=1)
 PY
 chmod 644 "$dest/server-info.json"
 
 echo
 if [[ -n "$ok" ]]; then echo "Musiplex Online is running on this computer."; else
   echo "It didn't answer yet. Its log: journalctl -u musiplex-cloud -n 50"; fi
-if [[ "$role" = backup ]]; then
+if [[ "$net" = tailscale ]]; then
+  cat <<EOF
+
+Your address over Tailscale:  http://$domain:8780
+
+Install Tailscale on your phone and computers (tailscale.com/download) and sign in with the same
+account. There's nothing to set on your router.
+EOF
+  [[ "$role" = main ]] && cat <<EOF
+
+  - Sign in on your devices: in Musiplex, menu › Musiplex Online, type http://$domain:8780
+  - Add a backup server (Android, Linux, Windows or Mac): sudo musiplex-cloud pair
+EOF
+  echo "  - Logs: journalctl -u musiplex-cloud -f"
+elif [[ "$role" = backup ]]; then
   outside="$(cat "$conf/outside" 2>/dev/null || echo 8444)"
   cat <<EOF
 

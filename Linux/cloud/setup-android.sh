@@ -53,8 +53,24 @@ else
   case "$pick" in 2) role=backup ;; *) role=main ;; esac
 fi
 echo "$role" > "$conf/role"
+if grep -q '"net": "tailscale"' "$data/node.json" 2>/dev/null; then net=tailscale
+elif [ -f "$conf/net" ]; then net="$(cat "$conf/net")"
+elif [ -n "${1:-}" ] || [ -f "$conf/domain" ]; then net=ports
+else
+  say "How do your devices reach it?"
+  echo "  1) Ports on my router: works everywhere, with a free address from duckdns.org"
+  echo "  2) Tailscale: nothing to set on the router, but every device needs the free Tailscale app,"
+  echo "     signed in with the same account"
+  [ "$role" = backup ] && echo "  Choose the same as on your first server."
+  read -rp "Type 1 or 2: " pick
+  case "$pick" in 2) net=tailscale ;; *) net=ports ;; esac
+fi
+echo "$net" > "$conf/net"
 domain="${1:-}"
-if [ -n "$domain" ]; then
+if [ "$net" = tailscale ]; then
+  domain="$("$py" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import pair_code; print(pair_code.tail_ip() or "")' "$app/Linux/cloud")"
+  [ -n "$domain" ] || [ -f "$data/node.json" ] || { rm -f "$conf/net"; die "Tailscale isn't on here yet. Install the Tailscale app from the Play Store, sign in, turn it on, and run this again."; }
+elif [ -n "$domain" ]; then
   domain="$(printf %s "$domain" | tr 'A-Z' 'a-z')"
   rm -f "$conf/duckdns"
 elif [ -f "$conf/domain" ]; then
@@ -71,6 +87,7 @@ else
   unset token
   domain="$sub.duckdns.org"
 fi
+if [ "$net" = ports ]; then
 [[ "$domain" =~ ^[a-z0-9.-]+\.[a-z]{2,}$ ]] || die "\"$domain\" doesn't look like an address."
 printf %s "$domain" > "$conf/domain"
 if [ -f "$conf/duckdns" ]; then
@@ -78,8 +95,11 @@ if [ -f "$conf/duckdns" ]; then
     die "DuckDNS didn't accept that name and token. Check both on duckdns.org, then: rm $conf/duckdns $conf/domain and run this again."
   echo "DuckDNS now points $domain at your home."
 fi
+fi
 
-if [ "$role" = backup ]; then
+if [ "$net" = tailscale ]; then
+  [ -d "$sv/musiplex-caddy" ] && { SVDIR="$sv" sv down musiplex-caddy >/dev/null 2>&1 || true; rm -rf "$sv/musiplex-caddy"; }
+elif [ "$role" = backup ]; then
   # The backup has no Caddy: Musiplex serves HTTPS itself, with a copy of the first server's
   # certificate, on its own port. The router sends a second outside port (8444) to it.
   free_port() {
@@ -103,7 +123,7 @@ PY
   outside="$(cat "$conf/outside" 2>/dev/null || echo 8444)"
 fi
 
-if [ "$role" = main ]; then
+if [ "$role" = main ] && [ "$net" = ports ]; then
 say "HTTPS for $domain (Caddy)"
 # Android apps can't use ports 80 and 443, so Caddy listens on 8080 and 8443 (or the next free
 # ones, if another app such as a web server already uses them) and the router forwards 80 and
@@ -171,13 +191,18 @@ cat > "$PREFIX/bin/musiplex-cloud" <<EOF
 exec $py $app/Linux/cloud/musiplex_cloud.py --data $data "\$@"
 EOF
 chmod 755 "$PREFIX/bin/musiplex-cloud"
-if [ "$role" = main ]; then
+if [ "$role" = main ] && [ "$net" = tailscale ]; then
+  [ -n "$domain" ] && musiplex-cloud tailscale
+elif [ "$role" = main ]; then
   musiplex-cloud address "https://$domain" >/dev/null
 elif ! grep -q '"role": "backup"' "$data/node.json" 2>/dev/null; then
   say "Join your first server"
   echo "On your first server, in Termux (or a terminal on Linux), run:   musiplex-cloud pair"
   echo "It shows a code like 7K3Q-D2XM-9APB-40RT (no letter O: round characters are zeros)."
   read -rp "Type the code here: " code
+  if [ "$net" = tailscale ]; then
+    musiplex-cloud join "$code"
+  else
   read -rp "The router's outside port for this backup [8444; the next free one if another backup has it]: " outside
   outside="${outside:-8444}"
   [[ "$outside" =~ ^[0-9]+$ ]] || die "That isn't a port number."
@@ -186,6 +211,7 @@ elif ! grep -q '"role": "backup"' "$data/node.json" 2>/dev/null; then
   # Another backup may have that port already: then the first server gave this one the next free one.
   given="$(sed -nE 's/.*"public": *"https:\/\/[^":]+:([0-9]+)".*/\1/p' "$data/node.json" 2>/dev/null | head -n 1)"
   [ -n "$given" ] && [ "$given" != "$outside" ] && { outside="$given"; echo "$outside" > "$conf/outside"; }
+  fi
 fi
 
 say "Keeping it running (termux-services), and starting it when the device turns on (Termux:Boot)"
@@ -196,8 +222,8 @@ service() {   # name, command
   ln -sf "$PREFIX/share/termux-services/svlogger" "$sv/$1/log/run"
 }
 service musiplex-online "exec $py $app/Linux/cloud/musiplex_cloud.py --data $data serve"
-[ "$role" = main ] && service musiplex-caddy "exec $PREFIX/bin/caddy run --config $conf/Caddyfile --adapter caddyfile"
-if [ -f "$conf/duckdns" ]; then
+[ "$role" = main ] && [ "$net" = ports ] && service musiplex-caddy "exec $PREFIX/bin/caddy run --config $conf/Caddyfile --adapter caddyfile"
+if [ "$net" = ports ] && [ -f "$conf/duckdns" ]; then
   # Your home network (like 192.168.1): the address is only updated from there (3.3.6).
   net="$("$py" -c 'import ipaddress,socket
 s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
@@ -244,6 +270,21 @@ done
 lan="$("$py" -c 'import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("192.0.2.1", 9)); print(s.getsockname()[0])' 2>/dev/null || echo "this device's Wi-Fi address")"
 
 echo
+if [ "$net" = tailscale ]; then
+  if [ -n "$ok" ]; then echo "Musiplex Online is running on this device."; else
+    echo "It didn't answer yet. Its log: tail $PREFIX/var/log/sv/musiplex-online/current"; fi
+  cat <<EOF
+
+Your address over Tailscale:  http://$domain:8780
+
+Install Tailscale on your phone and computers (tailscale.com/download) and sign in with the same
+account. There's nothing to set on your router.
+  - Sign in on your devices: in Musiplex, menu › Musiplex Online, type the address above.
+  - Add a backup server (Android, Linux, Windows or Mac), on your first server: musiplex-cloud pair
+  - Logs: tail $PREFIX/var/log/sv/musiplex-online/current
+EOF
+  exit 0
+fi
 if [ "$role" = backup ]; then
   if [ -n "$ok" ]; then echo "The backup server is running on this device. It copies everything from your first server now."; else
     echo "It didn't answer yet. Its log: tail $PREFIX/var/log/sv/musiplex-online/current"; fi

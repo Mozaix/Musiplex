@@ -220,6 +220,8 @@ class App:
             "caddy": installed and role == "main" and active("musiplex-caddy"),
             "role": role,
             "domain": info.get("domain"),
+            "net": info.get("net") or "ports",
+            "tailscale": pair_code.tail_ip(),
             "outside": info.get("outside"),
             "httpsPort": info.get("https_port"),
             "httpPort": info.get("http_port"),
@@ -251,8 +253,12 @@ class App:
         if not self.source:
             raise ValueError("Open the Musiplex download (Set Up Musiplex Server) to set up or update.")
         role = "backup" if a.get("role") == "backup" else "main"
-        keep: dict[str, str] = {"role": role, "awake": "yes" if a.get("awake", True) else "no"}
-        if not a.get("resume"):
+        keep: dict[str, str] = {"role": role, "awake": "yes" if a.get("awake", True) else "no",
+                                "net": "tailscale" if a.get("net") == "tailscale" else "ports"}
+        tailscale = keep["net"] == "tailscale"
+        if tailscale and not pair_code.tail_ip():
+            raise ValueError("Tailscale isn't on here yet. Install it from tailscale.com/download, sign in, turn it on, and try again.")
+        if not a.get("resume") and not tailscale:
             sub = re.sub(r"\.duckdns\.org$", "", str(a.get("sub", "")).strip().lower())
             if not re.fullmatch(r"[a-z0-9-]+", sub):
                 raise ValueError("Type the DuckDNS name you picked (letters, numbers and dashes).")
@@ -280,6 +286,9 @@ class App:
                 raise ValueError("That pairing code isn't complete. It's 16 letters and numbers, like "
                                  "7K3Q-D2XM-9APB-40RT, from Add a Backup (or musiplex-cloud pair) on your first server."
                                  if typed else "Type the pairing code from your first server (Add a Backup, or musiplex-cloud pair).")
+            if tailscale != (len(code) == 24):
+                raise ValueError("That code is from a server that " + ("uses router ports: choose that in step 2." if tailscale else
+                                                                       "uses Tailscale: choose Tailscale in step 2."))
             keep["code"] = code
             outside = str(a.get("outside", "") or "8444").strip()
             if not outside.isdigit() or not 0 < int(outside) < 65536:
@@ -382,7 +391,7 @@ class App:
 
     def action(self, what: str) -> str:
         cloud = "/usr/local/bin/musiplex-cloud"
-        if re.fullmatch(r"unpair-\d{1,5}", what):
+        if re.fullmatch(r"unpair-(\d{1,5}|\d{1,3}(\.\d{1,3}){3})", what):
             got = subprocess.run(as_root([cloud, "unpair", what[7:]]), capture_output=True, text=True, timeout=120)
             if got.returncode:
                 raise ValueError((got.stderr or got.stdout).strip() or "The password wasn't given, so nothing was changed.")
@@ -395,7 +404,7 @@ class App:
             if got.returncode:
                 raise ValueError((got.stderr or got.stdout).strip() or "The password wasn't given, so nothing was changed.")
             return got.stdout.strip()
-        units = ["musiplex-cloud"] + (["musiplex-caddy"] if read_json(INFO).get("role") == "main" else [])
+        units = ["musiplex-cloud"] + (["musiplex-caddy"] if read_json(INFO).get("role") == "main" and read_json(INFO).get("net") != "tailscale" else [])
         if what in ("restart", "stop", "start"):
             cmd = as_root(["systemctl", what, *units])
         elif what == "invite":

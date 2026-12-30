@@ -1,6 +1,6 @@
 """Musiplex Online servers that cover for each other (two since 3.2, as many as you like since 4.1).
 
-A main server and its backups (any mix of Android and Linux, usually all at home) keep the same
+A main server and its backups (any mix of Android, Linux, Windows and Mac, usually all at home) keep the same
 accounts, sign-ins, music, playlists and history. Each copies what the others have newer, every
 few seconds, over HTTPS with the main server's certificate (so it's encrypted even at home).
 The apps know every address and switch to another one by themselves when one stops answering.
@@ -12,6 +12,11 @@ The apps know every address and switch to another one by themselves when one sto
 - The main server introduces its backups to each other (each two get a secret of their own), so
   they keep copying from one another while the main server is off.
 
+Over Tailscale instead (4.4): no router ports, no DuckDNS, no Caddy. Each server answers on its own
+Tailscale address (http://100.x.y.z:8780; Tailscale encrypts it), only there, and only your own devices
+with Tailscale on can reach it. The servers needn't be in the same home.
+
+          musiplex-cloud tailscale       (on the main server) use Tailscale from now on
 Pairing:  musiplex-cloud pair            (on the main server) shows a code, good for an hour
           musiplex-cloud join CODE ...   (on the backup; the setup does this for you)
           musiplex-cloud servers         every server of this account, and whether it's on
@@ -30,6 +35,7 @@ import hmac
 import ipaddress
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -44,10 +50,11 @@ from aiohttp import ClientSession, ClientTimeout, web
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pair_code  # noqa: E402
 
-EVERY = 15                      # seconds between looks at the other server
+EVERY = float(os.environ.get("MUSIPLEX_PAIR_EVERY") or 15)                      # seconds between looks at the other server
 SETTLE_NS = 3_000_000_000       # files changed in the last 3 s aren't offered yet (still being written)
 GONE_LIFE = 30 * 86400          # remember deletions this long
 MOST = 12                       # backups one main server takes
+FOLDS = os.name == "nt" or sys.platform == "darwin"   # "Song" and "song" are the same file here
 TEST = os.environ.get("MUSIPLEX_PAIR_TEST") == "1"   # allows http:// between two servers on one machine
 
 
@@ -66,13 +73,33 @@ def lan_ip() -> str | None:
         return None
 
 
+def on_tailnet(ip) -> bool:
+    """Is this one of the addresses Tailscale gives out? (Tests: this computer itself.)"""
+    try:
+        return ipaddress.IPv4Address(ip) in pair_code.TAILNET or (TEST and str(ip).startswith("127."))
+    except ValueError:
+        return False
+
+
+def tail_ip() -> str | None:
+    """This device's Tailscale address, while Tailscale is on (no packet is sent)."""
+    if TEST and os.environ.get("MUSIPLEX_PAIR_TAILNET"):
+        return os.environ["MUSIPLEX_PAIR_TAILNET"]
+    return pair_code.tail_ip()
+
+
+def tail_url(url) -> bool:
+    """http is only ever used inside Tailscale, which encrypts it."""
+    m = re.fullmatch(r"http://(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})", str(url or ""))
+    return bool(m) and on_tailnet(m.group(1)) and 0 < int(m.group(2)) < 65536
+
+
 def lan_url(ip: str | None, port) -> str | None:
     return f"https://{ip}:{int(port)}" if ip and port else None
 
 
 def good_lan_url(url) -> bool:
     """An address the other server may tell us it has moved to: https on a home-network address."""
-    import re
     m = re.fullmatch(r"(https|http)://(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})", str(url or ""))
     if not m or (m.group(1) == "http" and not TEST) or not 0 < int(m.group(3)) < 65536:
         return False
@@ -88,7 +115,10 @@ def make_code(ip: str, port: int, secret: bytes) -> str:
 
 def read_code(code: str) -> tuple[str, int, str]:
     """The main server's address and port, and the one-time secret (new and pre-3.3.5 codes)."""
-    return pair_code.read(code, lan_ip())
+    ip, port, once = pair_code.read(code, lan_ip())
+    if TEST and os.environ.get("MUSIPLEX_PAIR_MAIN"):
+        ip = os.environ["MUSIPLEX_PAIR_MAIN"].split("://", 1)[1].rsplit(":", 1)[0]
+    return ip, port, once
 
 
 def skipped(rel: str) -> bool:
@@ -161,6 +191,11 @@ class Node:
         return self.db.get("role") == "backup"
 
     @property
+    def tailnet(self) -> bool:
+        """Reached over Tailscale (4.4), not through ports on the router."""
+        return self.db.get("net") == "tailscale"
+
+    @property
     def peer(self) -> dict | None:
         """The main server (on a backup), or the first backup (on the main server)."""
         p = self.db.get("peer")
@@ -189,6 +224,8 @@ class Node:
 
     def own_url(self) -> str | None:
         """How the other server reaches this one at home right now (it changes with the Wi‑Fi)."""
+        if self.tailnet:
+            return f"http://{self.db['tail_ip']}:{self.db['tail_port']}"
         port = self.db.get("https_port") if self.backup else self.db.get("lan_port")
         return lan_url(lan_ip(), port)
 
@@ -196,9 +233,12 @@ class Node:
         """The other server says it's at a new home-network address (a new Wi‑Fi, or a new
         address from the router): use that from now on."""
         peer = peer or self.peer
-        if not peer or not good_lan_url(url) or url == peer["url"]:
+        tail = bool(peer) and tail_url(peer["url"])
+        if not peer or not (tail_url(url) if tail else good_lan_url(url)) or url == peer["url"]:
             return False
         peer["url"] = url
+        if tail:
+            peer["public"] = url
         self.save()
         print(f"The other server is now at {url}.", flush=True)
         return True
@@ -282,6 +322,8 @@ class Pair:
         self.scanned: tuple | None = None
         self.scanning = threading.Lock()
         self.moved: set[str] = set()    # people whose server has to start again (their accounts changed)
+        self.refused: dict[str, tuple[int, float]] = {}   # files this disk didn't take, and when to try again
+        self.tail_open = False
         self.asked = -99.0              # when the others were last asked for a sign-in this one doesn't know
 
     def link(self, peer: dict) -> Link:
@@ -308,21 +350,51 @@ class Pair:
         tmp.write_text(json.dumps(self.index))
         tmp.replace(self.index_file)
 
+    def path(self, rel: str) -> Path:
+        """Where a file is on this disk (Windows can't write every name as it is)."""
+        if os.name == "nt":
+            from musiplex_server import disk_name
+            rel = disk_name(rel)
+        return self.data / rel
+
+    def keep_time(self, rel: str, target: Path, mtime: int):
+        """Gives a copy the original's time. Windows keeps times less exactly than Linux, and on Windows and a
+        Mac "Song" and "song" are one file: what it's really called and when it's from are remembered,
+        or the copy would look older than the original and be copied again, for ever (4.4)."""
+        os.utime(target, ns=(mtime, mtime))
+        kept = target.stat().st_mtime_ns
+        times = self.index.setdefault("times", {})
+        if kept != mtime:
+            times[rel] = [kept, mtime]
+        else:
+            times.pop(rel, None)
+        if FOLDS:
+            self.index.setdefault("names", {})[rel.casefold()] = rel
+
     def scan(self) -> dict[str, list[int]]:
         files: dict[str, list[int]] = {}
+        times, called = self.index.get("times", {}), self.index.get("names", {})
+        if os.name == "nt":
+            from musiplex_server import real_name
+        else:
+            real_name = str
         root = str(self.data)
         for folder, dirs, names in os.walk(root):
             dirs[:] = [d for d in dirs if not d.startswith(".")]
             for n in names:
                 full = os.path.join(folder, n)
                 rel = os.path.relpath(full, root).replace(os.sep, "/")
+                rel = real_name(rel)
+                if called:
+                    rel = called.get(rel.casefold(), rel)
                 if skipped(rel):
                     continue
                 try:
                     st = os.stat(full)
                 except OSError:
                     continue
-                files[rel] = [st.st_mtime_ns, st.st_size]
+                kept = times.get(rel)
+                files[rel] = [kept[1] if kept and kept[0] == st.st_mtime_ns else st.st_mtime_ns, st.st_size]
         return files
 
     def local(self, age: float = 0) -> tuple[dict, dict]:
@@ -347,7 +419,9 @@ class Pair:
             gone.pop(rel, None)
         for rel in [r for r, v in gone.items() if t - v > GONE_LIFE * 1_000_000_000]:
             del gone[rel]
-        self.index = {"files": {r: v[0] for r, v in files.items()}, "gone": gone}
+        self.index = {"files": {r: v[0] for r, v in files.items()}, "gone": gone,
+                      "times": {r: v for r, v in self.index.get("times", {}).items() if r in files},
+                      "names": {k: r for k, r in self.index.get("names", {}).items() if r in files}}
         self._save_index()
         return files, gone
 
@@ -395,7 +469,8 @@ class Pair:
             port = int(body.get("port", 0))
         except (TypeError, ValueError):
             port = 0
-        if not (url.startswith("https://") or TEST) or not 0 < port < 65536 or len(secret) < 40:
+        tail = self.node.tailnet
+        if not (tail_url(url) if tail else url.startswith("https://") or TEST) or not 0 < port < 65536 or len(secret) < 40:
             return web.json_response({"error": "The backup sent an incomplete request. Update Musiplex on it and try again."}, status=400)
         # A server before 4.2 can't read passwords kept the 4.2 way: signing in there would say "wrong password".
         if body.get("strong") is not True and any("n" in (u.get("password") or {}) for u in self.accounts.users.values()):
@@ -411,6 +486,7 @@ class Pair:
         rest = [p for p in self.node.peers if not (pid and p.get("id") == pid) and p["url"] != url]
         if len(rest) >= MOST:
             return web.json_response({"error": f"This server already has {MOST} backups. Take one out first: musiplex-cloud unpair PORT"}, status=409)
+        # Over Tailscale each server has an address of its own, so there are no ports to hand out.
         # Each backup has its own outside port: the one it asked for, or the next one that's free.
         taken = {port_of(p.get("public")) for p in rest} | {443}
         asked = port
@@ -419,6 +495,8 @@ class Pair:
         public = f"https://{domain_of(mine)}" + ("" if port == 443 else f":{port}")
         if TEST and body.get("public"):
             public = str(body["public"])
+        if tail:
+            public = url
         pairing["usedBy"] = url                      # the same backup can try again within the hour
         self.node.db["pairing"] = pairing
         self.node.db.update(role="main", public=mine)
@@ -461,7 +539,10 @@ class Pair:
         for c in cluster[:MOST]:
             if not (isinstance(c, dict) and all(isinstance(c.get(k), str) for k in ("id", "url", "domain", "secret", "public"))):
                 continue
-            if len(c["secret"]) < 40 or not (TEST or good_lan_url(c["url"])) or c["domain"] != self.node.peer["domain"]:
+            if self.node.tailnet:
+                if not tail_url(c["url"]) or c["public"] != c["url"]:
+                    continue
+            if len(c["secret"]) < 40 or not (TEST or self.node.tailnet or good_lan_url(c["url"])) or c["domain"] != self.node.peer["domain"]:
                 continue
             old = have.get(c["id"])
             # It tells this one its own new address itself: the main server's may be older.
@@ -487,7 +568,7 @@ class Pair:
         rel = request.query.get("p", "")
         if not safe(rel) or skipped(rel):
             return web.json_response({"error": "no"}, status=404)
-        path = self.data / rel
+        path = self.path(rel)
         if not path.is_file():
             return web.json_response({"error": "gone"}, status=404)
         return web.FileResponse(path, headers={"Cache-Control": "no-store"})
@@ -563,7 +644,7 @@ class Pair:
 
     async def fetch(self, peer: dict, rel: str, mtime: int, size: int) -> bool | None:
         """True: copied. None: it was the same as ours (only the time differed). False: didn't work."""
-        target = self.data / rel
+        target = self.path(rel)
         if shutil.disk_usage(self.data).free < size + (2 << 30):      # always keep 2 GB free
             self.last_error = "Not enough space here to copy everything from the other server."
             return False
@@ -577,14 +658,19 @@ class Pair:
                 with open(tmp, "wb") as f:
                     async for chunk in r.content.iter_chunked(1 << 16):
                         f.write(chunk)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if target.is_file() and target.stat().st_size == tmp.stat().st_size and same(target, tmp):
-                os.utime(target, ns=(mtime, mtime))
-                return None
-            if rel == "accounts.json":
-                os.chmod(tmp, 0o600)
-            os.replace(tmp, target)
-            os.utime(target, ns=(mtime, mtime))
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if target.is_file() and target.stat().st_size == tmp.stat().st_size and same(target, tmp):
+                    self.keep_time(rel, target, mtime)
+                    return None
+                if rel == "accounts.json":
+                    os.chmod(tmp, 0o600)
+                os.replace(tmp, target)
+                self.keep_time(rel, target, mtime)
+            except OSError as e:           # in use (Windows), or a name this disk can't have: the rest still goes on
+                self.refused[rel] = (mtime, time.time() + (60 if isinstance(e, PermissionError) else 3600))
+                print(f"Couldn't write {rel} here ({e.strerror or e}).", flush=True)
+                return False
             return True
         finally:
             tmp.unlink(missing_ok=True)
@@ -609,6 +695,9 @@ class Pair:
         files, gone = await asyncio.get_running_loop().run_in_executor(None, self.local, 5)
         touched: set[str] = set()
         changed = False
+        # Where "Song" and "song" are one file: of two there, the first is kept; one that was renamed isn't deleted.
+        here = {rel.casefold(): rel for rel in files} if FOLDS else {}
+        there = {rel.casefold() for rel in theirs.get("files", {})} if FOLDS else set()
         for rel, (mtime, size) in theirs.get("files", {}).items():
             if not safe(rel) or skipped(rel) or (link.merges and rel == "accounts.json"):
                 continue
@@ -616,6 +705,13 @@ class Pair:
                 continue
             mine = files.get(rel)
             if mine and mine[0] >= mtime:
+                continue
+            if FOLDS and not mine:
+                twin = here.setdefault(rel.casefold(), rel)
+                if twin != rel and twin in theirs["files"]:
+                    continue
+            no = self.refused.get(rel)
+            if no and no[0] == mtime and time.time() < no[1]:
                 continue
             got = await self.fetch(peer, rel, mtime, size)
             self.scanned = None                            # the last look is out of date now
@@ -630,8 +726,14 @@ class Pair:
                 continue
             mine = files.get(rel)
             if mine and mine[0] < when:
-                (self.data / rel).unlink(missing_ok=True)
                 self.scanned = None
+                if FOLDS and rel.casefold() in there:      # only its capitals changed: it's the same file here
+                    self.index["files"].pop(rel, None)
+                    continue
+                try:
+                    self.path(rel).unlink(missing_ok=True)
+                except OSError:                            # playing right now (Windows): at a later look
+                    continue
                 gone[rel] = when
                 self.index["files"].pop(rel, None)
                 touched.add(rel)
@@ -722,6 +824,8 @@ class Pair:
                   "servers": [{"address": p.get("public"), "home": p.get("url"), "role": "main" if self.node.backup and i == 0 else "backup",
                                "online": time.time() - self.link(p).heard < 60, "lastSync": self.link(p).ok or None}
                               for i, p in enumerate(self.node.peers)]}
+        if self.node.tailnet:
+            status["tailscale"] = tail_ip() == self.node.db.get("tail_ip")
         if self.node.backup and peer and self.node.db.get("https_port") and not self.https_open:
             status["serving"] = False
             status["problem"] = ("Not taking over yet: it needs a copy of the main server's certificate, which it "
@@ -764,8 +868,30 @@ class Pair:
                     link.fails += 1
                     # One that stays off is asked once a minute, so it doesn't hold up the others.
                     link.next = time.time() + (60 if link.fails > 8 and len(self.node.peers) > 1 else 0)
+            await self.open_tailnet()
             self.write_status()
             await asyncio.sleep(EVERY)
+
+    async def open_tailnet(self):
+        """Answers on this server's Tailscale address, and on no other (4.4). Tailscale may start later
+        than this does, or be turned off for a while: tried again at every look."""
+        if not self.node.tailnet or not self.runner:
+            return
+        ip, port = self.node.db.get("tail_ip"), int(self.node.db.get("tail_port") or 8780)
+        on = tail_ip() == ip
+        if on and not self.tail_open:
+            try:
+                await web.TCPSite(self.runner, ip, port).start()
+            except OSError as e:
+                self.last_error = f"Can't answer on Tailscale's address yet ({e.strerror or e})."
+                return
+            self.tail_open = True
+            print(f"Tailscale: this server is at http://{ip}:{port}", flush=True)
+        off = "Tailscale is off on this computer, so nobody can reach this server. Turn it on."
+        if not on:
+            self.last_error = off
+        elif self.last_error == off or self.last_error.startswith("Can't answer on Tailscale"):
+            self.last_error = ""
 
     # ---- the backup's own HTTPS
 
@@ -789,6 +915,7 @@ class Pair:
                 # asking in the background (3.3.6). Before, it gave up after 10 minutes until restarted.
                 print("Backup server: waiting for the main server's certificate before opening HTTPS", flush=True)
                 asyncio.ensure_future(self.wait_for_cert())
+        await self.open_tailnet()
         asyncio.ensure_future(self.loop())
 
     async def open_https(self) -> bool:
@@ -827,6 +954,10 @@ def pair_command(data: Path, port: int | None, ip: str | None):
     node = Node(data)
     if node.backup:
         raise SystemExit("This is a backup server. Run pair on your main server.")
+    if node.tailnet:
+        ip, port = node.db["tail_ip"], node.db["tail_port"]
+        if tail_ip() != ip:
+            raise SystemExit("Tailscale is off on this computer (or has a new address: then run musiplex-cloud tailscale again). Turn it on and try again.")
     ip = ip or lan_ip()
     if not ip:
         raise SystemExit("Couldn't find this device's home-network address. Give it: musiplex-cloud pair --ip 192.168.1.23")
@@ -840,13 +971,37 @@ def pair_command(data: Path, port: int | None, ip: str | None):
             port = 443
     secret = secrets.token_bytes(6)
     node.db["pairing"] = {"secret": secret.hex(), "until": time.time() + 3600}
-    node.db["lan_port"] = port
+    if not node.tailnet:
+        node.db["lan_port"] = port
     node.save()
     print("Pairing code for your backup server (works for an hour):\n")
     print("   " + make_code(ip, port, secret) + "\n")
     print(pair_code.NOTE)
     print(f"It points to this server at {ip}, port {port}. On the backup, run its setup and choose")
     print("\"a backup for my first server\", then type this code.")
+
+
+def tailscale_command(accounts, port: int):
+    """On the main server: reached over Tailscale from now on, instead of through the router."""
+    node = Node(accounts.data)
+    if node.backup:
+        raise SystemExit("This is a backup server. Run this on your main server; then add this one again with a new code.")
+    ip = tail_ip()
+    if not ip:
+        raise SystemExit("Tailscale isn't on here. Install it from tailscale.com/download, sign in, turn it on, and run this again.")
+    url = f"http://{ip}:{port}"
+    again = not node.tailnet and node.peers
+    if again:                                   # they were reached at home by certificate: each joins again
+        node.set_peers([])
+        node.db.pop("mesh", None)
+    node.db.update(role="main", net="tailscale", tail_ip=ip, tail_port=port, public=url)
+    node.save()
+    accounts.settings["public"] = url
+    accounts.settings["servers"] = [url] + [p["public"] for p in node.peers if p.get("public")]
+    accounts.save()
+    print(f"This server is at {url}, for your own devices with Tailscale on. Nothing to set on the router.")
+    if again:
+        print("Add each backup again: musiplex-cloud pair here, and its code on the backup.")
 
 
 async def certificate_name(ip: str, port: int, domain: str | None = None) -> str:
@@ -871,7 +1026,8 @@ async def join_async(data: Path, code: str, url: str, port: int, https_port: int
     ip, main_port, once = read_code(code)
     secret = secrets.token_urlsafe(48)
     node = Node(data)
-    main_url = f"https://{ip}:{main_port}"
+    tail = on_tailnet(ip)
+    main_url = f"{'http' if tail else 'https'}://{ip}:{main_port}"
     if TEST and os.environ.get("MUSIPLEX_PAIR_MAIN"):
         main_url = os.environ["MUSIPLEX_PAIR_MAIN"]
     extra: dict = {}
@@ -902,14 +1058,19 @@ async def join_async(data: Path, code: str, url: str, port: int, https_port: int
             if r.status != 200:
                 raise SystemExit(got.get("error") or f"The main server said {r.status}.")
     domain, public = got["domain"], got["yours"]
-    node.db.update(role="backup", public=public, https_port=https_port, others=[],
+    if tail:
+        at = url.rsplit("//", 1)[1].rsplit(":", 1)
+        node.db.update(net="tailscale", tail_ip=at[0], tail_port=int(at[1]))
+    else:
+        node.db.pop("net", None)
+    node.db.update(role="backup", public=public, https_port=None if tail else https_port, others=[],
                    peer={"url": main_url, "domain": domain, "secret": secret, "public": got["public"]})
     node.save()
     return public
 
 
 def join_command(data: Path, code: str, url: str | None, port: int, https_port: int, yes: bool = False,
-                 expect: str | None = None):
+                 expect: str | None = None, here: int = 8780):
     expect = (expect or "").strip().lower() or None
 
     def confirm(domain: str) -> bool:
@@ -929,6 +1090,16 @@ def join_command(data: Path, code: str, url: str | None, port: int, https_port: 
     if has_people and not Node(data).backup:
         raise SystemExit("This server already has its own accounts. A backup starts empty and copies everything "
                          "from the main server; move this server's data folder away first if you're sure.")
+    try:
+        tail = on_tailnet(read_code(code)[0])
+    except ValueError as e:
+        raise SystemExit(str(e))
+    if tail and not url:
+        mine = tail_ip()
+        if not mine:
+            raise SystemExit("That code is from a server on Tailscale, and Tailscale isn't on here. Install it from "
+                             "tailscale.com/download, sign in with the same account, turn it on, and try again.")
+        url = f"http://{mine}:{here}"
     ip = lan_ip()
     url = url or (f"https://{ip}:{https_port}" if ip else None)
     if not url:
@@ -938,8 +1109,14 @@ def join_command(data: Path, code: str, url: str | None, port: int, https_port: 
     except ValueError as e:
         raise SystemExit(str(e))
     except (OSError, asyncio.TimeoutError) as e:
+        if tail:
+            raise SystemExit(f"Couldn't reach the main server ({e}). Is it on, with Tailscale on there and here, "
+                             "signed in with the same account?")
         raise SystemExit(f"Couldn't reach the main server ({e}). Is it on, on the same home network (a "
                          "Wi‑Fi repeater with its own network can keep them apart), and is the code right?")
+    if tail:
+        print(f"Joined. This backup is at {public}, over Tailscale. Nothing to set on the router.")
+        return
     if port_of(public) != port and not TEST:
         print(f"Port {port} is another backup's, so this one is on port {port_of(public)}.")
     print(f"Joined. This backup will be at {public} once your router forwards that port here.")
@@ -961,12 +1138,16 @@ def unpair_command(data: Path, which: str):
     node = Node(data)
     if node.backup:
         raise SystemExit("This is a backup server. Run unpair on your main server.")
-    port = port_of(which if ":" in which else f"x:{which}")
-    gone = [p for p in node.peers if port_of(p.get("public")) == port]
+    if node.tailnet:                 # they all have the same port: by address
+        ip = which.split("://", 1)[-1].split(":", 1)[0].strip()
+        gone = [p for p in node.peers if ip and str(p.get("public")).split("://", 1)[-1].split(":", 1)[0] == ip]
+    else:
+        port = port_of(which if ":" in which else f"x:{which}")
+        gone = [p for p in node.peers if port_of(p.get("public")) == port]
     if not gone or not which.strip():
-        raise SystemExit("No backup has that port. See them all: musiplex-cloud servers")
+        raise SystemExit(f"No backup has that {'address' if node.tailnet else 'port'}. See them all: musiplex-cloud servers")
     ids = {p.get("id") for p in gone}
     node.set_peers([p for p in node.peers if p not in gone])
     node.db["mesh"] = {k: v for k, v in (node.db.get("mesh") or {}).items() if not ids & set(k.split("|"))}
     node.save()
-    print(f"{gone[0].get('public')} is out. You can turn it off and remove its router rule.")
+    print(f"{gone[0].get('public')} is out. You can turn it off{'' if node.tailnet else ' and remove its router rule'}.")
