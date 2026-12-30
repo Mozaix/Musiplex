@@ -19,6 +19,8 @@ struct StagePlayer<Cover: View, Bar: View, Buttons: View, Foot: View>: View {
     /// Under the play buttons: where it plays, how loud.
     @ViewBuilder let foot: Foot
     @AppStorage("showLyrics") private var showLyrics = true
+    /// How tall `foot` is: the iPad has more there than the Mac, and the cover makes room for it.
+    @State private var footHeight: CGFloat = 40
     private var lyrics: LyricsStore { .shared }
 
     /// Why there are no words, once that's known.
@@ -40,7 +42,7 @@ struct StagePlayer<Cover: View, Bar: View, Buttons: View, Foot: View>: View {
                 topBar.padding(.top, top).padding(.horizontal, 28)
                 Group {
                     if sung, across {
-                        let side = max(220, min(size.width * 0.36, size.height - top - 350))
+                        let side = max(220, min(size.width * 0.36, size.height - top - 340 - footHeight))
                         HStack(spacing: size.width * 0.05) {
                             VStack(spacing: 20) {
                                 Spacer(minLength: 0)
@@ -60,7 +62,7 @@ struct StagePlayer<Cover: View, Bar: View, Buttons: View, Foot: View>: View {
                         }
                         .padding(.top, 8)
                     } else {
-                        let side = max(200, min(size.width * 0.62, size.height - top - 360, 720))
+                        let side = max(200, min(size.width * 0.62, size.height - top - 340 - footHeight, 720))
                         VStack(spacing: 22) {
                             Spacer(minLength: 0)
                             art(side)
@@ -144,7 +146,8 @@ struct StagePlayer<Cover: View, Bar: View, Buttons: View, Foot: View>: View {
                 control(state.repeatMode == .one ? "repeat.1" : "repeat", "Repeat", 19, on: state.repeatMode != .off) { send("repeat", nil) }
             }
             .buttonStyle(.plain)
-            foot
+            VStack(spacing: 14) { foot }
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { footHeight = $0 }
             if let missing { Text(missing).font(.caption).foregroundStyle(Theme.dim) }
         }
         .frame(maxWidth: 560)

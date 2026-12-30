@@ -144,13 +144,14 @@ def name_shortcut(lnk: Path):
     ole, shell = ctypes.windll.ole32, ctypes.windll.shell32
     ole.CoInitialize(None)
     key, kind, store = Key(pid=5), GUID(), ctypes.c_void_p()
+    value = Value(kind=31, text=APP_ID)             # kept in a name: Windows reads it through its address
     ole.CLSIDFromString("{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}", ctypes.byref(key.format))       # AppUserModel.ID
     ole.CLSIDFromString("{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}", ctypes.byref(kind))             # IPropertyStore
     if shell.SHGetPropertyStoreFromParsingName(str(lnk), None, 2, ctypes.byref(kind), ctypes.byref(store)) or not store:
         return False
     table = ctypes.cast(ctypes.cast(store, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
     call = lambda n, *types: ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *types)(table[n])
-    done = call(6, ctypes.c_void_p, ctypes.c_void_p)(store, ctypes.addressof(key), ctypes.addressof(Value(kind=31, text=APP_ID))) == 0 \
+    done = call(6, ctypes.c_void_p, ctypes.c_void_p)(store, ctypes.addressof(key), ctypes.addressof(value)) == 0 \
         and call(7)(store) == 0
     call(2)(store)
     return done
@@ -171,10 +172,11 @@ def make_shortcut(target: Path):
           "$p=$w.CreateShortcut($_.FullName);if($p.TargetPath -eq $env:EXE){$p.IconLocation=$env:ICO+',0';$p.Save();$_.FullName}}")
     try:
         SHORTCUT.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
-                       env={**os.environ, "LNK": str(SHORTCUT), "EXE": str(target), "ICO": str(logo_file() or target),
-                            "PINNED": str(PINNED)}, creationflags=NO_WINDOW, timeout=20)
-        for lnk in [SHORTCUT, *PINNED.glob("Musiplex*.lnk")]:
+        out = subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps], capture_output=True, text=True,
+                             env={**os.environ, "LNK": str(SHORTCUT), "EXE": str(target), "ICO": str(logo_file() or target),
+                                  "PINNED": str(PINNED)}, creationflags=NO_WINDOW, timeout=20)
+        # Only the ones that open this app: Musiplex Server can be pinned too.
+        for lnk in [SHORTCUT, *(Path(l.strip()) for l in out.stdout.splitlines() if l.strip())]:
             name_shortcut(lnk)
     except Exception:
         pass
