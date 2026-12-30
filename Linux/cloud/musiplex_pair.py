@@ -48,6 +48,7 @@ from pathlib import Path
 from aiohttp import ClientSession, ClientTimeout, web
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.append(str(Path(__file__).resolve().parent.parent))      # musiplex_server: how names are written on Windows
 import pair_code  # noqa: E402
 
 EVERY = float(os.environ.get("MUSIPLEX_PAIR_EVERY") or 15)                      # seconds between looks at the other server
