@@ -251,6 +251,7 @@ struct PhoneRoot: View {
         }
         .background(GlowView(id: model.currentTrack?.id))        // behind the menu strip's corners
         .sensoryFeedback(.selection, trigger: tab)
+        .accessibilityHidden(model.showPlayer)                   // VoiceOver stays on the player over it
         .overlay {
             if model.showPlayer {
                 NowPlayingView(space: playerSpace) { model.showPlayer = false }

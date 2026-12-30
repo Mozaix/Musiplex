@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    private var covered: Bool { model.showPlayer && model.shownTrack != nil }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -15,10 +16,13 @@ struct RootView: View {
             .padding(.top, Theme.floats ? 5 : 0)
             PlayerBar()
         }
+        // Under the full-screen player, nothing here can be clicked or read out.
+        .allowsHitTesting(!covered)
+        .accessibilityHidden(covered)
         .foregroundStyle(Theme.text)
         .background(GlowView(id: model.onlineHere ? model.online.live.localArtID : model.session.state.currentID))
         .overlay {
-            if model.showPlayer, model.shownTrack != nil { FullPlayer().transition(.move(edge: .bottom)) }
+            if covered { FullPlayer().transition(.move(edge: .bottom)) }
         }
         .animation(.spring(response: 0.42, dampingFraction: 0.88), value: model.showPlayer)
         .ignoresSafeArea()
