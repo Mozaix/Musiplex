@@ -2,7 +2,7 @@
 (and its button in the taskbar), the tray and the Start menu's shortcut (4.4; it used to change the page only).
 
     python Windows/check_logo.py [--shots FOLDER]"""
-import ctypes
+import io
 import json
 import os
 import subprocess
@@ -64,27 +64,27 @@ def run():
         time.sleep(3)
         seen = {}
         for name in ("bars", "pulse", "record"):
-            before = mw.LOGO.read_bytes() if mw.LOGO.exists() else b""
+            before = mw.logo_file()
             main.evaluate_js(f"logo={json.dumps(name)};store.set('logo',logo);redress()")
             for _ in range(40):
-                if mw.LOGO.exists() and mw.LOGO.read_bytes() != before:
+                if mw.logo_file() != before:
                     break
                 time.sleep(0.25)
             time.sleep(2)
-            ok(f"{name}: a new icon file", mw.LOGO.exists() and mw.LOGO.read_bytes() != before)
-            sizes = Image.open(mw.LOGO).info.get("sizes", set())
+            ok(f"{name}: a new icon file", mw.logo_file() != before and len(list(mw.APPDATA.glob("logo-*.ico"))) == 1, mw.logo_file())
+            sizes = Image.open(io.BytesIO(mw.logo_file().read_bytes())).info.get("sizes", set())
             ok(f"{name}: sharp at every size", {(16, 16), (32, 32), (256, 256)} <= set(sizes), sorted(sizes))
             seen[name] = window_icon(main)
             tray = mw.tray_icon[0].icon.convert("RGBA").resize((16, 16)).tobytes() if mw.tray_icon else b""
-            want = Image.open(mw.LOGO).convert("RGBA").resize((16, 16)).tobytes()
+            want = Image.open(io.BytesIO(mw.logo_file().read_bytes())).convert("RGBA").resize((16, 16)).tobytes()
             ok(f"{name}: in the tray", tray == want)
             if SHOTS:
                 SHOTS.mkdir(parents=True, exist_ok=True)
                 ImageGrab.grab().save(SHOTS / f"logo-{name}.png")
-                Image.open(mw.LOGO).save(SHOTS / f"logo-{name}-icon.png")
+                Image.open(io.BytesIO(mw.logo_file().read_bytes())).save(SHOTS / f"logo-{name}-icon.png")
         ok("the window shows each logo as you pick it", len({tuple(v) for v in seen.values()}) == 3)
         at = shortcut_icon()
-        ok("the Start menu's shortcut has it", at.lower().startswith(str(mw.LOGO).lower()), at)
+        ok("the Start menu's shortcut has it", at.lower().startswith(str(mw.logo_file()).lower()), at)
         code = 1 if bad else 0
         print("logo check " + ("FAILED" if bad else "passed"), flush=True)
     except Exception:

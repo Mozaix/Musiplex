@@ -36,7 +36,6 @@ EXE = HOME / "Musiplex.exe"
 LOG = APPDATA / "server.log"
 PREFS = APPDATA / "windows.json"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-LOGO = APPDATA / "logo.ico"                  # the logo picked in Settings (4.4); none: the one in Musiplex.exe
 SHORTCUT = Path(os.environ.get("APPDATA", Path.home())) / "Microsoft/Windows/Start Menu/Programs/Musiplex.lnk"
 NO_WINDOW = 0x08000000
 BUNDLE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
@@ -119,6 +118,13 @@ def install() -> Path:
     return target
 
 
+def logo_file() -> Path | None:
+    """The logo picked in Settings (4.4); None: the one in Musiplex.exe. Each logo has a file of its own:
+    Windows remembers an icon by its file's name, and shows the old one when only what's in it changes."""
+    found = sorted(APPDATA.glob("logo-*.ico"), key=lambda f: f.stat().st_mtime_ns)
+    return found[-1] if found else None
+
+
 def make_shortcut(target: Path):
     """Musiplex in the Start menu, with the logo you picked (4.4)."""
     ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:LNK);"
@@ -126,7 +132,7 @@ def make_shortcut(target: Path):
     try:
         SHORTCUT.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
-                       env={**os.environ, "LNK": str(SHORTCUT), "EXE": str(target), "ICO": str(LOGO if LOGO.exists() else target)},
+                       env={**os.environ, "LNK": str(SHORTCUT), "EXE": str(target), "ICO": str(logo_file() or target)},
                        creationflags=NO_WINDOW, timeout=20)
     except Exception:
         pass
@@ -253,6 +259,7 @@ class Api:
         in the Start menu, straight away (4.4; before, only the page itself changed)."""
         try:
             import base64
+            import hashlib
             import io
             from PIL import Image
             data = base64.b64decode(picture.split(",", 1)[1])
@@ -262,16 +269,21 @@ class Api:
             sizes = [(n, n) for n in (16, 20, 24, 32, 40, 48, 64, 128, 256)]
             out = io.BytesIO()
             img.resize((256, 256), Image.LANCZOS).save(out, "ICO", sizes=sizes)
-            if LOGO.exists() and LOGO.read_bytes() == out.getvalue():
+            APPDATA.mkdir(parents=True, exist_ok=True)
+            new = APPDATA / f"logo-{hashlib.sha256(out.getvalue()).hexdigest()[:12]}.ico"
+            if new == logo_file():
                 return True
-            LOGO.parent.mkdir(parents=True, exist_ok=True)
-            tmp = LOGO.with_suffix(".tmp")
-            tmp.write_bytes(out.getvalue())
-            tmp.replace(LOGO)
+            new.write_bytes(out.getvalue())
+            for old in APPDATA.glob("logo-*.ico"):
+                if old != new:
+                    try:
+                        old.unlink()
+                    except OSError:
+                        os.utime(old, (0, 0))      # in use: next time
             for w in list(windows.values()):
                 use_logo(w)
             if tray_icon:
-                tray_icon[0].icon = Image.open(LOGO)
+                tray_icon[0].icon = Image.open(io.BytesIO(out.getvalue()))
             make_shortcut(EXE if EXE.exists() else Path(sys.executable))
             # Windows keeps old icons in memory until it's told that they changed.
             ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)
@@ -379,14 +391,15 @@ tray_icon: list = []
 def use_logo(window):
     """Puts the picked logo on a window (and so on its button in the taskbar)."""
     form = getattr(window, "native", None)
-    if not LOGO.exists() or form is None:
+    logo = logo_file()
+    if not logo or form is None:
         return
     try:
         from System import Action
         from System.Drawing import Icon
 
         def put():
-            form.Icon = Icon(str(LOGO))
+            form.Icon = Icon(str(logo))
         form.BeginInvoke(Action(put))
     except Exception as e:
         print("logo:", repr(e), flush=True)
@@ -852,7 +865,7 @@ def tray(api: Api, srv):
                          checked=lambda _: srv.stay_awake),
         pystray.MenuItem("Quit Musiplex", quit_all),
     )
-    icon = pystray.Icon("Musiplex", Image.open(LOGO if LOGO.exists() else BUNDLE / "musiplex.png"), "Musiplex", menu)
+    icon = pystray.Icon("Musiplex", Image.open(logo_file() or BUNDLE / "musiplex.png"), "Musiplex", menu)
     icon.run_detached()
     tray_icon[:] = [icon]
 

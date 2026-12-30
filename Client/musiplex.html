@@ -164,7 +164,7 @@ background:var(--thin);backdrop-filter:blur(24px) saturate(1.4);-webkit-backdrop
 .lyr-msg{display:grid;place-items:center;text-align:center;color:var(--dim);font-weight:600;font-size:14px;height:100%}
 #flyr{display:none;flex:1;min-height:0;gap:16px;margin-top:6px}#full.lyr-on #flyr{display:flex}#full.lyr-on #bigdisc,#full.lyr-on .mainscrub{display:none}
 #flyr .side{width:136px;flex:none}#flyr .disc{width:136px;height:136px}#flyr .lyr{flex:1;min-width:0;font-size:19px}
-#lyrbtn.on{color:var(--accent)}
+#lyrbtn.on{color:var(--accent)}#dlbtn:empty{display:none}
 #full .fbar{display:none}#bar .now,.hero .np-title,.hero .np-art,#drawer .deck .disc,#minip .disc,.mus .np-art{cursor:pointer}
 @media (min-width:700px) and (min-height:560px){
 #full .in{max-width:640px}#full .in::before,#full .in::after{content:"";flex:1 0 0}#full .grab{position:absolute;left:0;top:0}
@@ -416,7 +416,8 @@ body.n{background:transparent}
 <symbol id="i-pause" viewBox="0 0 24 24"><rect x="5.5" y="4" width="4.5" height="16" rx="1.2"/><rect x="14" y="4" width="4.5" height="16" rx="1.2"/></symbol>
 <symbol id="i-next" viewBox="0 0 24 24"><path d="M3 6.2v11.6a.8.8 0 0 0 1.2.7l8.3-5.8a.8.8 0 0 0 0-1.4L4.2 5.5a.8.8 0 0 0-1.2.7zm9.5 0v11.6a.8.8 0 0 0 1.2.7l8.3-5.8a.8.8 0 0 0 0-1.4l-8.3-5.8a.8.8 0 0 0-1.2.7z"/></symbol>
 <symbol id="i-prev" viewBox="0 0 24 24"><path d="M21 6.2v11.6a.8.8 0 0 1-1.2.7l-8.3-5.8a.8.8 0 0 1 0-1.4l8.3-5.8a.8.8 0 0 1 1.2.7zm-9.5 0v11.6a.8.8 0 0 1-1.2.7L2 12.7a.8.8 0 0 1 0-1.4l8.3-5.8a.8.8 0 0 1 1.2.7z"/></symbol>
-<symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M17 3l4 4-4 4V8h-2.2c-1.3 0-2.4.7-3.1 1.8l-.6 1-1.2-2 .1-.2A5.6 5.6 0 0 1 14.8 6H17V3zM2 6h3.2c1.9 0 3.7 1 4.7 2.7l4 6.6c.6 1.1 1.8 1.7 3 1.7H17v-3l4 4-4 4v-3h-2.1c-1.9 0-3.7-1-4.7-2.7l-4-6.6A3.5 3.5 0 0 0 5.2 8H2V6zm0 10h3.2c1.2 0 2.3-.6 2.9-1.6l.4-.7 1.2 2-.1.2A5.5 5.5 0 0 1 5.2 18H2v-2z"/></symbol>
+<symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M10.6 9.2 5.4 4 4 5.4l5.2 5.2zM14.5 4l2 2L4 18.6 5.4 20 18 7.5l2 2V4zm.3 9.4-1.4 1.4 3.1 3.1-2 2.1H20v-5.5l-2 2z"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M5.4 4 12 10.6 18.6 4 20 5.4 13.4 12l6.600 6.600L18.600 20 12 13.400 5.400 20 4 18.600 10.600 12 4 5.400z"/></symbol>
 <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M17 1l4 4-4 4V6H7a3 3 0 0 0-3 3v2H2V9a5 5 0 0 1 5-5h10V1zM7 23l-4-4 4-4v3h10a3 3 0 0 0 3-3v-2h2v2a5 5 0 0 1-5 5H7v3z"/></symbol>
 <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 5h13v2H8zm0 6h13v2H8zm0 6h13v2H8zM3 4.5h2.5V7H3zm0 6h2.5V13H3zm0 6h2.5V19H3z"/></symbol>
 <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm0 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16zm1 3v6.6l2.3-2.3 1.4 1.4L12 17.4l-4.7-4.7 1.4-1.4 2.3 2.3V7h2z"/></symbol>
@@ -456,9 +457,6 @@ body.n{background:transparent}
 <symbol id="i-server" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M5 3h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 2v4h14V5zm0 8h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2zm0 2v4h14v-4zM7 6h2v2H7zm0 10h2v2H7z"/></symbol>
 <symbol id="i-pc" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6v2h3v2H7v-2h3v-2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 2v10h16V5z"/></symbol>
 <symbol id="i-terminal" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M4 3h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 2v14h16V5zm2.7 3.3L10.4 12l-3.7 3.7-1.4-1.4L7.6 12 5.3 9.7zM11 14h6v2h-6z"/></symbol>
-<symbol id="i-penguinsrv" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M8 2C5.8 2 4.5 3.8 4.5 6C4.5 7.1 4 8.1 3.3 9.1C2.4 10.6 2 12.4 2 14C2 17.5 4.7 21 8 21C11.3 21 14 17.5 14 14C14 12.4 13.6 10.6 12.7 9.1C12 8.1 11.5 7.1 11.5 6C11.5 3.8 10.2 2 8 2ZM4.6 14.5a3.4 5 0 1 0 6.8 0a3.4 5 0 1 0-6.8 0ZM5.9 5.6a.8 .8 0 1 0 1.6 0a.8 .8 0 1 0-1.6 0ZM8.5 5.6a.8 .8 0 1 0 1.6 0a.8 .8 0 1 0-1.6 0ZM7 7.1h2L8 8.4ZM4.6 21.9a1.5 .8 0 1 0 3 0a1.5 .8 0 1 0-3 0ZM8.4 21.9a1.5 .8 0 1 0 3 0a1.5 .8 0 1 0-3 0ZM15.8 13.5h6.4a.8.8 0 0 1 .8.8v2.65a.8.8 0 0 1-.8.8h-6.4a.8.8 0 0 1-.8-.8V14.3a.8.8 0 0 1 .8-.8ZM16.3 15.6a.7.7 0 1 0 1.4 0a.7.7 0 1 0-1.4 0ZM15.8 18.75h6.4a.8.8 0 0 1 .8.8v2.65a.8.8 0 0 1-.8.8h-6.4a.8.8 0 0 1-.8-.8v-2.65a.8.8 0 0 1 .8-.8ZM16.3 20.85a.7.7 0 1 0 1.4 0a.7.7 0 1 0-1.4 0Z"/></symbol>
-<symbol id="i-pcsrv" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M2.4 3h10.2a1.4 1.4 0 0 1 1.4 1.4v7.2a1.4 1.4 0 0 1-1.4 1.4H2.4A1.4 1.4 0 0 1 1 11.6V4.4A1.4 1.4 0 0 1 2.4 3ZM2.6 4.6h9.8v6.8H2.6ZM6.6 13h1.8v3.5H6.6ZM4.8 16.5h5.4a.8.8 0 0 1 0 1.6H4.8a.8.8 0 0 1 0-1.6ZM15.8 13.5h6.4a.8.8 0 0 1 .8.8v2.65a.8.8 0 0 1-.8.8h-6.4a.8.8 0 0 1-.8-.8V14.3a.8.8 0 0 1 .8-.8ZM16.3 15.6a.7.7 0 1 0 1.4 0a.7.7 0 1 0-1.4 0ZM15.8 18.75h6.4a.8.8 0 0 1 .8.8v2.65a.8.8 0 0 1-.8.8h-6.4a.8.8 0 0 1-.8-.8v-2.65a.8.8 0 0 1 .8-.8ZM16.3 20.85a.7.7 0 1 0 1.4 0a.7.7 0 1 0-1.4 0Z"/></symbol>
-<symbol id="i-phonesrv" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M5 2h6a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2ZM4.6 4.2h6.8v14H4.6ZM7.2 19.9a.8.8 0 1 0 1.6 0a.8.8 0 1 0-1.6 0ZM15.8 13.5h6.4a.8.8 0 0 1 .8.8v2.65a.8.8 0 0 1-.8.8h-6.4a.8.8 0 0 1-.8-.8V14.3a.8.8 0 0 1 .8-.8ZM16.3 15.6a.7.7 0 1 0 1.4 0a.7.7 0 1 0-1.4 0ZM15.8 18.75h6.4a.8.8 0 0 1 .8.8v2.65a.8.8 0 0 1-.8.8h-6.4a.8.8 0 0 1-.8-.8v-2.65a.8.8 0 0 1 .8-.8ZM16.3 20.85a.7.7 0 1 0 1.4 0a.7.7 0 1 0-1.4 0Z"/></symbol>
 <symbol id="i-box" viewBox="0 0 24 24"><path d="M3 7l9-4 9 4v10l-9 4-9-4zm9-1.8L6.4 7.6 12 10l5.6-2.4zM5 9v6.7l6 2.6V11.6zm14 0-6 2.6v6.7l6-2.6z"/></symbol>
 <symbol id="i-clip" viewBox="0 0 24 24"><path d="M9 2h6v2h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h3zm0 4H6v14h12V6h-3v1H9zm0 5h6v2H9zm0 4h6v2H9z"/></symbol>
 <symbol id="i-pen" viewBox="0 0 24 24"><path d="M15 3l6 6L9 21H3v-6zm0 2.8L5 15.8V19h3.2l10-10z"/></symbol>
@@ -810,8 +808,8 @@ function offlinePick(avoid) {
 
 // ======================================================================= offline playback (downloads, no server)
 // Songs before this queue, for Back at its start (4.4).
-let heard = [], heardLast = "";
-function sawSong(id) { if (!id || id === heardLast) return; if (heard[heard.length - 1] === id) heard.pop(); else if (heardLast) heard = [...heard, heardLast].slice(-50); heardLast = id; }
+let played = [], heardLast = "";
+function sawSong(id) { if (!id || id === heardLast) return; if (played[played.length - 1] === id) played.pop(); else if (heardLast) played = [...played, heardLast].slice(-50); heardLast = id; }
 const offline = {
   active: false,
   perform(c) {
@@ -833,7 +831,7 @@ const offline = {
         if (s.index < s.queue.length - 1) s.index++; else if (s.repeatMode === "all") s.index = 0; else s.isPlaying = false;
         if (c.action === "auto") { s.fade = s.crossfade || 0; if (s.sleepAt === -1) { s.sleepAt = null; s.isPlaying = false; } }
         restart = true; break;
-      case "prev": if (now() < 3) { if (s.index > 0) s.index--; else { let b; while ((b = heard.pop()) && (b === s.queue[0] || !downloads[b])); if (b) { s.queue.unshift(b); heardLast = b; } } } restart = true; break;
+      case "prev": if (now() < 3) { if (s.index > 0) s.index--; else { let b; while ((b = played.pop()) && (b === s.queue[0] || !downloads[b])); if (b) { s.queue.unshift(b); heardLast = b; } } } restart = true; break;
       case "seek": s.position = c.value || 0; P().currentTime = s.position; break;
       case "jump": s.index = c.index; s.isPlaying = true; restart = true; break;
       case "shuffle": if (s.shuffle && !s.smart) s.smart = true; else { s.smart = null; s.shuffle = !s.shuffle; } break;

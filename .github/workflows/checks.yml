@@ -23,6 +23,9 @@ jobs:
               for code in re.findall(r"<script>(.*?)</script>", open(page, encoding="utf-8").read(), re.S):
                   open("/tmp/page.js", "w", encoding="utf-8").write(code)
                   if subprocess.run(["node", "--check", "/tmp/page.js"]).returncode: sys.exit(page + " is broken")
+          page = open("Client/musiplex.html", encoding="utf-8").read()          # every icon it asks for is there (4.4)
+          asked = set(re.findall(r'\bicon(?:\(|: ?)"([\w-]+)"', page)) | set(re.findall(r'href="#i-([\w-]+)"', page))
+          if gone := asked - set(re.findall(r'id="i-([\w-]+)"', page)) - {"logo"}: sys.exit(f"missing icons: {gone}")
           P
           python3 /tmp/pages.py
       - name: Website blocker
