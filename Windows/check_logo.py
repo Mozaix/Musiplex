@@ -53,6 +53,14 @@ def shortcut_icon():
                           capture_output=True, text=True, timeout=30).stdout.strip()
 
 
+def shortcut_name():
+    """The name on the shortcut, as Windows reads it."""
+    ps = ("(New-Object -ComObject Shell.Application).Namespace((Split-Path $env:LNK)).ParseName((Split-Path $env:LNK -Leaf))"
+          ".ExtendedProperty('System.AppUserModel.ID')")
+    return subprocess.run(["powershell", "-NoProfile", "-Command", ps], env={**os.environ, "LNK": os.path.realpath(mw.SHORTCUT)},
+                          capture_output=True, text=True, timeout=30).stdout.strip()
+
+
 def run():
     code = 1
     try:
@@ -86,7 +94,9 @@ def run():
                 Image.open(io.BytesIO(mw.logo_file().read_bytes())).save(SHOTS / f"logo-{name}-icon.png")
         ok("the window shows each logo as you pick it", len({tuple(v) for v in seen.values()}) == 3)
         ok("the taskbar shows each logo as you pick it", len(set(bars.values())) == 3)
-        ok("the shortcut has the window's name", mw.name_shortcut(mw.SHORTCUT))
+        named = shortcut_name()
+        ok("the shortcut has the window's name", named == mw.APP_ID, named)
+        ok("naming it again is fine", mw.name_shortcut(mw.SHORTCUT))
         at = shortcut_icon()
         ok("the Start menu's shortcut has it", at.lower().startswith(str(mw.logo_file()).lower()), at)
         code = 1 if bad else 0

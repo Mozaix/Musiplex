@@ -151,8 +151,8 @@ def name_shortcut(lnk: Path):
         return False
     table = ctypes.cast(ctypes.cast(store, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
     call = lambda n, *types: ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *types)(table[n])
-    done = call(6, ctypes.c_void_p, ctypes.c_void_p)(store, ctypes.addressof(key), ctypes.addressof(value)) == 0 \
-        and call(7)(store) == 0
+    done = call(6, ctypes.c_void_p, ctypes.c_void_p)(store, ctypes.addressof(key), ctypes.addressof(value)) >= 0 \
+        and call(7)(store) >= 0          # 1 means it was there already
     call(2)(store)
     return done
 
