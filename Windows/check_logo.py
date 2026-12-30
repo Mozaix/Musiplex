@@ -62,7 +62,7 @@ def run():
                 break
             time.sleep(0.5)
         time.sleep(3)
-        seen = {}
+        seen, bars = {}, {}
         for name in ("bars", "pulse", "record"):
             before = mw.logo_file()
             main.evaluate_js(f"logo={json.dumps(name)};store.set('logo',logo);redress()")
@@ -78,11 +78,15 @@ def run():
             tray = mw.tray_icon[0].icon.convert("RGBA").resize((16, 16)).tobytes() if mw.tray_icon else b""
             want = Image.open(io.BytesIO(mw.logo_file().read_bytes())).convert("RGBA").resize((16, 16)).tobytes()
             ok(f"{name}: in the tray", tray == want)
+            shot = ImageGrab.grab().convert("RGB")
+            bars[name] = shot.crop((0, shot.height - 48, shot.width * 3 // 4, shot.height)).tobytes()
             if SHOTS:
                 SHOTS.mkdir(parents=True, exist_ok=True)
                 ImageGrab.grab().save(SHOTS / f"logo-{name}.png")
                 Image.open(io.BytesIO(mw.logo_file().read_bytes())).save(SHOTS / f"logo-{name}-icon.png")
         ok("the window shows each logo as you pick it", len({tuple(v) for v in seen.values()}) == 3)
+        ok("the taskbar shows each logo as you pick it", len(set(bars.values())) == 3)
+        ok("the shortcut has the window's name", mw.name_shortcut(mw.SHORTCUT))
         at = shortcut_icon()
         ok("the Start menu's shortcut has it", at.lower().startswith(str(mw.logo_file()).lower()), at)
         code = 1 if bad else 0
@@ -94,6 +98,7 @@ def run():
 
 
 threading.Timer(110, lambda: (print("timed out", flush=True), os._exit(1))).start()
+mw.name_program()
 srv = mw.start_server(["--music", tempfile.mkdtemp(prefix="musiplex-music-")])
 for _ in range(60):
     if mw.running():

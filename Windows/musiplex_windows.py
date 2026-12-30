@@ -118,6 +118,44 @@ def install() -> Path:
     return target
 
 
+APP_ID = "Mozaix.Musiplex"
+PINNED = Path(os.environ.get("APPDATA", Path.home())) / "Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar"
+
+
+def name_program():
+    """Its own name on the taskbar (4.4): without one, Windows shows the icon inside Musiplex.exe there, whatever
+    logo you pick. Before the first window opens."""
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
+    except Exception:
+        pass
+
+
+def name_shortcut(lnk: Path):
+    """The same name on a shortcut, so the window and what you pinned stay one button."""
+    class GUID(ctypes.Structure):
+        _fields_ = [("a", ctypes.c_uint32), ("b", ctypes.c_uint16), ("c", ctypes.c_uint16), ("d", ctypes.c_ubyte * 8)]
+
+    class Key(ctypes.Structure):
+        _fields_ = [("format", GUID), ("pid", ctypes.c_uint32)]
+
+    class Value(ctypes.Structure):
+        _fields_ = [("kind", ctypes.c_uint16), ("r", ctypes.c_uint16 * 3), ("text", ctypes.c_wchar_p), ("more", ctypes.c_void_p)]
+    ole, shell = ctypes.windll.ole32, ctypes.windll.shell32
+    ole.CoInitialize(None)
+    key, kind, store = Key(pid=5), GUID(), ctypes.c_void_p()
+    ole.CLSIDFromString("{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}", ctypes.byref(key.format))       # AppUserModel.ID
+    ole.CLSIDFromString("{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}", ctypes.byref(kind))             # IPropertyStore
+    if shell.SHGetPropertyStoreFromParsingName(str(lnk), None, 2, ctypes.byref(kind), ctypes.byref(store)) or not store:
+        return False
+    table = ctypes.cast(ctypes.cast(store, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+    call = lambda n, *types: ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *types)(table[n])
+    done = call(6, ctypes.c_void_p, ctypes.c_void_p)(store, ctypes.addressof(key), ctypes.addressof(Value(kind=31, text=APP_ID))) == 0 \
+        and call(7)(store) == 0
+    call(2)(store)
+    return done
+
+
 def logo_file() -> Path | None:
     """The logo picked in Settings (4.4); None: the one in Musiplex.exe. Each logo has a file of its own:
     Windows remembers an icon by its file's name, and shows the old one when only what's in it changes."""
@@ -126,14 +164,18 @@ def logo_file() -> Path | None:
 
 
 def make_shortcut(target: Path):
-    """Musiplex in the Start menu, with the logo you picked (4.4)."""
-    ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:LNK);"
-          "$s.TargetPath=$env:EXE;$s.IconLocation=$env:ICO+',0';$s.Description='Musiplex';$s.Save()")
+    """Musiplex in the Start menu, with the logo you picked (4.4), and on the taskbar if you pinned it there."""
+    ps = ("$w=New-Object -ComObject WScript.Shell;$s=$w.CreateShortcut($env:LNK);"
+          "$s.TargetPath=$env:EXE;$s.IconLocation=$env:ICO+',0';$s.Description='Musiplex';$s.Save();"
+          "Get-ChildItem -LiteralPath $env:PINNED -Filter Musiplex*.lnk -ErrorAction SilentlyContinue | ForEach-Object {"
+          "$p=$w.CreateShortcut($_.FullName);if($p.TargetPath -eq $env:EXE){$p.IconLocation=$env:ICO+',0';$p.Save();$_.FullName}}")
     try:
         SHORTCUT.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
-                       env={**os.environ, "LNK": str(SHORTCUT), "EXE": str(target), "ICO": str(logo_file() or target)},
-                       creationflags=NO_WINDOW, timeout=20)
+                       env={**os.environ, "LNK": str(SHORTCUT), "EXE": str(target), "ICO": str(logo_file() or target),
+                            "PINNED": str(PINNED)}, creationflags=NO_WINDOW, timeout=20)
+        for lnk in [SHORTCUT, *PINNED.glob("Musiplex*.lnk")]:
+            name_shortcut(lnk)
     except Exception:
         pass
 
@@ -927,6 +969,7 @@ def main():
         if not background:
             local_post("/local/ui", {"show": "main"})
         return
+    name_program()
     target = install()
     log_to_file()
     srv = start_server(args)
