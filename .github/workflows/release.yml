@@ -17,6 +17,9 @@ on:
         description: "Attach the builds to the release (false = just build and test)"
         required: false
         default: "true"
+      only:
+        description: "Build just this one (windows, android or linux-server), and leave the release's other files as they are"
+        required: false
 
 # Each job gets only what it needs; building runs with read access where it can.
 permissions:
@@ -27,6 +30,7 @@ env:
 
 jobs:
   windows:
+    if: ${{ !inputs.only || inputs.only == 'windows' }}
     runs-on: windows-latest
     permissions:
       contents: write
@@ -148,6 +152,7 @@ jobs:
           gh release upload "$env:TAG" "dist/Musiplex-$v-Windows-Setup.exe" --clobber -R "${{ github.repository }}"
 
   android:
+    if: ${{ !inputs.only || inputs.only == 'android' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -188,6 +193,7 @@ jobs:
           gh release upload "$TAG" $files --clobber -R "${{ github.repository }}"
 
   linux-server:
+    if: ${{ !inputs.only || inputs.only == 'linux-server' }}
     # Musiplex-…-Linux-Server.tar.gz (double-click Set Up Musiplex Server) and .run (for a terminal):
     # they turn a Linux computer into a Musiplex Online server.
     runs-on: ubuntu-latest
@@ -213,7 +219,7 @@ jobs:
   checksums:
     # SHA256SUMS.txt: every file's fingerprint, to check a download by hand (the apps' updaters check it themselves).
     needs: [windows, android, linux-server]
-    if: github.event_name == 'release' || inputs.upload != 'false'
+    if: ${{ !failure() && !cancelled() && (github.event_name == 'release' || inputs.upload != 'false') }}   # also when `only` skipped some
     runs-on: ubuntu-latest
     permissions:
       contents: write

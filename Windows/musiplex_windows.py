@@ -748,6 +748,7 @@ def make_notch(api: Api):
     win = webview.create_window(
         "Musiplex Notch", URL + "app?mode=notch", width=w, height=h, x=int((screen_w - w) / 2), y=0,
         frameless=True, on_top=True, resizable=False, easy_drag=False, focus=False, shadow=False,
+        min_size=(1, 1),        # pywebview's own is 200×100: the rest of that showed as a gray box around the notch
         background_color="#000000", js_api=api)
     windows["notch"] = win
     win.events.shown += lambda: notch_shape.attach(win)
