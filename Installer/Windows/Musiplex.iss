@@ -50,7 +50,7 @@ Name: "workload"; Description: "Workload — school tasks and deadlines; works b
 #endif
 
 #ifexist "..\..\dist\MusiplexServer.exe"
-Name: "server"; Description: "Musiplex Server — make this PC your own Musiplex Online, so you can sign in from anywhere (a free DuckDNS address, HTTPS and accounts for people you invite). For a PC that stays on at home."; Types: server
+Name: "server"; Description: "Musiplex Server — make this PC your own Musiplex Online, so you can sign in from anywhere (through your router with a free address and HTTPS, or with Tailscale and no router ports), or a backup for your other servers. For a PC that stays on at home."; Types: server
 #endif
 
 [Tasks]

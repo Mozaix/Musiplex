@@ -42,6 +42,7 @@ Everything is on the [latest release](https://github.com/Mozaix/Musiplex/release
 | `Musiplex-…-Mac.pkg` | Mac installer | Tick **Musiplex**, **Workload** or both; they go to Applications. It isn't signed by Apple, so the first time right-click it → **Open**. |
 | `Musiplex-…-Windows-Setup.exe` | Windows installer | Tick **Musiplex**, **Workload** or both, and whether Musiplex starts with Windows. Installs for your user, no admin. If SmartScreen warns, click **More info → Run anyway**, and allow Musiplex on **private networks** when the firewall asks. Uninstall from Settings → Apps. |
 | `Musiplex-…-Linux.tar.gz` | Linux server | Unpack and run `./install.sh` in the `Linux` folder. See [Linux/README.md](Linux/README.md). |
+| `Musiplex-Server-…-Mac-….zip` | Your own server on a Mac | **Apple-Silicon**, or **Intel** for an older Mac. Put **Musiplex Server** in Applications and open it. Windows: tick **Musiplex Server** in the installer. Linux: `…-Linux-Server.tar.gz`. See [Musiplex Online](Linux/cloud/README.md). |
 | `Musiplex-…-Android.apk` | Android phones | Open it on the phone and allow installing from your browser or Files app. Android 8 or newer. |
 | `Musiplex-…-iOS-unsigned.ipa` | iPhone / iPad / Watch | Unsigned: sideload with AltStore or Sideloadly, or build it from Xcode (below). |
 | *From the Mac app* | iPhone / iPad / Watch | **Settings → iPhone App → Install on iPhone**. See [Install on an iPhone with one button](#install-on-an-iphone-with-one-button). |

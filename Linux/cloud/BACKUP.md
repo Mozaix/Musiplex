@@ -1,6 +1,6 @@
 # More than one server: they cover for each other
 
-Run Musiplex Online on two or more devices at home (Android devices, Linux computers, any mix)
+Run Musiplex Online on two or more devices at home (Android devices, Linux computers, Windows PCs, Macs, any mix)
 and, if one is off, being updated or out of battery, another takes over by itself. The
 apps switch to whichever one answers, and back again.
 
@@ -29,6 +29,7 @@ A Linux backup can instead get its own certificate, so it never needs the first 
 1. **On your first server**, run:
 
    - Android (in Termux): `musiplex-cloud pair`
+   - Windows and Mac: open **Musiplex Server** and press **Add a Backup**
    - Linux: open **Musiplex Server** and press **Add a Backup** (or `sudo musiplex-cloud pair`)
 
    It shows a pairing code like `7K3Q-D2XM-9APB-40RT`. It works for an hour. There is no letter O in it: every round character is the number zero.
@@ -38,9 +39,9 @@ A Linux backup can instead get its own certificate, so it never needs the first 
    step 3). When it asks *Is this your first Musiplex server?*, choose the backup (type `2` in
    Termux). Use the same DuckDNS name and token as your first server, then type the pairing code.
    It checks it's talking to your first server, with the certificate for that address, before it
-   sends anything. Either one can be the first server and either the backup: Android and Android,
-   Linux and Linux, or one of each. Both have to be on the same home network (a Wi‑Fi repeater
-   that makes its own network keeps them apart).
+   sends anything. Any kind can be the first server and any kind the backup. Both have to be on the
+   same home network (a Wi‑Fi repeater that makes its own network keeps them apart), unless you use
+   [Tailscale](TAILSCALE.md): then they can be anywhere, and you skip step 3.
 
 3. **On your router**, forward one more port: **TCP 8444 → the backup's address**, to the port its
    setup showed (usually 8443). A second backup gets TCP 8445, a third 8446; its setup shows which. Reserve the backup's address too, as you did for the first one.

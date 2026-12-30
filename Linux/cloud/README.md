@@ -2,7 +2,7 @@
 
 Your own always-on Musiplex server on the internet, with sign-in. Your music, playlists, history
 and mixes are there from anywhere, on every device you sign in on, even when your Mac is off or
-somewhere else. No Tailscale needed.
+somewhere else.
 
 - **You and people you invite.** Each account has its own music, playlists and history. Nobody
   sees anyone else's. There's no open sign-up: people join with an invite code from you.
@@ -25,7 +25,17 @@ Pick one:
   → **[ANDROID.md](ANDROID.md)**
 - **A Linux computer at home** (a spare PC or a Raspberry Pi): the same, set up by one download
   (`Musiplex-…-Linux-Server.tar.gz`: double-click **Set Up Musiplex Server**). → **[LINUX.md](LINUX.md)**
-- **Both**, so if one is off the other takes over by itself. → **[BACKUP.md](BACKUP.md)**
+- **A Windows PC at home**: run Musiplex's Windows installer and tick **Musiplex Server**.
+- **A Mac at home** (4.4): `Musiplex-Server-…-Mac-Apple-Silicon.zip`, or `…-Mac-Intel.zip` on an older Mac. Put
+  **Musiplex Server** in Applications and open it.
+- **Two or more of them**, of any kind and in any order, so if one is off another takes over by itself.
+  → **[BACKUP.md](BACKUP.md)**
+
+You can reach any of them through **ports on your router**, or with **Tailscale** and no ports at all (4.4).
+→ **[TAILSCALE.md](TAILSCALE.md)**
+
+Or:
+
 - **A Linux server on the internet**, such as Oracle Cloud's *Always Free* server (4 ARM cores,
   24 GB of memory and 200 GB of storage, but Oracle asks for a card to check it's you), or any
   Ubuntu machine with a public address. → the steps below

@@ -167,7 +167,7 @@ step("Sign in everywhere",
      "iPhone and iPad: menu › Musiplex Online. Mac: Settings › Musiplex Online, then Send My Library (songs and playlists). Windows and Linux: menu › Musiplex Online, then Settings › Send My Library. Android: menu › Musiplex Online. Any browser: open your address. To add someone: Settings › Account › Invite Someone.",
      sc("phone", "Musiplex › Musiplex Online", ("field", "yourname-music.duckdns.org"), ("field", "Name or email"), ("field", "Password"), ("btn", "Sign In")))
 step("Your server's app",
-     "Open Musiplex Server from the Start menu at any time. It shows whether the server is running, and has buttons to restart it and to invite someone. The server itself runs in the background whenever you're signed in to Windows, even with the window closed. For a backup that takes over when this PC is off, press Add a Backup and type its code in the setup on another PC, a Mac, a Linux computer or an Android device. You can have two backups, three servers in all, and any of them can be the first.",
+     "Open Musiplex Server from the Start menu at any time. It shows whether the server is running, and has buttons to restart it and to invite someone. The server itself runs in the background whenever you're signed in to Windows, even with the window closed. For a backup that takes over when this PC is off, press Add a Backup and type its code in the setup on another PC, a Mac, a Linux computer or an Android device. You can add more the same way, and any kind can be the first.",
      sc("browser", "Musiplex Server", ("ok", "● Running"), ("out", "Address: https://yourname-music.duckdns.org"), ("btn", "Invite Someone")))
 step("Keep it up to date",
      "Open Musiplex Server: when there's a new Musiplex, it says so under Updates. Press Download and Install: it gets the newest installer from GitHub and opens it. Your accounts, songs and settings stay.",
@@ -201,7 +201,7 @@ step("Sign in everywhere",
      "iPhone and iPad: menu › Musiplex Online. Mac: Settings › Musiplex Online, then Send My Library (songs and playlists). Windows and Linux: menu › Musiplex Online, then Settings › Send My Library. Android: menu › Musiplex Online. To add someone: Settings › Account › Invite Someone.",
      sc("phone", "Musiplex › Musiplex Online", ("field", "yourname-music.duckdns.org"), ("field", "Name or email"), ("field", "Password"), ("btn", "Sign In")))
 step("Add a backup server (optional)",
-     "In Musiplex Server, press Add a Backup. On the other device (a Mac, a PC, a Linux computer or an Android device), run its setup, choose a backup for my first server and type the code. It keeps a copy of everything and takes over when this Mac is off. You can have two backups.",
+     "In Musiplex Server, press Add a Backup. On the other device (a Mac, a PC, a Linux computer or an Android device), run its setup, choose a backup for my first server and type the code. It keeps a copy of everything and takes over when this Mac is off. Add a third or fourth the same way.",
      sc("browser", "Musiplex Server › Add a Backup", ("big", "K7QX-2M9D-TR4H-…"), ("out", "Works for an hour"), ("ok", "✓ Copies everything by itself")))
 step("Keep it up to date",
      "Open Musiplex Server from Applications at any time: it shows whether the server is running, and says so when there's a new version. Press Download and Install, then drag the new app into Applications, over the old one. Your accounts, songs and settings stay.",

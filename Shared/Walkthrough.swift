@@ -15,7 +15,7 @@ struct WalkthroughPage: Identifiable {
 /// don't go unnoticed) and any time from Help (Mac), the sidebar (iPhone) or the ? button (iPad).
 enum Walkthrough {
     /// Bump when the tour changes enough to show it again.
-    static let version = "4.3"
+    static let version = "4.4"
     private static let key = "walkthroughSeen"
 
     static var isDue: Bool { UserDefaults.standard.string(forKey: key) != version }
@@ -32,11 +32,11 @@ enum Walkthrough {
                         text: "Your music library and player, and the server your iPhone, iPad, Android and Apple Watch play from. Here's a quick look around.",
                         points: ["Drag music onto the window, or use Import Files or Folder… (⌘O).",
                                  "Songs saved to Documents → Songs → Floaters show up by themselves. File them into playlists from Settings → Floating."]),
-        WalkthroughPage(symbol: "musiplex", title: "New in 4.3", isNew: true,
-                        text: "Six looks and three logos to choose from, a real ad blocker in the browser, and Siri that answers.",
-                        points: ["Settings → Look & Logo changes the design and the logo, any time.",
-                                 "Browser: ads, trackers and pop-ups are blocked. The shield turns that off and on.",
-                                 "Settings → iPhone App has a step-by-step guide for putting Musiplex on an iPhone."]),
+        WalkthroughPage(symbol: "musiplex", title: "New in 4.4", isNew: true,
+                        text: "A full-screen player with lyrics, and servers on any computer, with or without router ports.",
+                        points: ["Click the song in the player bar: it fills the window, with the words beside it.",
+                                 "A Mac, a Windows PC, a Linux computer and an Android device can all be your server, and cover for each other in any order.",
+                                 "Tailscale can connect them all, so there's nothing to set on your router. The setup asks which one you want."]),
         WalkthroughPage(symbol: "sparkles", title: "For You",
                         text: "Musiplex learns what you play, on every device.",
                         points: ["Surprise (in the sidebar) picks the next song as it plays.",
@@ -99,11 +99,11 @@ enum Walkthrough {
                             points: ["It finds your Mac by itself: home Wi‑Fi, Bluetooth when there's no Wi‑Fi, or a USB cable to the Mac.",
                                      "Away from home, turn on Tailscale on both and it still connects.",
                                      "The pill at the top shows how you're connected. Tap it to pair or change Mac."]),
-            WalkthroughPage(symbol: "musiplex", title: "New in 4.3", isNew: true,
-                            text: "Six looks and three logos to choose from, a real ad blocker in the browser, and Siri that answers.",
-                            points: ["Settings → Look & Logo changes the design and the logo, any time.",
-                                     "Siri: “Play something on Musiplex” now waits for your server, and says why if it can’t play.",
-                                     "Browser: ads, trackers and pop-ups are blocked. The shield turns that off and on."]),
+            WalkthroughPage(symbol: "musiplex", title: "New in 4.4", isNew: true,
+                            text: "Lyrics on the iPad's full-screen player, and servers on any computer, with or without router ports.",
+                            points: ["Tap the song in the player bar to open the full-screen player. On the iPad the words are beside the cover.",
+                                     "A Mac, a Windows PC, a Linux computer and an Android device can all be your server, and cover for each other in any order.",
+                                     "Tailscale can connect them all, so there's nothing to set on your router."]),
             WalkthroughPage(symbol: phone ? "sidebar.left" : "rectangle.split.3x1.fill", title: "Finding your way",
                             text: phone ? "Everything is in the new sidebar. Tap the menu button at the top left, or swipe in from the left edge."
                                         : "The tabs at the top take you around.",

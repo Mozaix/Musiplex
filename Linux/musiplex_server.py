@@ -58,7 +58,7 @@ except ImportError:  # Bonjour is optional (Tailscale / typed address still work
 
 AUDIO = {".mp3", ".m4a", ".mp4", ".aac", ".wav", ".aif", ".aiff", ".flac", ".ogg", ".opus", ".caf"}
 WINDOWS = os.name == "nt"
-VERSION = "4.3"
+VERSION = "4.4"
 RELEASES = "https://api.github.com/repos/Mozaix/Musiplex/releases/latest"
 # MUSIPLEX_CONFIG: Musiplex Online gives everyone's server a folder of its own. On Windows they all kept their
 # things in %APPDATA% before 4.4, where Musiplex Online didn't find their keys: sign-in worked, music didn't.
