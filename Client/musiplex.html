@@ -3162,11 +3162,10 @@ function drawSidebar() {
     <div class="search"${mini ? ' style="display:none"' : ""}>${icon("search")}<input id="dsearch" placeholder="Search" type="search" autocomplete="off"></div>
     ${navs.map(([v, t, i]) => `<button class="nav${route.v === v && !query ? " sel" : ""}" data-v="${v}" title="${t}">${icon(i)}${mini ? "" : t}${v === "focus" ? `<i class="focusdot hidden"></i>` : ""}</button>`).join("")}
     ${hasBrowser() ? `<button class="nav" id="brw" title="${api && api.open_browser ? "Downloads go to Floating" : "Opens at your home page"}">${icon("globe")}Browser</button>` : ""}
-    <div class="sec">${mini ? "" : "LIBRARY"}</div>
-    ${local ? `<button class="nav" id="imp">${icon("plus")}Import Folder…</button>` : ""}
+    ${local ? "" : `<div class="sec">${mini ? "" : "LIBRARY"}</div>
     <button class="nav" id="conn"><span class="ring2 statusdot" style="margin:0 5px"></span><span class="statuslabel" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">…</span></button>
     <button class="nav" id="donl" title="Musiplex Online">${icon("link")}${mini ? "" : "Musiplex Online"}</button>
-    ${serverLinksOn() ? `<button class="nav" data-srv title="Your Own Server">${icon("server")}${mini ? "" : "Your Own Server"}</button>` : ""}
+    ${serverLinksOn() ? `<button class="nav" data-srv title="Your Own Server">${icon("server")}${mini ? "" : "Your Own Server"}</button>` : ""}`}
     <div class="sec">${mini ? "" : "FOR YOU"}</div>
     <button class="fy${route.v === "surprise" ? " sel" : ""}" id="fys" title="Surprise"><b>${icon("sparkles")}</b>${mini ? "" : `<div>Surprise<span>Picks as it plays</span></div>`}</button>
     ${guess ? `<button class="fy${route.v === "list" && route.id === "auto-guess" ? " sel" : ""}" id="fyg" title="Guess"><b>${icon("wand")}</b>${mini ? "" : `<div>Guess<span>${esc(moment(guess))}</span></div>`}</button>` : ""}
@@ -3179,11 +3178,10 @@ function drawSidebar() {
   $("fyw").onclick = () => { query = ""; go({ v: "stats" }); };
   $("fym").onclick = () => { query = ""; go({ v: "home" }); };
   s.querySelectorAll(".nav[data-v]").forEach(b => b.onclick = () => { query = ""; go({ v: b.dataset.v }); });
-  if ($("imp")) $("imp").onclick = importFolder;
   if ($("brw")) $("brw").onclick = openBrowser;
   drawFocusBadges();
-  $("conn").onclick = () => local ? go({ v: "settings" }) : openLink();
-  $("donl").onclick = signInOnline;
+  if ($("conn")) $("conn").onclick = openLink;          // on the server's own computer these are only in Settings (4.4)
+  if ($("donl")) $("donl").onclick = signInOnline;
   document.querySelectorAll("#sidebar [data-srv]").forEach(b => b.onclick = openServerSettings);
   $("fys").onclick = () => { query = ""; go({ v: "surprise" }); };
   if ($("fyg")) $("fyg").onclick = () => { query = ""; go({ v: "list", id: "auto-guess", kind: "Guess" }); };
@@ -3706,6 +3704,7 @@ function drawNotchFocus(p) {
 const TOUR_VERSION = "4.4";
 function tourPages() {
   const server = !!local, win = !!(local && local.windows), pc = win ? "PC" : "computer";
+  const inSettings = wide() ? (server ? "Settings" : "the sidebar") : "the menu";
   const P = [];
   P.push({ ic: "logo", t: "Welcome to Musiplex",
     d: server ? `This ${pc} is your Musiplex server: your music library and player, and what your phones play from. Here's a quick look around.`
@@ -3734,8 +3733,8 @@ function tourPages() {
   if (ANDROID) P.push({ ic: "menu", t: "The menu", d: "The tabs moved into a menu: tap ☰ at the top left.", p: ["Library: Songs, Albums, Playlists, Offline and History.", "Tools: Sound, Focus and Calendar.", "Settings → Updates gets new versions of Musiplex."] });
   if (ANDROID) P.push({ ic: "down", t: "Take it offline", d: "Tap the arrow next to a song, album or playlist to keep it on this phone.",
     p: ["Offline, in the menu, shows what's here and plays without your server.", "Sync downloads every song you don't have yet.", "Controls are on the lock screen, in the notification and in the Musiplex widgets."] });
-  P.push({ ic: "globe", t: "Musiplex Online", d: ONLINE_PAGE ? "This is your own Musiplex server online: your music, playlists and history, from anywhere." : `Your own server online, so your music is there from anywhere. Musiplex Online is in the ${wide() ? "sidebar" : "menu"}.`,
-    p: ["Sign in with the same name and password on all your devices.", `No server yet? Your Own Server, in the ${wide() ? "sidebar" : "menu"}, shows every step for an Android device, a Linux computer, a Windows PC or a Mac. Set up two and one covers for the other.`, "Settings › Account › Upload Songs adds music from this device.", "Got an invite code? Tap \"I have an invite code\" to make your own account."] });
+  P.push({ ic: "globe", t: "Musiplex Online", d: ONLINE_PAGE ? "This is your own Musiplex server online: your music, playlists and history, from anywhere." : `Your own server online, so your music is there from anywhere. Musiplex Online is in ${inSettings}.`,
+    p: ["Sign in with the same name and password on all your devices.", `No server yet? Your Own Server, in ${inSettings}, shows every step for an Android device, a Linux computer, a Windows PC or a Mac. Set up two and one covers for the other.`, "Settings › Account › Upload Songs adds music from this device.", "Got an invite code? Tap \"I have an invite code\" to make your own account."] });
   if (ANDROID) P.push({ ic: "float", t: "Floaters", d: "Put songs in Music › Floaters, share them to Musiplex, or download them in the Browser.",
     p: ["On Wi-Fi they're sent to your server and join your library on every device.", "They stay on this phone for offline.", "Floaters, in the menu, shows what's on its way and the Floating songs."] });
   if (win) P.push({ ic: "expand", t: "The notch", d: "Rest your pointer at the top of the screen to open a slim bar with small tools:",
@@ -3825,7 +3824,7 @@ function serverCard(c) {
     if (r.querySelector("[data-dl]")) r.querySelector("[data-dl]").onclick = () => openURL("https://github.com/Mozaix/Musiplex/releases/latest");
     s.appendChild(r);
   });
-  s.appendChild(toggleRow(wide() ? "Show in the sidebar" : "Show in the menu", settings.serverLinks !== false, v => { settings.serverLinks = v; saveSettings(); if (wide()) drawSidebar(); else { build(); openServerSettings(); } }, "The shortcuts go away by themselves once you've signed in as your server's owner."));
+  if (!local || !wide() || topTabs()) s.appendChild(toggleRow(wide() ? "Show in the sidebar" : "Show in the menu", settings.serverLinks !== false, v => { settings.serverLinks = v; saveSettings(); if (wide()) drawSidebar(); else { build(); openServerSettings(); } }, "The shortcuts go away by themselves once you've signed in as your server's owner."));
 }
 /** Menu › Musiplex Online: signed in, it shows the account; otherwise it asks for the address. */
 async function signInOnline() {
