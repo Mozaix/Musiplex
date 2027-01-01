@@ -19,6 +19,9 @@ Linux/cloud/README.md (a computer online) or Linux/cloud/ANDROID.md (an Android 
   python3 musiplex_cloud.py adduser NAME     make an account (asks for the password); the first is the owner
   python3 musiplex_cloud.py invite           an invite code for someone else
   python3 musiplex_cloud.py passwd NAME      change a password (signs out that person's devices)
+  python3 musiplex_cloud.py twostep NAME off two-step sign-in off, for someone who lost their phone (no NAME: who has it)
+  python3 musiplex_cloud.py verify           checks this server the way a stranger would (musiplex-cloud verify)
+  python3 musiplex_cloud.py audit            the newest lines of the security log
   python3 musiplex_cloud.py deluser NAME     remove an account (their songs stay on disk until you delete them)
   python3 musiplex_cloud.py users            list accounts and how much space each uses
   python3 musiplex_cloud.py email NAME EMAIL lets NAME sign in with that Google account / email (- to clear)
@@ -56,13 +59,15 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from musiplex_shield import (Audit, Meter, Tickets, code_step, key_link, new_key, recovery_codes, recovery_print,  # noqa: E402
+                             trusted_page, weak)
 from musiplex_pair import Node, Pair, join_command, servers_command, tailscale_command, unpair_command, pair_command  # noqa: E402
 SERVER = HERE.parent / "musiplex_server.py"
 DATA = Path(os.environ.get("MUSIPLEX_CLOUD_DATA", Path.home() / "musiplex-cloud"))
 NAME_RULE = re.compile(r"^[a-z0-9][a-z0-9_.-]{1,23}$")
 GB = 1 << 30
 DEFAULT_QUOTA = 20 * GB          # for invited people; the owner has none
-SESSION_LIFE = 180 * 86400       # a device unused for six months is signed out
+SESSION_LIFE = 90 * 86400        # a device unused for three months is signed out (six before 4.4.1)
 EMAIL_RULE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 APPS = ("web", "apple", "android")   # where a Google sign-in goes back to
 GOOGLE_AUTH = os.environ.get("MUSIPLEX_GOOGLE_AUTH_URL", "https://accounts.google.com/o/oauth2/v2/auth")
@@ -78,7 +83,10 @@ SECURITY = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer
             "X-Frame-Options": "DENY", "Server": "Musiplex", "X-Robots-Tag": "noindex, nofollow",
             "Content-Security-Policy": "object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
             "Permissions-Policy": "camera=(), microphone=(self), geolocation=(), payment=(), usb=()"}
-WAITING = 16            # live links from one address that haven't said who they are yet
+WAITING, ALL_WAITING = 16, 100      # live links that haven't said who they are yet: from one address, and in all
+LINKS, HOME_LINKS = 40, 100         # live links at once: for one person (the oldest makes room), from one address
+STREAMS = 96                        # songs, covers and uploads on their way at once, for one person; more wait their turn
+BIGGEST_MESSAGE = 4 << 20
 KEEP_HEADERS = ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Cache-Control",
                 "ETag", "Last-Modified", "Content-Disposition", "Content-Encoding", "Vary")
 
@@ -141,11 +149,13 @@ def jwt_claims(token: str) -> dict:
     return claims if isinstance(claims, dict) else {}
 
 
-def password_problem(password: str) -> str | None:
-    if len(password) < 8:
-        return "Use at least 8 characters for the password."
+def password_problem(password: str, *about: str) -> str | None:
+    if len(password) < 10:                 # 8 before 4.4.1; passwords there already keep working
+        return "Use at least 10 characters for the password. A few words in a row are easy to remember."
     if len(password) > 200:
         return "That password is too long."
+    if weak(password, *about):
+        return "That's one of the first passwords anyone would try. Pick another, like a few words in a row."
     return None
 
 
@@ -486,6 +496,189 @@ class Backend:
                 self.proc.kill()
 
 
+# ---------------------------------------------------------------- who tried to get in (4.4.1)
+
+COOKIE = "cookie"       # what the page says instead of its key, when the key is in its cookie
+
+# What browsers and Musiplex itself ask for that isn't here: not someone looking for a way in.
+HARMLESS = re.compile(r"^/(favicon|apple-touch-icon|robots\.txt$|manifest|site\.webmanifest$|sw\.js$|\.well-known/|local/|account/|pair/)")
+FIREWALL = Path(os.environ.get("MUSIPLEX_FIREWALL_STATUS", "/run/musiplex-firewall.json"))
+
+
+def at_home(address: str) -> bool:
+    """An address in a home, or on Tailscale: not one out on the internet."""
+    try:
+        return not ipaddress.ip_network(address.split("%")[0], strict=False).network_address.is_global
+    except ValueError:
+        return False
+
+
+class Watch:
+    """Settings › Security: wrong sign-ins, where they came from, who was stopped, and new sign-ins.
+    Only numbers, addresses and times: never what someone typed. Each server keeps its own, in a
+    hidden file, which paired servers don't copy."""
+
+    KEEP, SOURCES, PER_PERSON = 90, 500, 40      # days counted one by one, addresses, sign-ins each
+
+    def __init__(self, data: Path):
+        self.file = data / ".security.json"
+        self.dirty = False
+        try:
+            db = json.loads(self.file.read_text(encoding="utf-8"))
+            if not isinstance(db, dict) or not all(isinstance(db.get(k), t) for k, t in
+                                                   (("since", (int, float)), ("days", dict), ("total", dict), ("from", dict), ("signins", list))):
+                raise ValueError
+        except (OSError, ValueError):
+            db = {"since": now(), "days": {}, "total": {}, "from": {}, "signins": []}
+        self.db = db
+        self.looking: dict[str, list[float]] = {}
+
+    def count(self, what: str, source: str, name: str | None = None):
+        """`what`: wrong (a password or code), refused (a try while blocked), probe (a bot looking for
+        some other program) or limited (asked for too much at once). `name`: the account it was about, if there is one by that name."""
+        t = now()
+        day = self.db["days"].setdefault(time.strftime("%Y-%m-%d", time.localtime(t)), {})
+        src = self.db["from"].setdefault(source, {"first": t, "names": {}})
+        src["last"] = t
+        for d in (day, self.db["total"], src):
+            d[what] = d.get(what, 0) + 1
+        if name and what != "probe":
+            src["names"][name] = src["names"].get(name, 0) + 1
+            mine = day.setdefault("people", {})
+            mine[name] = mine.get(name, 0) + 1
+        if len(self.db["from"]) > self.SOURCES:      # the ones that only looked go first, then the oldest
+            rows = self.db["from"]
+            for k in sorted(rows, key=lambda k: (bool(rows[k].get("wrong") or rows[k].get("blocks")), rows[k]["last"]))[:50]:
+                del rows[k]
+        for k in sorted(self.db["days"])[:-self.KEEP]:
+            del self.db["days"][k]
+        self.dirty = True
+
+    def probe(self, source: str, trusted: bool = False) -> bool:
+        """A bot trying the addresses of other programs' weak spots: after eight in ten minutes, nothing here answers
+        it for an hour, and longer each time (up to a week). Never someone's home, or a place where someone signed in
+        is (many phones can share one address). True: it's blocked from now on."""
+        self.count("probe", source)
+        t = now()
+        if len(self.looking) > 5000:
+            self.looking = {k: v for k, v in self.looking.items() if t - v[-1] < 600}
+        tries = self.looking[source] = [x for x in self.looking.get(source, []) if t - x < 600][-20:] + [t]
+        if len(tries) < 8 or trusted or at_home(source) or self.banned(source):
+            return False
+        src = self.db["from"].setdefault(source, {"first": t, "names": {}, "last": t})
+        src["bans"] = src.get("bans", 0) + 1
+        src["bannedUntil"] = t + min(7 * 86400, 3600 * 6 ** (src["bans"] - 1))
+        src["blocks"] = src.get("blocks", 0) + 1
+        self.db["total"]["blocks"] = self.db["total"].get("blocks", 0) + 1
+        self.looking.pop(source, None)
+        self.dirty = True
+        return True
+
+    def banned(self, source: str) -> bool:
+        return self.db["from"].get(source, {}).get("bannedUntil", 0) > now()
+
+    def event(self, name: str, what: str, source: str):
+        """Something about an account that its person should be able to see: two-step turned off, say."""
+        rows = self.db.setdefault("events", [])
+        if rows and (rows[-1]["user"], rows[-1]["what"], rows[-1]["from"]) == (name, what, source) and now() - rows[-1]["at"] < 600:
+            rows[-1].update(at=now(), times=rows[-1].get("times", 1) + 1)
+        else:
+            rows.append({"at": now(), "user": name, "what": what, "from": source})
+        for x in [x for x in rows if x["user"] == name][:-self.PER_PERSON]:
+            rows.remove(x)
+        self.dirty = True
+
+    def blocked(self, source: str) -> bool:
+        src = self.db["from"].get(source)
+        if src is not None and now() - src.get("blockedAt", 0) >= 900:
+            src["blockedAt"] = now()
+            src["blocks"] = src.get("blocks", 0) + 1
+            self.db["total"]["blocks"] = self.db["total"].get("blocks", 0) + 1
+            self.dirty = True
+            return True
+        return False
+
+    def signed_in(self, name: str, device: str, source: str, how: str, key: str):
+        rows = self.db["signins"]
+        rows.append({"at": now(), "user": name, "device": readable_device(device[:80] or "A device")[0], "from": source, "how": how, "key": key})
+        for x in [x for x in rows if x["user"] == name][:-self.PER_PERSON]:
+            rows.remove(x)
+        self.dirty = True
+        self.save()
+
+    def save(self):
+        if not self.dirty:
+            return
+        tmp = self.file.with_suffix(".tmp")
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(json.dumps(self.db))
+            tmp.replace(self.file)
+            self.dirty = False
+        except OSError as e:                         # a full disk must not stop anyone from signing in
+            print(f"Couldn't save the security list ({type(e).__name__}).", flush=True)
+
+    def report(self, name: str, owner: bool) -> dict:
+        """What this server saw. The owner sees every try; someone else only those at their own account."""
+        since = time.strftime("%Y-%m-%d", time.localtime(now() - 29 * 86400))
+        today = time.strftime("%Y-%m-%d")
+
+        def add(days) -> dict:
+            if not owner:
+                return {"wrong": sum(d.get("people", {}).get(name, 0) for d in days)}
+            return {k: sum(d.get(k, 0) for d in days) for k in ("wrong", "refused", "probe", "limited")}
+        sources = []
+        for address, x in self.db["from"].items():
+            if not owner and not x["names"].get(name):
+                continue
+            row = {"address": address, "first": x["first"], "last": x["last"], "home": at_home(address),
+                   "blocked": now() - x.get("blockedAt", 0) < 900 or self.banned(address)}
+            if owner:
+                row.update({k: x.get(k, 0) for k in ("wrong", "refused", "probe", "blocks")}, names=sorted(x["names"])[:5])
+            else:
+                row.update(wrong=x["names"][name], refused=0, probe=0, blocks=0, names=[name])
+            sources.append(row)
+        out = {"since": self.db["since"], "today": add([d for k, d in self.db["days"].items() if k == today]),
+               "month": add([d for k, d in self.db["days"].items() if k >= since]), "sources": sources,
+               "signins": [{k: x.get(k) for k in ("at", "user", "device", "from", "how", "key")} | {"home": at_home(x["from"])}
+                           for x in self.db["signins"] if x["user"] == name or (owner and x["how"] == "invite")],
+               "events": [dict(x) for x in self.db.get("events", []) if x["user"] == name]}
+        if owner:
+            out["blocks"] = self.db["total"].get("blocks", 0)
+            try:
+                guard = json.loads(FIREWALL.read_text(encoding="utf-8"))
+                if guard.get("active"):
+                    out["guard"] = int(guard.get("blocked") or 0)
+            except (OSError, ValueError, TypeError, AttributeError):
+                pass
+        return out
+
+
+def together(reports: list[dict]) -> dict:
+    """The lists of several servers as one: the same address at two of them is one line."""
+    out = {"since": min(r["since"] for r in reports), "servers": len(reports)}
+    for part in ("today", "month"):
+        out[part] = {k: sum(r[part].get(k, 0) for r in reports) for k in reports[0][part]}
+    for k in ("blocks", "guard"):
+        if any(k in r for r in reports):
+            out[k] = sum(r.get(k, 0) for r in reports)
+    rows: dict[str, dict] = {}
+    for x in (x for r in reports for x in r["sources"]):
+        o = rows.get(x["address"])
+        if o is None:
+            rows[x["address"]] = dict(x)
+            continue
+        o.update({k: o[k] + x[k] for k in ("wrong", "refused", "probe", "blocks")}, first=min(o["first"], x["first"]),
+                 last=max(o["last"], x["last"]), blocked=o["blocked"] or x["blocked"], names=sorted({*o["names"], *x["names"]})[:5])
+    # Wrong tries first: hundreds of bots that only looked must not hide one that guessed a password.
+    ranked = sorted(rows.values(), key=lambda x: (x["blocked"], bool(x["wrong"] or x["blocks"]), x["last"]), reverse=True)
+    out["sources"], out["addresses"] = ranked[:40], len(ranked)
+    out["signins"] = sorted((x for r in reports for x in r["signins"]), key=lambda x: x["at"], reverse=True)[:30]
+    out["events"] = sorted((x for r in reports for x in r.get("events", [])), key=lambda x: x["at"], reverse=True)[:20]
+    return out
+
+
 # ---------------------------------------------------------------- the front door
 
 class Cloud:
@@ -503,7 +696,17 @@ class Cloud:
         self.jam_adds: dict[str, float] = {}        # guest address -> last song added
         self.http: ClientSession | None = None
         self.live: dict[str, int] = {}              # name -> open live links
+        self.links: dict[str, list] = {}            # name -> those links, the oldest first
+        self.links_from: dict[str, int] = {}        # address -> open live links
         self.seen_at: dict[str, float] = {}         # session fingerprint -> last request (for Devices)
+        self.watch = Watch(accounts.data)
+        self.audit = Audit(accounts.data)
+        self.tickets = Tickets(accounts.data)
+        self.friends: dict[str, float] = {}         # address -> when someone signed in was there
+        self.streams: dict[str, asyncio.Semaphore] = {}
+        self.setting_up: dict[str, dict] = {}       # name -> two-step sign-in being turned on
+        # Generous for people (a whole library's covers at once is fine), tight for strangers.
+        self.people, self.strangers, self.mint = Meter(60, 3000), Meter(4, 80), Meter(0.2, 30)
         self.pair = Pair(self)
         page = page_file()
         self.page = page.read_text(encoding="utf-8") if page else "<h1>Musiplex Online</h1><p>The player page is missing.</p>"
@@ -531,6 +734,16 @@ class Cloud:
                     del d[k]
             for ip in [ip for ip, v in self.failures.items() if not v or t - v[-1] > 900]:
                 del self.failures[ip]
+            self.watch.save()
+            self.audit.flush()
+            for m in (self.people, self.strangers, self.mint):
+                m.tidy()
+            for ip in [ip for ip, v in self.friends.items() if t - v > 30 * 86400]:
+                del self.friends[ip]
+            for n in [n for n, v in self.setting_up.items() if t - v["at"] > 900]:
+                del self.setting_up[n]
+            for key in [k for k in self.sockets if k not in self.accounts.db["sessions"]]:
+                await self.cut(key)                  # signed out at another server, or by a command
             for ip in [ip for ip, v in self.jam_adds.items() if t - v > 60]:
                 del self.jam_adds[ip]
             # With a second server, a person's server here stops when nobody has used it for a
@@ -593,10 +806,14 @@ class Cloud:
                 return "Too many tries for this account. Wait 15 minutes and try again."
             return None
 
-        if (no := stopped()):
-            return no
-        await asyncio.sleep(min(8, len(self.recent(who)) * 0.5))
-        return stopped()                       # again: many at once all waited together (4.1)
+        no = stopped()
+        if not no:
+            await asyncio.sleep(min(8, len(self.recent(who)) * 0.5))
+            no = stopped()                     # again: many at once all waited together (4.1)
+        if no:
+            self.watch.count("refused", who, name)
+            self.audit.note("refused, too many tries", who, name)
+        return no
 
     def failed(self, request, name: str | None = None) -> float:
         t, who = now(), self.origin(request)
@@ -608,6 +825,15 @@ class Cloud:
                       "blocked for 15 minutes.", flush=True)
         return t
 
+    def wrong(self, request, name: str | None = None):
+        """It really was wrong (a try counts against its address before that's known): for Settings › Security."""
+        who = self.origin(request)
+        self.watch.count("wrong", who, name)
+        self.audit.note("wrong password or code", who, name)
+        if len(self.recent(who)) >= 20:
+            if self.watch.blocked(who):
+                self.audit.note("address blocked", who, why="too many wrong tries")
+
     def forgive(self, request, t: float, name: str | None = None):
         """It was right after all: a password counts as a wrong try until it's been checked, so many
         sent at the same moment can't get past the limit."""
@@ -615,18 +841,97 @@ class Cloud:
             if t in self.failures.get(key, ()):
                 self.failures[key].remove(t)
 
-    @staticmethod
-    def token_of(request) -> str | None:
+    def token_of(self, request) -> str | None:
         auth = request.headers.get("Authorization", "")
-        if auth.startswith("Bearer "):
+        if auth.startswith("Bearer ") and auth[7:].strip() != COOKIE:
             return auth[7:].strip()
-        return request.query.get("t")
+        return request.query.get("t") or self.cookie_of(request)
+
+    # The player page in a browser has no key of its own (4.4.1): it's in a cookie that no script can read, so
+    # nothing that gets into the page, and nobody looking through the browser's storage, can take it along.
+    # Only this server's own page may use it: never another website (SameSite, and the Origin has to match).
+
+    @staticmethod
+    def over_https(request) -> bool:
+        if request.secure:
+            return True
+        return (request.remote or "") in ("127.0.0.1", "::1") and request.headers.get("X-Forwarded-Proto", "") == "https"
+
+    def own_names(self, request) -> set[str]:
+        """The names this server is reached by (its backups have the same name, at another port)."""
+        names = [f"//{request.host}", self.accounts.settings.get("public") or "", *self.servers()]
+        return {h.lower() for n in names if (h := urllib.parse.urlsplit(n).hostname)}
+
+    def own_page(self, request) -> bool:
+        """Asked by this server's own page. (Reading something needs no Origin: browsers leave it out then.)"""
+        origin = request.headers.get("Origin")
+        if not origin:
+            return request.method in ("GET", "HEAD") and request.headers.get("Upgrade", "").lower() != "websocket" \
+                and request.headers.get("Sec-Fetch-Site", "same-origin") in ("same-origin", "same-site")
+        try:
+            return (urllib.parse.urlsplit(origin).hostname or "").lower() == urllib.parse.urlsplit(f"//{request.host}").hostname
+        except ValueError:
+            return False
+
+    def cookie_of(self, request) -> str | None:
+        token = request.cookies.get("__Host-musiplex") if self.over_https(request) else None
+        return token if token and self.own_page(request) else None
+
+    @staticmethod
+    def give_cookie(resp, token: str):
+        resp.set_cookie("__Host-musiplex", token, max_age=int(SESSION_LIFE), path="/", secure=True, httponly=True, samesite="Strict")
+
+    @staticmethod
+    def drop_cookie(resp):
+        resp.set_cookie("__Host-musiplex", "", max_age=0, path="/", secure=True, httponly=True, samesite="Strict")
+
+    def cookies_work(self, request) -> bool:
+        """Only over HTTPS, when every server has the same name and knows about cookies: a page that lost its
+        server for a while must be able to sign in at the backup with the same one."""
+        here = {urllib.parse.urlsplit(f"//{request.host}").hostname}
+        return self.over_https(request) and self.pair.shield() and \
+            all(urllib.parse.urlsplit(x).hostname in here for x in self.servers())
+
+    async def cookie(self, request):
+        """The page trades the key it has kept until now for a cookie."""
+        auth = request.headers.get("Authorization", "")
+        token = auth[7:].strip() if auth.startswith("Bearer ") else ""
+        s = self.accounts.session(token)
+        if not s:
+            return web.json_response({"error": "signed out"}, status=401)
+        if not self.own_page(request) or not self.cookies_work(request):
+            return web.json_response({"cookie": False})
+        resp = web.json_response({"cookie": True})
+        self.give_cookie(resp, token)
+        return resp
 
     def who(self, request) -> tuple[str, dict] | None:
+        if "who" in request:                         # asked already, for this request
+            return request["who"]
         s = self.accounts.session(self.token_of(request))
         if s:
             self.seen_at[s[0]] = now()
+            self.friends[self.origin(request)] = now()
+        request["who"] = s
         return s
+
+    def listener(self, request) -> tuple[str, dict] | None:
+        """who(), or whose ticket this is: that opens songs and covers, and nothing else."""
+        t = request.query.get("t", "")
+        if not t.startswith("s1."):
+            return self.who(request)
+        key = self.tickets.key(t, self.accounts.db["sessions"]) if request.method in ("GET", "HEAD") else None
+        s = self.accounts.db["sessions"].get(key) if key else None
+        return (key, s) if s and s["user"] in self.accounts.users else None
+
+    async def ticket(self, request):
+        s = self.who(request)
+        if not s:
+            return web.json_response({"error": "signed out"}, status=401)
+        if not self.mint.take(s[0]):
+            return self.limited(request, s[1]["user"])
+        t, until = self.tickets.make(s[0])
+        return web.json_response({"ticket": t, "until": until}, headers={"Cache-Control": "no-store"})
 
     @staticmethod
     async def body(request) -> dict:
@@ -646,10 +951,125 @@ class Cloud:
         except Exception:
             return {}
 
-    def signed_in(self, name: str, device: str) -> web.Response:
+    def signed_in(self, request, name: str, device: str, how: str) -> web.Response:
         token = self.accounts.new_session(name, device)
+        self.watch.signed_in(name, device, self.origin(request), how, digest(token))
+        self.audit.note("signed in", self.origin(request), name, how=how, device=device[:80])
+        self.friends[self.origin(request)] = now()
         self.backend(name)
-        return web.json_response({"token": token, "user": name, "owner": bool(self.accounts.users[name].get("owner"))})
+        out = {"token": token, "user": name, "owner": bool(self.accounts.users[name].get("owner"))}
+        if request.headers.get("X-Musiplex") == "page" and self.own_page(request) and self.cookies_work(request):
+            resp = web.json_response({**out, "token": COOKIE}, headers={"Cache-Control": "no-store"})
+            self.give_cookie(resp, token)
+            return resp
+        return web.json_response(out, headers={"Cache-Control": "no-store"})
+
+    # ---- two-step sign-in (4.4.1)
+    #
+    # After the password, a code from an authenticator app. An app from before 4.4.1 has nowhere to type it, so
+    # it may also stand right after the password. Someone who knows the password gets few tries at the code.
+
+    def second(self, request, name: str, code: str) -> str | None:
+        """Checks a code, or a recovery code (each works once). Answers what's wrong, or None."""
+        two, who = self.accounts.users[name].get("twostep") or {}, self.origin(request)
+        key = f"#{name}" + (f"@{who}" if who in self.known.get(name, ()) else "")
+        if len(self.recent(key)) >= 5:
+            self.watch.count("refused", who, name)
+            return "Too many wrong codes. Wait 15 minutes and try again."
+        code = code.strip()
+        step = code_step(two["key"], re.sub(r"\s", "", code), two.get("used", 0))
+        mark = recovery_print(code)
+        if step is not None:
+            two["used"] = step
+        elif len(code) >= 10 and mark in two.get("codes", []):
+            two["codes"] = [c for c in two["codes"] if c != mark]
+            self.watch.event(name, "recovery code used", who)
+            self.audit.note("recovery code used", who, name)
+        else:
+            self.failures.setdefault(key, []).append(now())
+            self.failed(request)
+            self.wrong(request, name)
+            self.watch.event(name, "right password, wrong code", who)
+            self.audit.note("right password, wrong code", who, name)
+            return "That code didn't work. Codes change every 30 seconds: type the newest one."
+        self.accounts.save()
+        return None
+
+    @staticmethod
+    def split_code(user: dict, password: str, code: str) -> list[tuple[str, str]]:
+        """What the password and the code can be. (Typed in one box: the code comes last.)"""
+        if not user.get("twostep") or code:
+            return [(password, code)]
+        m = re.fullmatch(r"(.+?) ?(\d{6}|[A-Za-z2-9]{5}-[A-Za-z2-9]{5})", password, re.S)
+        return ([(m[1], m[2])] if m else []) + [(password, "")]
+
+    async def proven(self, request, name: str, password: str, code: str, stay: bool = False) -> web.Response | None:
+        """Before something that matters: the password again, and the code if there is one. None: it's them."""
+        if (wait := await self.slow_down(request, name)):
+            return web.json_response({"error": wait}, status=429)
+        user, t = self.accounts.users[name], self.failed(request, name)
+        for pw, c in self.split_code(user, password, code):
+            if not user.get("password") or await asyncio.get_running_loop().run_in_executor(None, password_ok, pw, user["password"]):
+                self.forgive(request, t, name)
+                if user.get("twostep"):
+                    if not c:
+                        return web.json_response({"error": "Type the 6-digit code from your authenticator app too (or right after your password).",
+                                                  "twoStep": True}, status=403)
+                    if (no := self.second(request, name, c)):
+                        return web.json_response({"error": no, "twoStep": True}, status=403)
+                return None
+        self.wrong(request, name)
+        return web.json_response({"error": "Your current password isn't right."}, status=403)
+
+    async def twostep(self, request):
+        """POST /account/twostep/begin {password} → on {code} → off {password, code}; codes {password, code}: new recovery codes."""
+        s = self.who(request)
+        if not s:
+            return web.json_response({"error": "signed out"}, status=401)
+        name, b, what = s[1]["user"], await self.body(request), request.match_info["what"]
+        user, who = self.accounts.users[name], self.origin(request)
+        say = lambda text, status=400: web.json_response({"error": text}, status=status)
+        if what == "on":
+            new = self.setting_up.get(name)
+            if not new or now() - new["at"] > 900 or new["by"] != s[0]:
+                return say("That took too long. Start again.")
+            step = code_step(new["key"], re.sub(r"\s", "", str(b.get("code", ""))), 0)
+            if step is None:
+                new["tries"] += 1
+                if new["tries"] >= 10:
+                    del self.setting_up[name]
+                return say("That code didn't work. Check that this device's clock is right, and type the newest code.")
+            codes = recovery_codes()
+            user["twostep"] = {"key": new["key"], "used": step, "since": now(), "codes": [recovery_print(c) for c in codes]}
+            del self.setting_up[name]
+        elif what in ("begin", "off", "codes"):
+            if not user.get("password"):
+                return say("This account has no password: it signs in with Google, which has its own two-step sign-in.")
+            if what == "begin" and user.get("twostep"):
+                return say("Two-step sign-in is on already.")
+            if what != "begin" and not user.get("twostep"):
+                return say("Two-step sign-in is off.")
+            if what == "begin" and not self.pair.shield():
+                return say("Update your other Musiplex servers first: an older one wouldn't ask for the code.", 409)
+            if (no := await self.proven(request, name, str(b.get("password", ""))[:200], str(b.get("code", ""))[:20])):
+                return no
+            if what == "begin":
+                key = new_key()
+                self.setting_up[name] = {"key": key, "at": now(), "by": s[0], "tries": 0}
+                host = urllib.parse.urlsplit(self.accounts.settings.get("public") or "").hostname or ""
+                return web.json_response({"key": key, "link": key_link(key, name, host)}, headers={"Cache-Control": "no-store"})
+            if what == "off":
+                user.pop("twostep", None)
+            else:
+                codes = recovery_codes()
+                user["twostep"]["codes"] = [recovery_print(c) for c in codes]
+        else:
+            return web.Response(status=404)
+        self.accounts.save()
+        done = {"on": "two-step sign-in turned on", "off": "two-step sign-in turned off", "codes": "new recovery codes made"}[what]
+        self.watch.event(name, done, who)
+        self.audit.note(done, who, name)
+        return web.json_response({} if what == "off" else {"codes": codes}, headers={"Cache-Control": "no-store"})
 
     # ---- accounts
 
@@ -661,17 +1081,26 @@ class Cloud:
         user = self.accounts.users.get(name) if name else None
         saved = (user or {}).get("password") or DUMMY
         t = self.failed(request, name)
-        ok = await asyncio.get_running_loop().run_in_executor(None, password_ok, str(b.get("password", ""))[:200], saved)
+        for password, code in self.split_code(user or {}, str(b.get("password", ""))[:200], str(b.get("code") or "")[:20]):
+            if (ok := await asyncio.get_running_loop().run_in_executor(None, password_ok, password, saved)):
+                break
         if not ok or not user or not user.get("password"):
+            self.wrong(request, name)
             return web.json_response({"error": "That name or email and password don't match."}, status=401)
         self.forgive(request, t, name)
+        if user.get("twostep"):
+            if not code:
+                return web.json_response({"error": "Type the 6-digit code from your authenticator app right after your password.",
+                                          "twoStep": True}, status=401)
+            if (no := self.second(request, name, code)):
+                return web.json_response({"error": no, "twoStep": True}, status=401)
         # An older password is kept the stronger way from now on. Not with paired servers: to them it would look
         # like a new password, which signs devices out. There it happens when the password is next changed.
         if saved.get("n") != STRONG["n"] and not self.pair.node.peers:
-            user["password"] = await asyncio.get_running_loop().run_in_executor(None, hash_password, str(b.get("password", ""))[:200])
+            user["password"] = await asyncio.get_running_loop().run_in_executor(None, hash_password, password)
             self.accounts.save()
         self.known.setdefault(name, set()).add(self.origin(request))
-        return self.signed_in(name, str(b.get("device", "")))
+        return self.signed_in(request, name, str(b.get("device", "")), "two-step" if user.get("twostep") else "password")
 
     async def signup(self, request):
         b = await self.body(request)
@@ -681,19 +1110,21 @@ class Cloud:
         password = str(b.get("password", ""))
         if not self.accounts.invite_ok(str(b.get("invite", ""))):     # first, so only invited people learn which names are taken
             self.failed(request)
+            self.wrong(request)
             return web.json_response({"error": "That invite code didn't work. Ask for a new one (they last 14 days)."}, status=403)
         if not NAME_RULE.match(name):
             return web.json_response({"error": "Pick a name of 2–24 letters or numbers (dots, dashes and _ are fine too)."}, status=400)
         if name in self.accounts.users:
             return web.json_response({"error": "That name is taken. Try another."}, status=409)
-        if (problem := password_problem(password)):
+        if (problem := password_problem(password, name)):
             return web.json_response({"error": problem}, status=400)
         if not self.accounts.take_invite(str(b.get("invite", ""))):
             self.failed(request)
+            self.wrong(request)
             return web.json_response({"error": "That invite code didn't work. Ask for a new one (they last 14 days)."}, status=403)
         hashed = await asyncio.get_running_loop().run_in_executor(None, hash_password, password, None, self.pair.strong())
         self.accounts.add_user(name, hashed)
-        return self.signed_in(name, str(b.get("device", "")))
+        return self.signed_in(request, name, str(b.get("device", "")), "invite")
 
     async def logout(self, request):
         s = self.who(request)
@@ -701,8 +1132,12 @@ class Cloud:
             key, _ = s
             self.accounts.db["sessions"].pop(key, None)
             self.accounts.save()
+            self.audit.note("signed out", self.origin(request), s[1]["user"])
             await self.cut(key)
-        return web.json_response({})
+        resp = web.json_response({})
+        if self.own_page(request):
+            self.drop_cookie(resp)
+        return resp
 
     async def me(self, request):
         s = self.who(request)
@@ -719,6 +1154,7 @@ class Cloud:
         return web.json_response({"user": name, "owner": bool(user.get("owner")), "quota": user.get("quota"),
                                   "used": used, "free": free, "devices": devices, "email": user.get("email"),
                                   "password": bool(user.get("password")), "google": bool(self.accounts.google()),
+                                  "twoStep": bool(user.get("twostep")), "recoveryCodes": len((user.get("twostep") or {}).get("codes", [])),
                                   "servers": self.servers()})
 
     async def devices(self, request):
@@ -763,6 +1199,8 @@ class Cloud:
         name = s[1]["user"]
         if not self.accounts.users[name].get("owner"):
             return web.json_response({"error": "Only the owner can invite people."}, status=403)
+        self.watch.event(name, "invite code made", self.origin(request))
+        self.audit.note("invite code made", self.origin(request), name)
         return web.json_response({"code": self.accounts.make_invite(name)})
 
     async def password(self, request):
@@ -773,22 +1211,58 @@ class Cloud:
         b = await self.body(request)
         user = self.accounts.users[sess["user"]]
         loop = asyncio.get_running_loop()
-        if (wait := await self.slow_down(request, sess["user"])):
-            return web.json_response({"error": wait}, status=429)
-        t = self.failed(request, sess["user"])
-        right = not user.get("password") or await loop.run_in_executor(None, password_ok, str(b.get("old", ""))[:200], user["password"])
-        if right:
-            self.forgive(request, t, sess["user"])
-        else:
-            return web.json_response({"error": "Your current password isn't right."}, status=403)
+        if (no := await self.proven(request, sess["user"], str(b.get("old", ""))[:200], str(b.get("code") or "")[:20])):
+            return no
         new = str(b.get("new", ""))
-        if (problem := password_problem(new)):
+        if (problem := password_problem(new, sess["user"], (user.get("email") or "").split("@")[0])):
             return web.json_response({"error": problem}, status=400)
         user["password"] = await loop.run_in_executor(None, hash_password, new, None, self.pair.strong())
         self.accounts.save()
         for k in self.accounts.end_sessions(sess["user"], keep=key):
             await self.cut(k)
+        self.watch.event(sess["user"], "password changed", self.origin(request))
+        self.audit.note("password changed", self.origin(request), sess["user"])
         return web.json_response({})
+
+    async def security(self, request):
+        """Settings › Security (4.4.1): who tried to get in, at this server and the ones paired with it."""
+        s = self.who(request)
+        if not s:
+            return web.json_response({"error": "signed out"}, status=401)
+        name = s[1]["user"]
+        owner = bool(self.accounts.users[name].get("owner"))
+
+        async def other(peer):
+            try:
+                async with await self.pair.ask(peer, "/pair/security", params={"user": name}, timeout=ClientTimeout(total=4)) as r:
+                    got = await r.json() if r.status == 200 else None
+                    together([got])            # one that isn't as it should be isn't used
+                    return got
+            except Exception:                  # off, or older than 4.4.1
+                return None
+        peers = list(self.pair.node.peers)
+        others = await asyncio.gather(*(other(p) for p in peers))
+        out = together([self.watch.report(name, owner), *(x for x in others if x)])
+        here, sessions = self.origin(request), self.accounts.db["sessions"]
+        for x in out["sources"]:
+            x["you"] = x["address"] == here
+        for x in out["events"]:
+            x["you"] = x["from"] == here
+        for x in out["signins"]:
+            key = x.pop("key", None)
+            x["you"], x["on"], x["here"] = x["from"] == here, key in sessions, key == s[0]
+        return web.json_response({**out, "owner": owner, "user": name, "twoStep": bool(self.accounts.users[name].get("twostep")),
+                                  "hasPassword": bool(self.accounts.users[name].get("password")), "missing": sum(x is None for x in others)},
+                                 headers={"Cache-Control": "no-store"})
+
+    async def pair_security(self, request):
+        """The same, for a paired server that's putting everyone's together."""
+        if (no := await self.pair.guard(request)):
+            return no
+        name = request.query.get("user", "")
+        if name not in self.accounts.users:
+            return web.Response(status=404)
+        return web.json_response(self.watch.report(name, bool(self.accounts.users[name].get("owner"))))
 
     async def signout_others(self, request):
         s = self.who(request)
@@ -797,6 +1271,8 @@ class Cloud:
         key, sess = s
         for k in self.accounts.end_sessions(sess["user"], keep=key):
             await self.cut(k)
+        self.watch.event(sess["user"], "other devices signed out", self.origin(request))
+        self.audit.note("other devices signed out", self.origin(request), sess["user"])
         return web.json_response({})
 
     # ---- Continue with Google
@@ -847,6 +1323,7 @@ class Cloud:
                 return web.json_response({"error": wait}, status=429)
             if not self.accounts.invite_ok(invite):
                 self.failed(request)
+                self.wrong(request)
                 return web.json_response({"error": "That invite code didn't work. Ask for a new one (they last 14 days)."}, status=403)
         ip = self.address(request)
         if len(self.trips) > 1000 or sum(t["ip"] == ip for t in self.trips.values()) >= 10:
@@ -908,18 +1385,20 @@ class Cloud:
                                                 "can change it (musiplex-cloud email).")
             users[name]["email"] = email
             self.accounts.save()
+            self.watch.event(name, "Google account added", self.origin(request))
+            self.audit.note("Google account added", self.origin(request), name)
             return self.google_done(trip, linked=True)
-        name = self.accounts.by_email(email)
+        name, new = self.accounts.by_email(email), False
         if not name:
             if not trip["invite"]:
                 return self.google_failed(trip, f"No account here uses {email} yet. If you were sent an invite code, "
                                                 "choose \"I have an invite code\" and then Continue with Google.")
             if not self.accounts.take_invite(trip["invite"]):
                 return self.google_failed(trip, "That invite code didn't work. Ask for a new one (they last 14 days).")
-            name = self.accounts.name_for(email)
+            name, new = self.accounts.name_for(email), True
             self.accounts.add_user(name, None, email=email)
         code = secrets.token_urlsafe(24)
-        self.codes[code] = {"user": name, "device": trip["device"], "cc": trip["cc"], "created": now()}
+        self.codes[code] = {"user": name, "device": trip["device"], "cc": trip["cc"], "created": now(), "new": new}
         return self.google_done(trip, code=code)
 
     async def google_exchange(self, request):
@@ -930,13 +1409,15 @@ class Cloud:
         c = self.codes.pop(str(b.get("code", "")), None)
         if not c or now() - c["created"] > 180:
             self.failed(request)
+            self.wrong(request)
             return web.json_response({"error": "That sign-in expired. Try again."}, status=400)
         if not hmac.compare_digest(challenge(str(b.get("verifier", ""))), c["cc"]):
             self.failed(request)
+            self.wrong(request)
             return web.json_response({"error": "That sign-in was started on another device. Try again here."}, status=403)
         if c["user"] not in self.accounts.users:
             return web.json_response({"error": "That account is gone."}, status=403)
-        return self.signed_in(c["user"], c["device"])
+        return self.signed_in(request, c["user"], c["device"], "invite" if c.get("new") else "google")
 
     async def cut(self, key: str):
         for ws in list(self.sockets.pop(key, ())):
@@ -945,8 +1426,11 @@ class Cloud:
     # ---- the page and plain checks
 
     async def page_view(self, request):
-        return web.Response(text=self.page, content_type="text/html",
+        resp = web.Response(text=self.page, content_type="text/html",
                             headers={"Cache-Control": "no-store", "Content-Security-Policy": self.page_policy})
+        if (token := request.cookies.get("__Host-musiplex")) and self.over_https(request) and self.accounts.session(token):
+            self.give_cookie(resp, token)             # it lasts as long as the sign-in does
+        return resp
 
     async def ping(self, request):
         return web.Response(text="musiplex")
@@ -958,9 +1442,16 @@ class Cloud:
         if path == "/jam" or path.startswith("/jam/"):
             return await self.jam(request)
         if not any(path == p or (p.endswith("/") and path.startswith(p)) for p in PASSED):
+            if not HARMLESS.match(path) and not self.who(request):
+                who = self.origin(request)
+                self.audit.note("looked for another program", who, path=path[:80])
+                if self.watch.probe(who, trusted=who in self.friends):
+                    self.audit.note("address blocked", who, why="looked for other programs")
+                    print(f"Security: {who} keeps looking for other programs: blocked for a while.", flush=True)
             return web.Response(status=404)
-        s = self.who(request)
+        s = self.listener(request) if path.startswith(("/file/", "/art/")) else self.who(request)
         if not s:
+            self.audit.note("not signed in", self.origin(request))
             return web.Response(status=401)
         name = s[1]["user"]
         b = self.backend(name)
@@ -978,7 +1469,17 @@ class Cloud:
             if shutil.disk_usage(self.accounts.data).free - size < 2 * GB:
                 return web.json_response({"error": "The server is full."}, status=507)
             b.size = (b.size[0], b.size[1] + size)
-        return await self.forward(request, b, [(k, v) for k, v in request.query.items() if k != "t"] + [("t", key)])
+        query = [(k, v) for k, v in request.query.items() if k != "t"] + [("t", key)]
+        turn = self.streams.setdefault(name, asyncio.Semaphore(STREAMS))
+        try:
+            await asyncio.wait_for(turn.acquire(), 60)
+        except asyncio.TimeoutError:
+            self.audit.note("too many songs at once", self.origin(request), name)
+            return web.Response(status=503, headers={"Retry-After": "10"}, text="Busy. Try again in a moment.")
+        try:
+            return await self.forward(request, b, query)
+        finally:
+            turn.release()
 
     async def jam(self, request):
         """Listen Together guests: no account, just the code, sent to whoever started it."""
@@ -987,6 +1488,7 @@ class Cloud:
         name = self.jams.get(request.query.get("c", "")) or (next(iter(self.backends), None) if request.path == "/jam" else None)
         if not name or name not in self.accounts.users:
             self.failed(request)
+            self.wrong(request)
             return web.Response(status=403)
         if request.method == "POST":
             # Adding a song: one every few seconds per guest. Pause, skip and play: a moment apart.
@@ -1029,11 +1531,11 @@ class Cloud:
 
     async def socket(self, request):
         who = self.origin(request)
-        if self.waiting.get(who, 0) >= WAITING:
-            return web.Response(status=429)
+        if self.waiting.get(who, 0) >= WAITING or sum(self.waiting.values()) >= ALL_WAITING:
+            return self.limited(request)
         self.waiting[who] = self.waiting.get(who, 0) + 1
         try:
-            ws = web.WebSocketResponse(heartbeat=None, max_msg_size=16 << 20)
+            ws = web.WebSocketResponse(heartbeat=None, max_msg_size=BIGGEST_MESSAGE)
             await ws.prepare(request)
             first = await ws.receive(timeout=15)
         except asyncio.TimeoutError:
@@ -1051,16 +1553,25 @@ class Cloud:
         except ValueError:
             hello = {}
         s = None
-        if hello.get("type") == "hello" and isinstance(hello.get("token"), str):
-            s = self.accounts.session(hello["token"])
+        token = hello.get("token") if isinstance(hello, dict) else None
+        by_cookie = token == COOKIE
+        if by_cookie:
+            token = self.cookie_of(request)
+        if isinstance(token, str) and hello.get("type") == "hello":
+            s = self.accounts.session(token)
             if not s and await self.pair.ask_accounts():       # signed in at another server a moment ago (4.1.1)
-                s = self.accounts.session(hello["token"])
+                s = self.accounts.session(token)
         if not s:
+            self.audit.note("live link refused", who)
             await ws.send_str(json.dumps({"type": "denied", "signIn": True}))
             await ws.close()
             return ws
         key, sess = s
-        token = hello["token"]
+        self.friends[who] = now()
+        if self.links_from.get(who, 0) >= HOME_LINKS:
+            self.audit.note("too many live links", who, sess["user"])
+            await ws.close(code=1013, message=b"too many")
+            return ws
         b = self.backend(sess["user"])
         up = None
         for _ in range(40):                       # just started: give it a moment
@@ -1080,6 +1591,13 @@ class Cloud:
             return ws
         self.sockets.setdefault(key, set()).add(ws)
         self.live[sess["user"]] = self.live.get(sess["user"], 0) + 1
+        self.links_from[who] = self.links_from.get(who, 0) + 1
+        mine = self.links.setdefault(sess["user"], [])
+        mine.append(ws)
+        if len(mine) > LINKS:                      # links a device left behind: the oldest makes room
+            self.audit.note("too many live links", who, sess["user"])
+            asyncio.ensure_future(mine.pop(0).close(code=1013, message=b"too many"))
+        pace = Meter(100, 1000)
 
         def inward(text: str) -> str:
             try:
@@ -1103,7 +1621,8 @@ class Cloud:
             if isinstance(m, dict) and m.get("type") in ("welcome", "state", "promoted"):
                 self.note_jam(sess["user"], m.get("state"))
             if isinstance(m, dict) and m.get("type") == "welcome":
-                m["token"], m["hosts"] = token, self.servers()
+                m["token"], m["hosts"] = COOKIE if by_cookie else token, self.servers()
+                m["ticket"], m["ticketUntil"] = self.tickets.make(key)
                 return json.dumps(m)
             return text
 
@@ -1112,6 +1631,9 @@ class Cloud:
             async for msg in ws:
                 if msg.type == WSMsgType.TEXT:
                     if self.accounts.session(token) is None:
+                        break
+                    if not pace.take(""):           # no device ever says this much
+                        self.audit.note("live link flooded", who, sess["user"])
                         break
                     await up.send_str(inward(msg.data))
                 elif msg.type in (WSMsgType.CLOSE, WSMsgType.ERROR):
@@ -1135,6 +1657,11 @@ class Cloud:
                 t.cancel()
             self.sockets.get(key, set()).discard(ws)
             self.live[sess["user"]] = max(0, self.live.get(sess["user"], 1) - 1)
+            self.links_from[who] = self.links_from.get(who, 1) - 1
+            if self.links_from[who] <= 0:
+                del self.links_from[who]
+            if ws in mine:
+                mine.remove(ws)
             b.used_at = now()
             await up.close()
             await ws.close()
@@ -1145,15 +1672,50 @@ class Cloud:
     @web.middleware
     async def open_to_apps(self, request, handler):
         self.refresh()
+        path, who = request.path, self.origin(request)
+        page_ok = trusted_page(request.headers.get("Origin"), self.own_names(request))
+        if not page_ok and (path == "/ws" or path.startswith("/account/") or request.method not in ("GET", "HEAD")):
+            # Another website, using the browser of someone who's here. (Google's page comes back without an Origin.)
+            self.audit.note("another website refused", who, origin=request.headers.get("Origin", "")[:120])
+            return web.json_response({"error": "Not from this page."}, status=403)
         if request.method == "OPTIONS":
             return web.Response()
+        if path.startswith("/pair/") or (who in ("127.0.0.1", "::1") and "X-Forwarded-For" not in request.headers):
+            return await handler(request)           # paired servers (they prove who they are), and this computer
+        s = None if path == "/ws" else self.listener(request) if path.startswith(("/file/", "/art/")) else self.who(request)
+        if s:
+            if not self.people.take(s[1]["user"]):
+                return self.limited(request, s[1]["user"])
+        elif path == "/ws":                          # says who it is once it's open
+            if not self.strangers.take(who, 5 if at_home(who) or who in self.friends else 1):
+                return self.limited(request)
+        else:
+            if who not in self.friends and self.watch.banned(who):
+                self.watch.count("refused", who)
+                return web.json_response({"error": "This network was blocked for a while: something on it kept looking for "
+                                                   "a way in. Try again later, or from another network."}, status=403)
+            if not self.strangers.take(who, 5 if at_home(who) or who in self.friends else 1):
+                return self.limited(request)
         return await handler(request)
 
-    @staticmethod
-    async def headers(request, resp):
+    def limited(self, request, name: str | None = None) -> web.Response:
+        who = self.origin(request)
+        self.watch.count("limited", who)
+        self.audit.note("too much at once", who, name)
+        return web.json_response({"error": "Too much at once. Try again in a moment."}, status=429, headers={"Retry-After": "5"})
+
+    async def headers(self, request, resp):
         """The Windows and Android apps show the player page from their own address, so the
         answers here may be read from any page (keys travel in the address, never cookies)."""
         resp.headers.update(CORS)
+        # Another website may not even read what's here (4.4.1); the apps' own pages may.
+        if (origin := request.headers.get("Origin")):
+            resp.headers["Vary"] = ", ".join(dict.fromkeys([*filter(None, resp.headers.get("Vary", "").split(", ")), "Origin"]))
+            if not trusted_page(origin, self.own_names(request)):
+                del resp.headers["Access-Control-Allow-Origin"]
+            elif self.own_page(request):               # its page, at the port of another of its servers
+                resp.headers["Access-Control-Allow-Origin"] = origin
+                resp.headers["Access-Control-Allow-Credentials"] = "true"
         resp.headers.update({k: v for k, v in SECURITY.items() if k != "Content-Security-Policy" or k not in resp.headers})
         if request.secure:
             resp.headers["Strict-Transport-Security"] = "max-age=31536000"
@@ -1178,6 +1740,11 @@ class Cloud:
         r.add_post("/account/password", self.password)
         r.add_post("/account/signout-others", self.signout_others)
         r.add_get("/account/options", self.options)
+        r.add_post("/account/twostep/{what}", self.twostep)
+        r.add_post("/account/cookie", self.cookie)
+        r.add_get("/account/ticket", self.ticket)
+        r.add_get("/account/security", self.security)
+        r.add_get("/pair/security", self.pair_security)
         r.add_get("/account/devices", self.devices)
         r.add_post("/account/google/begin", self.google_begin)
         r.add_get("/account/google/go", self.google_go)
@@ -1200,6 +1767,8 @@ class Cloud:
         try:
             await done.wait()
         finally:
+            self.watch.save()
+            self.audit.flush()
             for b in self.backends.values():
                 await b.stop()
             await self.http.close()
@@ -1241,6 +1810,12 @@ def main():
     sub.add_parser("serve")
     for c in ("adduser", "passwd", "deluser"):
         sub.add_parser(c).add_argument("name")
+    two = sub.add_parser("twostep", help="two-step sign-in: who has it, or turn it off for someone who lost their phone")
+    two.add_argument("name", nargs="?")
+    two.add_argument("off", nargs="?", choices=["off"])
+    sub.add_parser("tls12", help="let in devices with nothing newer than TLS 1.2 (Android 8 and 9)").add_argument("on", nargs="?", choices=["on", "off"])
+    sub.add_parser("verify", help="checks this server the way a stranger would").add_argument("url", nargs="*")
+    sub.add_parser("audit", help="the newest lines of the security log").add_argument("lines", nargs="?", type=int, default=40)
     # The Musiplex Server app (Linux) makes the owner's account without a terminal.
     sub.choices["adduser"].add_argument("--password-stdin", action="store_true", help="read the password from the first line given")
     sub.choices["adduser"].add_argument("--email", help="their email ('' for none), instead of asking")
@@ -1305,6 +1880,34 @@ def main():
             email = ask_email(accounts, name)
         accounts.add_user(name, hashed, owner=owner, email=email)
         print(f"Made {name}{' (the owner)' if owner else ''}.")
+    elif args.cmd == "twostep":
+        name = (args.name or "").strip().lower()
+        if name and name not in accounts.users:
+            raise SystemExit(f"No account called {name}.")
+        if args.off:
+            if accounts.users[name].pop("twostep", None) is None:
+                raise SystemExit(f"{name} doesn't use two-step sign-in.")
+            accounts.save()
+            Audit(accounts.data).note("two-step sign-in turned off", "this computer", name)
+            print(f"Two-step sign-in is off for {name}. They can turn it on again in Settings › Security.")
+            return
+        for n in [name] if name else accounts.users:
+            two = accounts.users[n].get("twostep")
+            print(f"{n:24} {'on, ' + str(len(two.get('codes', []))) + ' recovery codes left' if two else 'off'}")
+    elif args.cmd == "tls12":
+        file = accounts.data / ".tls12"
+        if args.on:
+            file.touch() if args.on == "on" else file.unlink(missing_ok=True)
+            print("Run the setup again (it keeps everything) to use it.")
+        print("Devices need TLS 1.3" + (", or 1.2 (Android 8 and 9)." if file.exists() else "."))
+    elif args.cmd == "verify":
+        import verify
+        raise SystemExit(verify.main(args.url or [x for x in [accounts.settings.get("public")] if x], local=True))
+    elif args.cmd == "audit":
+        try:
+            print("\n".join((accounts.data / ".audit.log").read_text(encoding="utf-8").splitlines()[-max(1, args.lines):]))
+        except OSError:
+            print("Nothing yet.")
     elif args.cmd == "passwd":
         name = args.name.strip().lower()
         if name not in accounts.users:

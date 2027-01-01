@@ -153,34 +153,8 @@ else
   echo "$http_port $https_port" > "$conf/ports"
 fi
 echo "Caddy will use ports $http_port and $https_port on this device."
-cat > "$conf/Caddyfile" <<EOF
-{
-	http_port $http_port
-	https_port $https_port
-	admin off
-	default_sni $domain
-	servers {
-		protocols h1 h2
-		timeouts {
-			read_header 15s
-			idle 5m
-		}
-	}
-}
-
-http://$domain {
-	redir https://$domain{uri} permanent
-}
-
-$domain {
-	header Strict-Transport-Security "max-age=31536000"
-	reverse_proxy 127.0.0.1:8780 {
-		flush_interval -1
-	}
-}
-EOF
-"$PREFIX/bin/caddy" validate --config "$conf/Caddyfile" --adapter caddyfile >/dev/null 2>&1 ||
-  die "Caddy didn't like its settings: caddy validate --config $conf/Caddyfile --adapter caddyfile"
+"$py" "$app/Linux/cloud/caddy_config.py" "$conf/Caddyfile" "$domain" --http "$http_port" --https "$https_port" \
+  --caddy "$PREFIX/bin/caddy" $([ -f "$data/.tls12" ] && echo --tls12) || die "The HTTPS settings weren't changed."
 fi
 
 say "The musiplex-cloud command"

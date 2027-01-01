@@ -93,24 +93,8 @@ WantedBy=multi-user.target
 EOF
 
 echo "==> HTTPS (Caddy gets a free certificate for $domain)"
-cat > /etc/caddy/Caddyfile <<EOF
-{
-	servers {
-		protocols h1 h2
-		timeouts {
-			read_header 15s
-			idle 5m
-		}
-	}
-}
-
-$domain {
-	header Strict-Transport-Security "max-age=31536000"
-	reverse_proxy 127.0.0.1:$port {
-		flush_interval -1
-	}
-}
-EOF
+python3 "$dest/Linux/cloud/caddy_config.py" /etc/caddy/Caddyfile "$domain" --port "$port" $([[ -f "$data/.tls12" ]] && echo --tls12) || exit 1
+chmod 644 /etc/caddy/Caddyfile
 
 echo "==> Opening ports 80 and 443 on this machine's firewall"
 for p in 80 443; do
@@ -130,7 +114,7 @@ musiplex-cloud address "https://$domain" >/dev/null
 systemctl daemon-reload
 systemctl enable --now musiplex-cloud >/dev/null
 systemctl restart musiplex-cloud
-systemctl reload caddy 2>/dev/null || systemctl restart caddy
+systemctl restart caddy        # (its remote control is off, so it can't be told to reload)
 
 if ! grep -q '"owner": true' "$data/accounts.json" 2>/dev/null; then
   echo

@@ -141,6 +141,17 @@ final class AppModel {
             guard let self, let list = self.library.playlists.first(where: { $0.id == id }) else { return }
             self.sendToAppleMusic(list)
         }
+        // You left with your phone: the Mac's music pauses (nothing plays to an empty house).
+        server.home.playsHere = { [weak self] in
+            guard let self else { return false }
+            return (session.state.isPlaying && session.state.activeDevice == "mac") || (self.online.live.isPlaying && self.online.live.isAudibleHere)
+        }
+        server.home.left = { [weak self] in
+            guard let self else { return }
+            if session.state.isPlaying, session.state.activeDevice == "mac" { session.perform(Command(action: "pause")) }
+            else if self.online.live.isPlaying, self.online.live.isAudibleHere { self.online.live.send("pause") }
+        }
+        server.home.start()
         server.start()
         library.setUpSongsFolders()
         // This Mac always keeps the full list (Workload here syncs with it, even when the
@@ -214,6 +225,9 @@ final class AppModel {
             self.online.mixes = { [weak self] in self?.library.onlineMixes() ?? [] }
             self.online.details = { [weak self] in self?.library.onlineDetails() ?? [:] }
             self.online.applyChanges = { [weak self] in self?.library.applyOnline($0) ?? 0 }
+            self.online.lacking = { [weak self] in self?.library.lacking($0) ?? [] }
+            self.online.has = { [weak self] in self?.library.has($0, $1) ?? true }
+            self.online.takeIn = { [weak self] in await self?.library.takeIn() }
             // Your phone's music on this Mac (3.3.8): your own copy of a song when it's here.
             self.online.live.localID = { [weak self] song in self?.ownCopy(song.title, song.artist) }
             self.online.live.localSong = { [weak self] in self?.currentTrack.map { ($0.title, $0.artist) } }
@@ -226,9 +240,10 @@ final class AppModel {
                 guard let s = self?.session else { return (false, 0, 0.8) }
                 return (s.state.isPlaying, s.livePosition, s.state.volume)
             }
-            self.online.live.onRemote = { [weak self] c in self?.session.perform(c) }
+            self.online.live.onRemote = { [weak self] c in self?.server.home.used(); self?.session.perform(c) }
             self.online.live.onRemotePlay = { [weak self] id, list in
                 guard let self else { return }
+                self.server.home.used()
                 if list.count > 1 {
                     self.session.perform(Command(action: "play", ids: list, index: list.firstIndex(of: id) ?? 0))
                 } else if let i = self.session.state.queue.firstIndex(of: id) {

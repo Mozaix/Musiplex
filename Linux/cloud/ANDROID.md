@@ -199,6 +199,9 @@ tar czf ~/storage/shared/musiplex-backup.tar.gz -C ~ musiplex-cloud
 
 ## Security
 
+The whole list, and how to check it: [SECURITY.md](SECURITY.md). Turn on **two-step sign-in** in Musiplex ›
+Settings › Security.
+
 What's already in place:
 
 - **HTTPS only.** The certificate renews by itself, and browsers are told never to use plain HTTP
@@ -212,7 +215,7 @@ What's already in place:
 - **Passwords are stored only as scrypt hashes.** Each device gets its own sign-in key, and only a
   fingerprint of that key is stored. Any device can be signed out (Settings › Account › Sign Out
   Other Devices), changing a password signs out all your other devices, and a device unused for
-  six months is signed out.
+  90 days is signed out.
 - **Guessing is slowed down.** Each wrong password from one address makes the next try wait
   longer. After 20 wrong tries, that address is blocked for 15 minutes, however fast they come, and
   after 50 wrong tries at one account from anywhere, only places that signed in to it before can
@@ -223,8 +226,9 @@ What's already in place:
   password.
 - **Every account is separate.** Each person has their own server process and their own folder.
   There are space limits, and the server always keeps 2 GB free.
-- **No keys are logged, and no addresses** except ones blocked for too many wrong tries. Pages are sent with headers that stop other sites from
-  framing them or reading where links came from.
+- **No keys are logged.** The security record (4.5) keeps who signed in, failed to or was refused, with the
+  internet address. Pages are sent with headers that stop other sites from framing them or reading
+  where links came from.
 
 What's up to you:
 

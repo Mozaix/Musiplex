@@ -234,6 +234,18 @@ def check():
     start(0)
     until("the main one catches up", lambda: "New/Here.mp3" in songs(0))
 
+    print("Security, from every server at once (4.4.1)")
+    before = call(0, f"/account/security?t={call(0, '/account/login', {'user': 'owner1', 'password': 'test-pass-111', 'device': 'y'})['token']}")["today"]["wrong"]
+    for i in range(3):
+        try:
+            call(i, "/account/login", {"user": "owner1", "password": "not-it-at-all", "device": "z"})
+        except urllib.error.HTTPError:
+            pass
+    t = call(0, "/account/login", {"user": "owner1", "password": "test-pass-111", "device": "z"})["token"]
+    seen = call(0, f"/account/security?t={t}")
+    ok("wrong tries at all three are in one list", seen["today"]["wrong"] == before + 3 and seen["servers"] == 3 and seen["missing"] == 0, str(seen)[:600])
+    ok("each keeps its own", all(not (ROOT / n / ".pair" / "index.json").read_text().count(".security") for n in NAMES))
+
     print("Safety")
     for i, body in ((0, {"code": "00", "url": every[1], "secret": "x" * 64, "port": 1}),):
         try:

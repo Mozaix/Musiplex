@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 struct Track: Codable, Identifiable, Hashable {
@@ -177,6 +178,9 @@ struct Message: Codable {
     var busy: Bool? = nil
     /// Who made a playlist edit, when it isn't the device itself ("Apple Music on …").
     var source: String? = nil
+    /// With "welcome" online: a key for songs and covers only, and when it ends (4.4.1).
+    var ticket: String? = nil
+    var ticketUntil: Double? = nil
     /// With "hello" at home: when this iPhone app's certificate ends (4.2).
     var ends: Double? = nil
 }
@@ -189,6 +193,11 @@ enum Net {
     private static let offset = UserDefaults.standard.integer(forKey: "debugPortOffset")
     static let httpPort = 7860 + offset
     static let wsPort = 7861 + offset
+
+    /// Shows a paired iPhone knows this Mac's key, without saying the key (4.4.1).
+    static func homeProof(token: String, device: String) -> String {
+        SHA256.hash(data: Data("home|\(token)|\(device)".utf8)).map { String(format: "%02x", $0) }.joined()
+    }
 }
 
 func timeString(_ seconds: Double) -> String {

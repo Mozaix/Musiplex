@@ -139,6 +139,9 @@ Updates keep your accounts, songs and settings.
 
 ## Security
 
+Everything that's in place, and how to check it: [SECURITY.md](SECURITY.md). `sudo musiplex-cloud verify` goes through
+it for you, and `sudo musiplex-harden` shows what else the computer itself could use, changing nothing.
+
 - **Unused ports are blocked from the internet** (4.1). Only Musiplex's own ports get through, over
   IPv4 and IPv6. Every other program on the computer stays reachable from your home network, and from
   Tailscale, but not from outside. **Musiplex Server › Protection from the internet** shows it, with
@@ -161,5 +164,5 @@ sudo tar czf ~/musiplex-backup.tar.gz -C /var/lib musiplex-cloud
 ```
 
 **Continue with Google:** [GOOGLE.md](GOOGLE.md). **Security:** the same as on Android,
-see [ANDROID.md › Security](ANDROID.md#security). Keep the computer's own updates on
+see [SECURITY.md](SECURITY.md). Keep the computer's own updates on
 (`sudo apt upgrade`).

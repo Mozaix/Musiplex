@@ -7,7 +7,9 @@ import MultipeerConnectivity
 final class NearbyClient: NSObject, MCSessionDelegate, MCNearbyServiceBrowserDelegate, @unchecked Sendable {
     private let peerID: MCPeerID
     private let session: MCSession
-    private let browser: MCNearbyServiceBrowser
+    /// The search that's on now. Never started twice: Apple's code crashes now and then when a search that was
+    /// stopped is started again, and that closed Musiplex whenever the network came and went (4.4.1).
+    private var browser: MCNearbyServiceBrowser?
     private var found: MCPeerID?
     private var mac: MCPeerID?
     private var inviting = false
@@ -24,10 +26,8 @@ final class NearbyClient: NSObject, MCSessionDelegate, MCNearbyServiceBrowserDel
     init(name: String) {
         peerID = MCPeerID(displayName: name)
         session = MCSession(peer: peerID, securityIdentity: nil, encryptionPreference: .required)
-        browser = MCNearbyServiceBrowser(peer: peerID, serviceType: Net.nearbyService)
         super.init()
         session.delegate = self
-        browser.delegate = self
         setBrowsing(true)
     }
 
@@ -38,7 +38,25 @@ final class NearbyClient: NSObject, MCSessionDelegate, MCNearbyServiceBrowserDel
     func setBrowsing(_ on: Bool) {
         guard on != browsing else { return }
         browsing = on
-        if on { browser.startBrowsingForPeers(); lastScan = Date() } else { browser.stopBrowsingForPeers(); found = nil }
+        pause = 10
+        if on { scan() } else { stopScan() }
+    }
+
+    private func stopScan() {
+        browser?.delegate = nil
+        browser?.stopBrowsingForPeers()
+        browser = nil
+        found = nil
+    }
+
+    private func scan() {
+        stopScan()
+        let new = MCNearbyServiceBrowser(peer: peerID, serviceType: Net.nearbyService)
+        new.delegate = self
+        browser = new
+        new.startBrowsingForPeers()
+        failures = 0
+        lastScan = Date()
     }
 
     // Keeps trying until it's connected (or told to stop), not just once: asks the Mac
@@ -48,6 +66,8 @@ final class NearbyClient: NSObject, MCSessionDelegate, MCNearbyServiceBrowserDel
     private var retry: Timer?
     private var lastScan = Date.distantPast
     private var failures = 0
+    /// Seconds until the next fresh scan when no Mac shows up: longer each time, up to a minute.
+    private var pause = 10.0
 
     private func startRetrying() {
         DispatchQueue.main.async { [self] in
@@ -65,22 +85,19 @@ final class NearbyClient: NSObject, MCSessionDelegate, MCNearbyServiceBrowserDel
 
     private func restartScan() {
         guard browsing else { return }
-        browser.stopBrowsingForPeers()
-        found = nil
-        failures = 0
-        browser.startBrowsingForPeers()
-        lastScan = Date()
+        pause = min(pause * 2, 60)
+        scan()
     }
 
     private func attempt() {
         guard wanted, mac == nil, !inviting else { return }
         guard let found else {
-            if Date().timeIntervalSince(lastScan) > 10 { restartScan() }
+            if Date().timeIntervalSince(lastScan) > pause { restartScan() }
             return
         }
         if failures >= 3 { return restartScan() }
         inviting = true
-        browser.invitePeer(found, to: session, withContext: nil, timeout: 10)
+        browser?.invitePeer(found, to: session, withContext: nil, timeout: 10)
     }
 
     var hasMacNearby: Bool { found != nil }
@@ -109,13 +126,15 @@ final class NearbyClient: NSObject, MCSessionDelegate, MCNearbyServiceBrowserDel
     // MARK: Browser
 
     func browser(_ browser: MCNearbyServiceBrowser, foundPeer peerID: MCPeerID, withDiscoveryInfo info: [String: String]?) {
+        guard browser === self.browser else { return }
         found = peerID
         failures = 0
+        pause = 10
         DispatchQueue.main.async { MainActor.assumeIsolated { self.onFound?() } }
     }
 
     func browser(_ browser: MCNearbyServiceBrowser, lostPeer peerID: MCPeerID) {
-        if found == peerID { found = nil }
+        if browser === self.browser, found == peerID { found = nil }
     }
 
     // MARK: Session

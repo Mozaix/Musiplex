@@ -10,11 +10,18 @@ if ! command -v nft >/dev/null; then
 fi
 cat > /usr/local/bin/musiplex-firewall <<EOF
 #!/bin/sh
-# From the internet, only Musiplex's ports: musiplex-firewall status | on | off | open PORT | close PORT
+# From the internet, only Musiplex's ports: musiplex-firewall status | on | off | open PORT | close PORT | ssh off
 [ "\$(id -u)" = 0 ] || exec sudo "\$0" "\$@"
 exec $(command -v python3) -I $dest/Linux/cloud/firewall.py "\$@"
 EOF
 chmod 755 /usr/local/bin/musiplex-firewall
+cat > /usr/local/bin/musiplex-harden <<EOF
+#!/bin/sh
+# Harder to get into (4.4.1): musiplex-harden (shows, changes nothing) | apply (asks about each part) | undo
+[ "\$(id -u)" = 0 ] || exec sudo "\$0" "\$@"
+exec $(command -v python3) -I $dest/Linux/cloud/harden.py "\$@"
+EOF
+chmod 755 /usr/local/bin/musiplex-harden
 cat > /etc/systemd/system/musiplex-firewall.service <<EOF
 [Unit]
 Description=Musiplex Online: block unused ports from the internet

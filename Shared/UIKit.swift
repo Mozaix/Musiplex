@@ -236,6 +236,8 @@ struct ScrubBar: View {
     var showTimes = true
     /// When false the bar stops redrawing entirely (nothing is moving).
     var playing = true
+    /// A drag began or ended.
+    var onDrag: (Bool) -> Void = { _ in }
     @State private var drag: Double?
     @State private var hover = false
 
@@ -268,10 +270,11 @@ struct ScrubBar: View {
                     .gesture(DragGesture(minimumDistance: 0)
                         .onChanged { v in
                             guard duration > 0 else { return }
+                            if drag == nil { onDrag(true) }
                             drag = Double(min(max(v.location.x / max(geo.size.width, 1), 0), 1)) * duration
                         }
                         .onEnded { _ in
-                            if let drag { onSeek(drag) }
+                            if let drag { onSeek(drag); onDrag(false) }
                             drag = nil
                         })
                 }

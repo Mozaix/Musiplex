@@ -40,7 +40,7 @@ Or:
   24 GB of memory and 200 GB of storage, but Oracle asks for a card to check it's you), or any
   Ubuntu machine with a public address. → the steps below
 
-The security in place, and what's up to you, is listed in [ANDROID.md › Security](ANDROID.md#security).
+The security in place, how to check it, and what's up to you: [SECURITY.md](SECURITY.md).
 On Linux, every port Musiplex doesn't use is also blocked from the internet:
 [LINUX.md › Security](LINUX.md#security).
 It's the same on both.
@@ -138,6 +138,9 @@ Each invited person can use up to 20 GB.
 | Remove an account | `musiplex-cloud deluser NAME` |
 | Let someone sign in with an email / Google | `musiplex-cloud email NAME their@email.com` |
 | Continue with Google | `musiplex-cloud google` ([GOOGLE.md](GOOGLE.md)) |
+| Is it safe? A checklist | `sudo musiplex-cloud verify` ([SECURITY.md](SECURITY.md)) |
+| Who tried to get in | `sudo musiplex-cloud audit 50`, or Settings › Security in the app |
+| Someone lost their authenticator app | `musiplex-cloud twostep NAME off` |
 | Is it running? | `systemctl status musiplex-cloud caddy` |
 | Its log | `journalctl -u musiplex-cloud -n 50` |
 

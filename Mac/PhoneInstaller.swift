@@ -7,7 +7,7 @@ import SwiftUI
 /// With a free Apple account, an app you build yourself works for 7 days. This does what you'd do in Xcode by
 /// hand: it asks Apple for a fresh certificate profile, builds the iPhone app and installs it over the old one,
 /// so your downloads and sign-in stay. Everything runs on this Mac with your own Xcode and Apple account;
-/// Musiplex never sees your Apple password. The source is this same version from Musiplex's GitHub page.
+/// Musiplex never sees your Apple password. The source is the newest version on Musiplex's GitHub page.
 ///
 /// Each iPhone and iPad gets its own build, and its own date (4.4). A free account's certificate profile lists the
 /// devices it's for, and Xcode only adds a new one when it builds for that very device: before, an iPad that Apple
@@ -131,8 +131,9 @@ final class PhoneInstaller {
                 }
                 say("Looking for your iPhone and iPad…")
                 await look()
-                say("Getting the iPhone app's source…")
-                let source = try await Tools.source()
+                say("Getting the newest Musiplex…")
+                let has = devices.filter { ids.contains($0.id) }.compactMap(\.version).max { UpdatesCard.newer($1, than: $0) }
+                let source = try await Tools.source(atLeast: has)
                 for id in ids {
                     let name = shown.first { $0.id == id }?.name ?? "The device"
                     do {
@@ -297,29 +298,55 @@ private enum Tools {
         return apps.first?["version"] as? String
     }
 
-    /// This version's source from GitHub, kept until the next version. (A developer can point `phoneAppSource`
-    /// at their own copy.)
-    static func source() async throws -> URL {
+    /// The newest version's source from GitHub (4.4.1; before, this Mac's own version, so a Mac that wasn't updated
+    /// put an old Musiplex on the phone). Without GitHub, the newest one already here. Never one older than what's on
+    /// the device (`atLeast`). (A developer can point `phoneAppSource` at their own copy.)
+    static func source(atLeast: String?) async throws -> URL {
         if let own = UserDefaults.standard.string(forKey: "phoneAppSource") {
             let folder = URL(fileURLWithPath: (own as NSString).expandingTildeInPath)
             if fm.fileExists(atPath: folder.appendingPathComponent("Musiplex.xcodeproj").path) { return folder }
         }
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let mine = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let here = ((try? fm.contentsOfDirectory(atPath: support.path)) ?? []).filter { $0.hasPrefix("Musiplex-") }.map { String($0.dropFirst(9)) }
+        let tries = versions(newest: await newest(), mine: mine, here: here, atLeast: atLeast)
+        for version in tries { if let folder = await download(version) { return folder } }
+        if tries.isEmpty, let atLeast { throw Stop("The device already has Musiplex \(atLeast), which is newer than the newest one on GitHub.") }
+        throw Stop("Couldn't download Musiplex's source from GitHub. Check the internet connection and try again.")
+    }
+
+    /// Which versions to try, best first.
+    static func versions(newest: String?, mine: String, here: [String], atLeast: String?) -> [String] {
+        let real = ([newest, mine].compactMap { $0 } + here).filter { $0.range(of: #"^[0-9]+(\.[0-9]+)*$"#, options: .regularExpression) != nil }
+        return Set(real).filter { v in atLeast.map { !UpdatesCard.newer($0, than: v) } ?? true }.sorted { UpdatesCard.newer($0, than: $1) }
+    }
+
+    /// The newest release's version (nil: GitHub didn't answer).
+    static func newest() async -> String? {
+        var ask = URLRequest(url: URL(string: "https://api.github.com/repos/Mozaix/Musiplex/releases/latest")!, timeoutInterval: 15)
+        ask.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        ask.setValue("Musiplex-Updater", forHTTPHeaderField: "User-Agent")
+        guard let (data, answer) = try? await URLSession.shared.data(for: ask), (answer as? HTTPURLResponse)?.statusCode == 200,
+              let release = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let tag = release["tag_name"] as? String,
+              tag.hasPrefix("v") else { return nil }
+        return String(tag.dropFirst())
+    }
+
+    /// One version's source, kept until the next one. Nil: there's no such version, or no internet.
+    static func download(_ version: String) async -> URL? {
         let home = support.appendingPathComponent("Musiplex-\(version)")
         if fm.fileExists(atPath: home.appendingPathComponent("Musiplex.xcodeproj").path) { return home }
-        guard version.range(of: #"^[0-9]+(\.[0-9]+)*$"#, options: .regularExpression) != nil,
-              let url = URL(string: "https://github.com/Mozaix/Musiplex/archive/refs/tags/v\(version).tar.gz"),
-              let (file, answer) = try? await URLSession.shared.download(from: url), (answer as? HTTPURLResponse)?.statusCode == 200 else {
-            throw Stop("Couldn't download the source of version \(version) from GitHub. Check the internet connection and try again.")
-        }
+        guard let url = URL(string: "https://github.com/Mozaix/Musiplex/archive/refs/tags/v\(version).tar.gz"),
+              let (file, answer) = try? await URLSession.shared.download(from: url) else { return nil }
         defer { try? fm.removeItem(at: file) }
+        // Unpacked on the side first, so a broken download doesn't cost the one that's here.
+        let fresh = support.deletingLastPathComponent().appendingPathComponent("PhoneApp-new")
+        try? fm.removeItem(at: fresh)
+        defer { try? fm.removeItem(at: fresh) }
+        guard (answer as? HTTPURLResponse)?.statusCode == 200, (try? fm.createDirectory(at: fresh, withIntermediateDirectories: true)) != nil,
+              await run("/usr/bin/tar", ["xzf", file.path, "-C", fresh.path]).code == 0,
+              fm.fileExists(atPath: fresh.appendingPathComponent("Musiplex-\(version)/Musiplex.xcodeproj").path) else { return nil }
         try? fm.removeItem(at: support)                  // older versions' source
-        try fm.createDirectory(at: support, withIntermediateDirectories: true)
-        guard await run("/usr/bin/tar", ["xzf", file.path, "-C", support.path]).code == 0,
-              fm.fileExists(atPath: home.appendingPathComponent("Musiplex.xcodeproj").path) else {
-            throw Stop("The download from GitHub wasn't complete. Try again.")
-        }
-        return home
+        return (try? fm.moveItem(at: fresh, to: support)) == nil ? nil : home
     }
 
     // MARK: certificate profiles
@@ -499,7 +526,7 @@ struct PhoneAppCard: View {
                     .sheet(isPresented: $guide) { PhoneInstallGuide { guide = false } }
                 Toggle("Refresh by itself in the last two days, when the device is near and nothing is playing", isOn: $phone.automatic)
                     .toggleStyle(.switch)
-                Text("Apps you put on an iPhone or iPad with a free Apple account stop opening after 7 days. This renews Musiplex and updates it to this Mac's version. Your downloads and sign-in stay; Musiplex there closes for a moment. It uses Xcode and the Apple account you signed in to there.")
+                Text("Apps you put on an iPhone or iPad with a free Apple account stop opening after 7 days. This renews Musiplex and updates it to the newest version. Your downloads and sign-in stay; Musiplex there closes for a moment. It uses Xcode and the Apple account you signed in to there.")
                     .font(.caption).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
             }
         }

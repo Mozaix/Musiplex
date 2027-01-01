@@ -46,6 +46,8 @@ else:
     BUNDLE = REPO
     sys.path[:0] = [str(REPO / "Linux" / "cloud"), str(REPO / "Linux")]
 
+import caddy_config  # noqa: E402
+
 WINDOWS, MAC = os.name == "nt", sys.platform == "darwin"
 MAC_KIND = "Apple-Silicon" if platform.machine() == "arm64" else "Intel"      # which download it is
 APPS = (Path.home() / "Library" / "Application Support" if MAC else
@@ -244,34 +246,6 @@ def firewall_off() -> list[str]:
     return off
 
 
-def caddyfile(domain: str, http_port: int, https_port: int, test: bool = False) -> str:
-    return f"""{{
-	http_port {http_port}
-	https_port {https_port}
-	admin off
-	default_sni {domain}{chr(10) + chr(9) + "local_certs" + chr(10) + chr(9) + "skip_install_trust" if test else ""}
-	servers {{
-		protocols h1 h2
-		timeouts {{
-			read_header 15s
-			idle 5m
-		}}
-	}}
-}}
-
-http://{domain} {{
-	redir https://{domain}{{uri}} permanent
-}}
-
-{domain} {{
-	header Strict-Transport-Security "max-age=31536000"
-	reverse_proxy 127.0.0.1:{GATEWAY_PORT} {{
-		flush_interval -1
-	}}
-}}
-"""
-
-
 # ---------------------------------------------------------------- the server itself (--run)
 
 def run():
@@ -426,8 +400,8 @@ def make_app():
             if not server_app.NAME_RULE.match(owner):
                 raise ValueError("Pick a name of 2–24 lowercase letters or numbers (dots, dashes and _ are fine too).")
             password = str(a.get("password", ""))
-            if not 8 <= len(password) <= 200 or "\n" in password or "\r" in password:
-                raise ValueError("Use at least 8 characters for the password, on one line.")
+            if not 10 <= len(password) <= 200 or "\n" in password or "\r" in password:
+                raise ValueError("Use at least 10 characters for the password, on one line.")
             email = str(a.get("email", "")).strip().lower()
             if email and not server_app.EMAIL_RULE.match(email):
                 raise ValueError("That doesn't look like an email address.")
@@ -523,7 +497,9 @@ def set_up(say, sub: str, token: str, owner: str, password: str, email: str, awa
     if code:
         return set_up_backup(say, domain, https_port, code, outside, awake, test)
     say(f"HTTPS on port {https_port}" + (f", HTTP on port {http_port}" if http_port else ""))
-    (HOME / "Caddyfile").write_text(caddyfile(domain, http_port or 8080, https_port, test), encoding="utf-8")
+    if not caddy_config.put(HOME / "Caddyfile", caddy_exe(), say, domain=domain, http=http_port or 8080, https=https_port,
+                            port=GATEWAY_PORT, tls12=(DATA / ".tls12").exists(), test=test):
+        raise ValueError("Caddy, which does the HTTPS, didn't take its settings. Reinstall Musiplex Server.")
 
     make_owner(say, owner, password, email)
     cloud("address", f"https://{domain}")

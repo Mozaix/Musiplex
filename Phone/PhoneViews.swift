@@ -14,7 +14,11 @@ struct MusiplexPhoneApp: App {
                 .environment(model)
                 .looked()
         }
-        .onChange(of: phase) { _, new in model.setActive(new == .active) }
+        .onChange(of: phase) { _, new in
+            model.setActive(new == .active)
+            // A banner or Control Center over the app (inactive) changes nothing in StandBy.
+            if new != .inactive { StandBy.shared.setActive(new == .active) }
+        }
     }
 }
 
@@ -324,6 +328,8 @@ struct PhoneRoot: View {
         }
         .fullScreenCover(isPresented: $showBrowser) {
             PhoneBrowserView()
+                .onAppear { StandBy.shared.browsing = true }
+                .onDisappear { StandBy.shared.browsing = false }
         }
         .onChange(of: model.link) { _, link in
             if link == .needsPIN || link == .signIn { showLink = true }
@@ -1758,6 +1764,13 @@ struct NowPlayingView: View {
                     }
                     .accessibilityLabel(showLyrics ? "Hide lyrics" : "Show lyrics")
                     .padding(.trailing, 6)
+                    if StandBy.available, StandBy.shared.settings.on {          // no charger needed (4.5)
+                        Button { StandBy.shared.show() } label: {
+                            Image(systemName: StandBy.symbol).font(.title2).foregroundStyle(Theme.text)
+                        }
+                        .accessibilityLabel("StandBy")
+                        .padding(.trailing, 6)
+                    }
                     songButtons
                 }
 
@@ -1840,6 +1853,9 @@ struct LinkSheet: View {
     @State private var signingIn = false
     @State private var editingHome = false
     @State private var signInError: String?
+    @State private var code = ""
+    @State private var askCode = false
+    @FocusState private var onCode: Bool
     @State private var googleOn = false
     @State private var guide: ServerKind?
     @AppStorage(ServerLinks.key) private var serverLinks = true
@@ -1912,6 +1928,7 @@ struct LinkSheet: View {
                 } footer: {
                     Text("Choose what Home shows and in which order.")
                 }
+                if StandBy.available { StandBySection() }
                 if let ends = AppExpiry.mine {
                     Section {
                         LabeledContent("Works until", value: AppExpiry.line(ends))
@@ -2081,6 +2098,23 @@ struct LinkSheet: View {
         .id("server")
     }
 
+    private var canSignIn: Bool { !(signingIn || address.isEmpty || user.isEmpty || password.isEmpty || (hasInvite && invite.isEmpty)) }
+
+    private func signIn() {
+        guard canSignIn else { return }
+        signingIn = true
+        signInError = nil
+        Task {
+            let failed = await model.signIn(address: address, user: user, password: password, code: askCode ? code : nil,
+                                            invite: hasInvite ? invite : nil)
+            signingIn = false
+            // Two-step sign-in: the password was right, now the code.
+            signInError = failed?.twoStep == true && !askCode ? "Type the code from your authenticator app, or one of your recovery codes." : failed?.message
+            if failed?.twoStep == true { askCode = true; code = ""; onCode = true }
+            if failed == nil { password = ""; invite = ""; hasInvite = false; askCode = false; code = "" }
+        }
+    }
+
     @ViewBuilder private var onlineSection: some View {
         if let online = model.online, model.link != .signIn {
             Section {
@@ -2091,6 +2125,9 @@ struct LinkSheet: View {
                 Text("Musiplex Online")
             } footer: {
                 Text("Your music, playlists and history are on this server, so they're the same on every device you sign in on, from anywhere. Signing out goes back to your Mac at home. Downloads stay on this \(model.deviceWord).")
+            }
+            if let security = model.security {
+                Section("Security") { SecurityView(link: security, word: model.deviceWord) }.id("security")
             }
         } else {
             Section {
@@ -2114,30 +2151,31 @@ struct LinkSheet: View {
                 }
                 TextField(hasInvite ? "Pick a name" : "Name or email", text: $user)
                     .textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
-                SecureField(hasInvite ? "Password (8 or more characters)" : "Password", text: $password)
+                SecureField(hasInvite ? "Password (10 or more characters)" : "Password", text: $password)
                     .textContentType(hasInvite ? .newPassword : .password)
+                    .submitLabel(.go).onSubmit(signIn)
+                if askCode {
+                    if let signInError, !signInError.isEmpty { Text(signInError).font(.footnote).foregroundStyle(.red) }
+                    TextField("6-digit code", text: $code)
+                        .textContentType(.oneTimeCode).keyboardType(.numbersAndPunctuation)
+                        .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                        .focused($onCode).submitLabel(.go).onSubmit(signIn)
+                }
                 Toggle("I have an invite code", isOn: $hasInvite)
                 if hasInvite {
                     TextField("Invite code", text: $invite)
                         .textInputAutocapitalization(.characters).autocorrectionDisabled()
                 }
                 Button {
-                    signingIn = true
-                    signInError = nil
-                    Task {
-                        signInError = await model.signIn(address: address, user: user, password: password,
-                                                         invite: hasInvite ? invite : nil)
-                        signingIn = false
-                        if signInError == nil { password = ""; invite = ""; hasInvite = false }
-                    }
+                    signIn()
                 } label: {
                     HStack {
                         Text(hasInvite ? "Create Account" : "Sign In")
                         if signingIn { Spacer(); ProgressView() }
                     }
                 }
-                .disabled(signingIn || address.isEmpty || user.isEmpty || password.isEmpty || (hasInvite && invite.isEmpty))
-                if let signInError, !signInError.isEmpty {
+                .disabled(!canSignIn)
+                if !askCode, let signInError, !signInError.isEmpty {
                     Text(signInError).font(.footnote).foregroundStyle(.red)
                 }
                 if model.online != nil {

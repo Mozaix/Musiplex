@@ -32,7 +32,7 @@ final class LinkedServer {
         return ["host": host, "hosts": hosts, "port": Net.httpPort, "token": token, "name": name ?? "Linked server", "via": "linked"]
     }
 
-    @ObservationIgnored private var token = UserDefaults.standard.string(forKey: "linkedToken")
+    @ObservationIgnored private var token = LinkedServer.savedKey()
     @ObservationIgnored private var fetched = Set(UserDefaults.standard.stringArray(forKey: "linkedFetched") ?? [])
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var busy = false
@@ -154,6 +154,20 @@ final class LinkedServer {
         return false
     }
 
+    private static let service = "com.musiplex.linked"
+
+    /// The key is in the Keychain (4.4.1); one kept in the settings file before moves there.
+    private static func savedKey() -> String? {
+        if let old = UserDefaults.standard.string(forKey: "linkedToken") { keep(old); return old }
+        return OnlineKey.read(service)
+    }
+
+    private static func keep(_ token: String) {
+        OnlineKey.write(token, service)
+        if OnlineKey.read(service) == token { UserDefaults.standard.removeObject(forKey: "linkedToken") }
+        else { UserDefaults.standard.set(token, forKey: "linkedToken") }
+    }
+
     /// Pairs with a server using the PIN it shows.
     func link(address: String, pin: String) async {
         let host = address.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -175,7 +189,7 @@ final class LinkedServer {
         all = all.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
         hosts = all
         let d = UserDefaults.standard
-        d.set(token, forKey: "linkedToken"); d.set(name, forKey: "linkedName"); d.set(hosts, forKey: "linkedHosts")
+        Self.keep(token); d.set(name, forKey: "linkedName"); d.set(hosts, forKey: "linkedHosts")
         status = "Linked."
         start()
         await check()
@@ -184,6 +198,7 @@ final class LinkedServer {
     func unlink() {
         liveTask?.cancel(); liveTask = nil; poke()
         token = nil; name = nil; hosts = []; status = ""
+        OnlineKey.write(nil, Self.service)
         for key in ["linkedToken", "linkedName", "linkedHosts"] { UserDefaults.standard.removeObject(forKey: key) }
     }
 

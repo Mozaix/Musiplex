@@ -736,6 +736,26 @@ final class LibraryStore {
         return out
     }
 
+    /// Which of these songs, by where they are on the online server, this Mac doesn't have (4.4.1).
+    func lacking(_ online: [String]) -> [String] {
+        let here = Set(paths.values.compactMap(onlinePath))
+        return online.filter { !here.contains($0) }
+    }
+
+    /// Whether a song by that title and artist is in the library, wherever it's kept.
+    func has(_ title: String, _ artist: String) -> Bool {
+        entries.contains {
+            $0.track.title.compare(title, options: .caseInsensitive) == .orderedSame
+                && $0.track.artist.compare(artist, options: .caseInsensitive) == .orderedSame
+        }
+    }
+
+    /// Reads in songs that just arrived, and waits until they're in the library.
+    func takeIn() async {
+        rescan()
+        for _ in 0..<600 where scanning || rescanAgain { try? await Task.sleep(for: .milliseconds(500)) }
+    }
+
     /// Changes made to your playlists on your other devices (sent back by Musiplex Online), made
     /// here too: songs added and removed, new playlists, new names. An Apple Music or .m3u playlist
     /// gets your own copy (same name) that takes its place. Returns how many playlists changed.

@@ -92,7 +92,7 @@ struct OnlineAccount: Codable, Equatable {
 
     /// Sign in (or, with an invite code, make an account). Answers the key, or an error to show.
     /// When the typed address doesn't answer, signs in at its backup.
-    static func signIn(origin: String, user: String, password: String, invite: String?, device: String) async -> Result<(String, OnlineAccount), OnlineError> {
+    static func signIn(origin: String, user: String, password: String, invite: String?, code: String? = nil, device: String) async -> Result<(String, OnlineAccount), OnlineError> {
         let at = await answering(origin)
         guard let url = URL(string: at + (invite == nil ? "/account/login" : "/account/signup")) else { return .failure(OnlineError("That address doesn't look right.")) }
         var request = URLRequest(url: url, timeoutInterval: 20)
@@ -100,12 +100,14 @@ struct OnlineAccount: Codable, Equatable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var body: [String: String] = ["user": user, "password": password, "device": device]
         if let invite { body["invite"] = invite }
+        if let code, !code.isEmpty { body["code"] = code }
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
             guard (response as? HTTPURLResponse)?.statusCode == 200, let token = json["token"] as? String else {
-                return .failure(OnlineError(json["error"] as? String ?? "That didn't work (the server answered \((response as? HTTPURLResponse)?.statusCode ?? 0))."))
+                return .failure(OnlineError(json["error"] as? String ?? "That didn't work (the server answered \((response as? HTTPURLResponse)?.statusCode ?? 0)).",
+                                           twoStep: json["twoStep"] as? Bool ?? false))
             }
             return .success((token, account(origin, at: at, user: json["user"] as? String ?? user, owner: json["owner"] as? Bool ?? false)))
         } catch {
@@ -237,8 +239,9 @@ struct OnlineAccount: Codable, Equatable {
     }
 
     static func signOut(origin: String, token: String) async {
-        guard let url = URL(string: origin + "/account/logout?t=" + (token.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")) else { return }
+        guard let url = URL(string: origin + "/account/logout") else { return }
         var request = URLRequest(url: url, timeoutInterval: 8)
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         request.httpMethod = "POST"
         _ = try? await URLSession.shared.data(for: request)
     }
@@ -246,14 +249,19 @@ struct OnlineAccount: Codable, Equatable {
 
 struct OnlineError: Error {
     let message: String
-    init(_ message: String) { self.message = message }
+    /// The password was right; it needs the code from the authenticator app (4.4.1).
+    let twoStep: Bool
+    init(_ message: String, twoStep: Bool = false) { self.message = message; self.twoStep = twoStep }
 }
 
 /// The sign-in key, kept in the Keychain (this device only, not in backups).
 enum OnlineKey {
     private static let service = "com.musiplex.online"
 
-    static func read() -> String? {
+    static func read() -> String? { read(service) }
+    static func write(_ token: String?) { write(token, service) }
+
+    static func read(_ service: String) -> String? {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                     kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
         var out: AnyObject?
@@ -268,7 +276,7 @@ enum OnlineKey {
         return SecItemCopyMatching(query as CFDictionary, nil) == errSecInteractionNotAllowed
     }
 
-    static func write(_ token: String?) {
+    static func write(_ token: String?, _ service: String) {
         let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
         SecItemDelete(base as CFDictionary)
         guard let token else { return }

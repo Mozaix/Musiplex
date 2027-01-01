@@ -351,10 +351,13 @@ final class OnlineLive {
         task.send(.string(text)) { _ in }
     }
 
+    @ObservationIgnored private let tickets = MediaTicket()
+
+    /// The address of a song or a cover, with the short-lived key.
     private func url(_ path: String) -> URL? {
-        guard let address, let token,
+        guard let address, let key = token.map({ tickets.key(for: address, else: $0) }),
               var c = URLComponents(string: address + (path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path)) else { return nil }
-        c.queryItems = [URLQueryItem(name: "t", value: token)]
+        c.queryItems = [URLQueryItem(name: "t", value: key)]
         return c.url
     }
 
@@ -399,6 +402,7 @@ final class OnlineLive {
             switch m.type {
             case "welcome":
                 welcomed = true
+                tickets.take(m.ticket, until: m.ticketUntil, from: at)
                 if let d = m.devices { devices = d }
                 await loadSongs()
                 fresh = true
@@ -544,7 +548,10 @@ final class OnlineLive {
 
     /// Titles and artists of the songs on your online server, to show what's playing.
     private func loadSongs() async {
-        guard let url = url("/catalog"), let (data, _) = try? await URLSession.shared.data(from: url),
+        guard let address, let token, let url = URL(string: address + "/catalog") else { return }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
               let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let tracks = json["tracks"] as? [[String: Any]] else { return }
         var out: [String: Song] = [:]

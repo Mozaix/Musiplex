@@ -51,7 +51,7 @@ final class UpcomingCache {
             inflight.insert(track.id)
             let target = dir.appendingPathComponent("\(track.id).\(track.ext)")
             let id = track.id
-            let task = URLSession.shared.downloadTask(with: remote) { [weak self] location, response, _ in
+            let task = URLSession.shared.downloadTask(with: ServerKey.request(remote)) { [weak self] location, response, _ in
                 var ok = false
                 if let location, (response as? HTTPURLResponse)?.statusCode == 200 {
                     try? FileManager.default.removeItem(at: target)

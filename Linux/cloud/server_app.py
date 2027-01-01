@@ -271,8 +271,8 @@ class App:
             if not NAME_RULE.match(owner):
                 raise ValueError("Pick a name of 2–24 lowercase letters or numbers (dots, dashes and _ are fine too).")
             password = str(a.get("password", ""))
-            if len(password) < 8 or len(password) > 200:
-                raise ValueError("Use at least 8 characters for the password.")
+            if len(password) < 10 or len(password) > 200:
+                raise ValueError("Use at least 10 characters for the password.")
             if "\n" in password or "\r" in password:
                 raise ValueError("The password can't have a line break in it.")
             email = str(a.get("email", "")).strip().lower()

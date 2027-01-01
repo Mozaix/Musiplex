@@ -26,6 +26,7 @@ import asyncio
 import base64
 import errno
 import hashlib
+import ipaddress
 import json
 import os
 import random
@@ -36,6 +37,7 @@ import socket
 import subprocess
 import time
 import unicodedata
+import urllib.parse
 import uuid
 from pathlib import Path
 
@@ -58,7 +60,7 @@ except ImportError:  # Bonjour is optional (Tailscale / typed address still work
 
 AUDIO = {".mp3", ".m4a", ".mp4", ".aac", ".wav", ".aif", ".aiff", ".flac", ".ogg", ".opus", ".caf"}
 WINDOWS = os.name == "nt"
-VERSION = "4.4"
+VERSION = "4.5"
 RELEASES = "https://api.github.com/repos/Mozaix/Musiplex/releases/latest"
 # MUSIPLEX_CONFIG: Musiplex Online gives everyone's server a folder of its own. On Windows they all kept their
 # things in %APPDATA% before 4.4, where Musiplex Online didn't find their keys: sign-in worked, music didn't.
@@ -75,6 +77,41 @@ PANEL_KINDS = {"panel", "server"}
 # Errors that mean the device is gone from the network (it left the house, or lost Wi-Fi).
 _GONE = {getattr(errno, n) for n in ("ETIMEDOUT", "ENETDOWN", "ENETUNREACH", "EHOSTDOWN", "EHOSTUNREACH", "ECONNABORTED")
          if hasattr(errno, n)} | {10050, 10051, 10052, 10053, 10060, 10064, 10065}      # Windows' own numbers
+
+
+# Devices you carry with you, and how long one has to be away before the music at home pauses (4.4.1).
+CARRIED = {"iphone", "watch", "android"}
+AWAY = 240
+
+
+async def knock(address: str) -> bool:
+    """Whether a phone is still on this network. An iPhone answers at this port even locked and with
+    Musiplex asleep, and "nobody at this door" is an answer too."""
+    try:
+        _, w = await asyncio.wait_for(asyncio.open_connection(address, 62078), 5)
+        w.close()
+        return True
+    except ConnectionRefusedError:
+        return True
+    except (OSError, asyncio.TimeoutError):
+        return False
+
+
+def dpapi(data: bytes, lock: bool) -> bytes:
+    """Windows' own way to keep a secret for the person signed in to it."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Blob(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("data", ctypes.POINTER(ctypes.c_char))]
+    given, out = Blob(len(data), ctypes.create_string_buffer(data, len(data))), Blob()
+    call = getattr(ctypes.windll.crypt32, "CryptProtectData" if lock else "CryptUnprotectData")
+    if not call(ctypes.byref(given), None, None, None, None, 1, ctypes.byref(out)):      # 1: never show a window
+        raise OSError("Windows couldn't do that")
+    try:
+        return ctypes.string_at(out.data, out.size)
+    finally:
+        ctypes.windll.kernel32.LocalFree(out.data)
 
 
 def watch_link(transport) -> dict:
@@ -490,7 +527,10 @@ class Library:
     @staticmethod
     def _save(path: Path, value):
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(value))
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:       # keys are in some (4.4.1)
+            f.write(json.dumps(value))
+        if os.name != "nt":
+            os.chmod(tmp, 0o600)
         tmp.replace(path)
 
     # ---- scanning
@@ -1189,6 +1229,8 @@ class Server:
         self.clients: dict[web.WebSocketResponse, dict] = {}
         self.seen_seqs: dict[str, list[int]] = {}
         self.pin_tries: dict[str, list[float]] = {}   # address -> recent wrong PINs (4.1)
+        self.away: dict[str, asyncio.Task] = {}       # phones that dropped off the network (4.4.1)
+        self.used_at = 0.0                            # when a phone last used the player
         self.remote: dict | None = None        # what a linked Mac is playing (for the window)
         self.remote_commands: list[dict] = []  # buttons pressed for it, sent back in its next report
         # The chain: while a linked Mac is on, phones that connect here are passed
@@ -1717,12 +1759,44 @@ class Server:
                 return web.FileResponse(p, headers={"Cache-Control": "no-store", "Content-Type": "text/html; charset=utf-8"})
         return web.Response(status=404, text="Workload isn't installed here")
 
+    # Sign-ins to Musiplex Online made in this computer's window (4.4.1): kept here instead of in the page. On Windows
+    # encrypted by Windows itself (only this person, on this PC, can read them), elsewhere in a file only they can open.
+
+    @staticmethod
+    def seal(text: str) -> str:
+        return "dpapi:" + base64.b64encode(dpapi(text.encode(), True)).decode() if WINDOWS and text else text
+
+    @staticmethod
+    def unseal(text) -> str | None:
+        if not isinstance(text, str) or not text.startswith("dpapi:"):
+            return text
+        try:
+            return dpapi(base64.b64decode(text[6:]), False).decode()
+        except (OSError, ValueError):
+            return None
+
+    async def local_keys(self, request):
+        if not self.local(request, write=True) if request.method == "POST" else not self.local(request):
+            return web.Response(status=403)
+        file = CONFIG / "online-keys.json"
+        if request.method == "POST":
+            keys = await request.json()
+            if not isinstance(keys, dict) or not all(isinstance(v, str) and len(v) < 500 for v in keys.values()):
+                return web.Response(status=400)
+            Library._save(file, {"keys": self.seal(json.dumps(keys))})
+            return web.json_response({})
+        try:
+            keys = json.loads(self.unseal(Library._load(file, {}).get("keys")) or "{}")
+        except ValueError:
+            keys = {}
+        return web.json_response(keys, headers={"Cache-Control": "no-store"})
+
     async def local_token(self, request):
         """The app window on this computer signs in without a PIN."""
         if not self.local(request):
             return web.Response(status=403)
         return web.json_response({"token": self.token, "name": self.name, "computer": socket.gethostname(),
-                                  "windows": WINDOWS, "version": VERSION, "pin": self.pin, "lan": self.lan_ip(),
+                                  "windows": WINDOWS, "version": VERSION, "keys": True, "pin": self.pin, "lan": self.lan_ip(),
                                   "tailscale": self.tailscale_ip(), "floatersPath": str(FLOATERS),
                                   "fileboxPath": str(FILEBOX)},
                                  headers={"Cache-Control": "no-store"})
@@ -2351,6 +2425,8 @@ class Server:
     async def socket(self, request):
         # No app-level ping: a locked iPhone can't answer one and would be dropped. watch_link
         # checks the link at the system level instead.
+        if not self.cloud and not self.trusted_page(request.headers.get("Origin")):
+            return web.Response(status=403)          # another website, in the browser of someone at home (4.4.1)
         ws = web.WebSocketResponse(max_msg_size=8 << 20)
         await ws.prepare(request)
         link = watch_link(request.transport)
@@ -2471,8 +2547,8 @@ class Server:
             await ws.close()
 
     def device_left(self, client, lost=False):
-        """A device went away. If it was playing the music, or it left the network (you walked
-        out with your phone), pause: nothing should keep playing by itself."""
+        """A device went away. If it was playing the music, pause. If a phone dropped off the network while
+        something else plays, it gets a few minutes to come back (4.4.1): Wi-Fi drops all the time."""
         self.broadcast({"type": "devices", "devices": self.devices()})
         if client.get("kind") in PANEL_KINDS:
             return              # a Mac or mini player that only watches (3.3.8): never pauses anything
@@ -2482,10 +2558,75 @@ class Server:
             others = sorted(self.phones(), key=lambda c: bool(c.get("standby")))   # a phone before a Mac on standby
             if others:
                 s["activeDevice"] = others[0]["deviceID"]
-        if (speaker or lost) and s["isPlaying"]:
-            self.session.perform({"action": "pause"})
-        if speaker or lost:
+            if s["isPlaying"]:
+                self.session.perform({"action": "pause"})
             self.state_changed()
+        elif lost and s["isPlaying"] and client.get("kind") in CARRIED:
+            self.back_home(client["deviceID"])
+            self.away[client["deviceID"]] = asyncio.ensure_future(self.left_home(client))
+
+    def back_home(self, device):
+        task = self.away.pop(device, None)
+        if task:
+            task.cancel()
+
+    async def left_home(self, client, every=15):
+        """You left with your phone and the music at home plays on: pause it, once the phone has been away for
+        a few minutes. Not while someone else's phone is here, not when a phone used the player since, and
+        never the music on a device you carry."""
+        here = started = time.monotonic()
+        s = self.session.state
+        try:
+            while s["isPlaying"]:
+                if not self.cloud and self.is_lan(client.get("address")) and await knock(client["address"]):
+                    here = time.monotonic()
+                if time.monotonic() - here >= AWAY:
+                    speaker = next((c for c in self.phones() if c["deviceID"] == s["activeDevice"]), None)
+                    if s["isPlaying"] and self.used_at < started and not (speaker and speaker["kind"] in CARRIED) \
+                            and not any(c["kind"] in CARRIED for c in self.phones()):
+                        self.session.perform({"action": "pause"})
+                        self.state_changed()
+                    return
+                await asyncio.sleep(every)
+        finally:
+            if self.away.get(client["deviceID"]) is asyncio.current_task():
+                del self.away[client["deviceID"]]
+
+    # The home server is for devices at home and on Tailscale (4.4.1). When a router lets the internet through to its
+    # ports by mistake, nobody from there gets an answer. (MUSIPLEX_ALLOW_INTERNET=1: for a network where every
+    # device has an address on the internet.) An online server has the front door for that, with sign-ins.
+
+    def from_home(self, address) -> bool:
+        try:
+            ip = ipaddress.ip_address((address or "").split("%")[0])
+        except ValueError:
+            return False
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        if not ip.is_global or os.environ.get("MUSIPLEX_ALLOW_INTERNET") == "1":
+            return True
+        return ip.version == 4 and any(ip in ipaddress.ip_network(f"{mine}/22", strict=False) for mine in self.addresses())
+
+    def trusted_page(self, origin) -> bool:
+        """Musiplex's own pages come from a file (Android) or a computer at home. The apps say nothing."""
+        if not origin or origin in ("null", "file://"):
+            return True
+        try:
+            host = (urllib.parse.urlsplit(origin).hostname or "").lower()
+        except ValueError:
+            return False
+        try:
+            return self.from_home(str(ipaddress.ip_address(host)))
+        except ValueError:
+            return bool(host) and (host == "localhost" or "." not in host or host.endswith((".local", ".ts.net")))
+
+    @staticmethod
+    def is_lan(address) -> bool:
+        try:
+            ip = ipaddress.ip_address(address or "")
+        except ValueError:
+            return False
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        return ip.version == 4 and any(ip in ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 
     async def handle(self, ws, m: dict):
         client = self.clients.get(ws)
@@ -2502,6 +2643,7 @@ class Server:
                     self.clients.pop(other, None)
                     asyncio.ensure_future(other.close())
             client.update(authed=True, deviceID=device, name=m.get("name") or "iPhone", kind=m.get("kind") or "iphone")
+            self.back_home(device)
             s = self.session.state
             speakers = {c["deviceID"]: c for c in self.phones()}
             idle_mac = s["activeDevice"] in speakers and speakers[s["activeDevice"]].get("standby") and not s["isPlaying"]
@@ -2540,6 +2682,8 @@ class Server:
             command = m.get("command") or {}
             if command.get("action") == "device" and command.get("text") not in {c["deviceID"] for c in self.phones()}:
                 return
+            if client.get("kind") in CARRIED:
+                self.used_at = time.monotonic()
             self.session.perform(command)
         elif kind == "playlist":
             self.library.edit_playlist(m.get("text"), m.get("name"), m.get("ids"), m.get("removeIDs"), source)
@@ -2615,7 +2759,7 @@ class Server:
             if isinstance(body.get("origin"), str) and isinstance(body.get("token"), str):
                 if not body["origin"].startswith(("https://", "http://")):
                     return web.json_response({"error": "That isn't a Musiplex Online address."}, status=400)
-                o.update(origin=body["origin"].rstrip("/"), token=body["token"])
+                o.update(origin=body["origin"].rstrip("/"), token=self.seal(body["token"]))
             if "keep" in body:
                 o["keep"] = bool(body["keep"])
             Library._save(self.cfg_file, self.cfg)
@@ -2628,15 +2772,16 @@ class Server:
     async def send_library(self):
         """Every song the server doesn't have yet (one at a time), then the playlists."""
         o = self.cfg.get("online") or {}
-        origin, token = o.get("origin"), o.get("token")
+        origin, token = o.get("origin"), self.unseal(o.get("token"))
         st = self.sending = {"running": True, "sent": 0, "toSend": 0, "status": "Checking what's there already…"}
         if not origin or not token:
             st.update(running=False, status="Sign in to Musiplex Online first.")
             return
         timeout = ClientTimeout(total=None, connect=15, sock_read=120)
         try:
-            async with ClientSession(timeout=timeout) as http:
-                async with http.get(f"{origin}/library/files", params={"t": token}) as r:
+            # The key goes in a header (4.4.1), so it isn't in anyone's log.
+            async with ClientSession(timeout=timeout, headers={"Authorization": f"Bearer {token}"}) as http:
+                async with http.get(f"{origin}/library/files") as r:
                     if r.status == 401:
                         st.update(status="Signed out. Sign in to Musiplex Online again.")
                         return
@@ -2666,7 +2811,7 @@ class Server:
                     st["status"] = f"Sending {st['sent'] + 1} of {len(missing)}: {Path(rel).stem}"
                     try:
                         with open(path, "rb") as f:
-                            async with http.post(f"{origin}/library/add", params={"path": rel, "t": token}, data=f,
+                            async with http.post(f"{origin}/library/add", params={"path": rel}, data=f,
                                                  headers={"Content-Type": "application/octet-stream"}) as r:
                                 if r.status == 200:
                                     st["sent"] += 1
@@ -2725,7 +2870,7 @@ class Server:
                 details[rel] = {k: t[k] for k in ("genre", "energy") if k in t}
         if details and song_sense.stamp(details) != getattr(self, "details_sent", ""):
             body["details"] = details
-        async with http.post(f"{origin}/library/playlists", params={"t": token}, json=body) as r:
+        async with http.post(f"{origin}/library/playlists", headers={"Authorization": f"Bearer {token}"}, json=body) as r:
             if r.status != 200:
                 return None
             answer = await r.json(content_type=None)
@@ -2835,7 +2980,12 @@ class Server:
 
     async def run(self):
         self.client = ClientSession(timeout=ClientTimeout(total=None, connect=4, sock_read=30))
-        http = web.Application(client_max_size=1 << 30)   # file box uploads
+        @web.middleware
+        async def home_only(request, handler):
+            if not self.cloud and not self.from_home(request.remote):
+                return web.Response(status=403)
+            return await handler(request)
+        http = web.Application(client_max_size=1 << 30, middlewares=[home_only])   # file box uploads
 
         async def allow_player(request, response):
             # /ping, artwork and songs may be read by the Musiplex page on other devices (its
@@ -2867,6 +3017,7 @@ class Server:
         http.router.add_get("/app", self.app_page)
         http.router.add_get("/workload", self.workload_page)
         http.router.add_get("/local/token", self.local_token)
+        http.router.add_route("*", "/local/keys", self.local_keys)
         http.router.add_post("/local/ui", self.local_ui)
         http.router.add_route("*", "/local/focus", self.local_focus)
         http.router.add_get("/local/focus/apps", self.local_focus_apps)
@@ -2893,7 +3044,7 @@ class Server:
         except ImportError:
             pass
         http.router.add_post("/linked/nowplaying", self.linked_nowplaying)
-        ws = web.Application()
+        ws = web.Application(middlewares=[home_only])
         ws.router.add_get("/", self.socket)
         runners = []
         for app, port in ((http, self.http_port), (ws, self.ws_port)):

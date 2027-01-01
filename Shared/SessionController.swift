@@ -57,12 +57,28 @@ final class PlayerCore {
 
     var isBuffering: Bool { player.timeControlStatus == .waitingToPlayAtSpecifiedRate }
 
+    /// Forgets the loaded song without stopping anything else, so the next `load` starts it afresh.
+    func forget() {
+        loadedID = nil
+        preloaded = nil
+    }
+
+    private var loadedOn = Date()
+    /// A song that's streamed and was paused for so long that the key in its address may have ended (4.4.1), or that
+    /// stopped working: it's asked for again.
+    var outdated: Bool {
+        guard let item = player.currentItem, player.timeControlStatus == .paused,
+              (item.asset as? AVURLAsset)?.url.isFileURL == false else { return false }
+        return item.status == .failed || Date().timeIntervalSince(loadedOn) > 11 * 3600
+    }
+
     /// - Parameters:
     ///   - duration: song length, used to schedule the crossfade (0 = unknown).
     ///   - fade: seconds to fade from whatever is playing into this song (0 = cut).
     func load(id: String, url: URL, at position: Double, playing: Bool, duration: Double = 0, fade: Double = 0,
               gainDB: Double = 0) {
         loadedID = id
+        loadedOn = Date()
         gain = Float(pow(10, min(gainDB, 0) / 20))
         let outgoing = player
         let crossfading = fade > 0 && playing && outgoing.currentItem != nil && outgoing.rate > 0
@@ -268,6 +284,17 @@ final class SessionController {
 
     var isAudibleHere: Bool { state.activeDevice == device }
 
+    /// A phone call (Siri, an alarm…) has the sound: nothing plays here until it's over, whatever the server
+    /// says (4.4.1). Before, every update from the server pressed Play again in the middle of the call.
+    @ObservationIgnored var held = false {
+        didSet { if held != oldValue, core.loadedID != nil { core.setPlaying(sounds) } }
+    }
+    private var sounds: Bool { state.isPlaying && !held }
+    /// Going on without the server the music came from (its volume still counts).
+    @ObservationIgnored private var carrying = false
+    /// Whether a song can play right now. Without a connection, one that can't is passed over.
+    @ObservationIgnored var canPlay: (String) -> Bool = { _ in true }
+
     /// Best current estimate of the playhead, for UI.
     var livePosition: Double {
         guard isFollower else { return core.position }
@@ -430,7 +457,7 @@ final class SessionController {
         guard !state.queue.isEmpty else { return }
         if auto, state.repeatMode == .one { return }
         if state.index + 1 < state.queue.count {
-            state.index += 1
+            state.index = state.queue[(state.index + 1)...].firstIndex(where: canPlay) ?? state.index + 1
         } else {
             state.index = 0
             if auto, state.repeatMode == .off { state.isPlaying = false }
@@ -439,7 +466,7 @@ final class SessionController {
 
     private func apply(seek: Double?) {
         // The Mac honours the session volume; the phone uses its hardware volume.
-        core.volume = isAudibleHere ? (device == "mac" ? Float(state.volume) : 1) : 0
+        core.volume = isAudibleHere ? (device == "mac" || carrying ? Float(min(max(state.volume, 0), 1)) : 1) : 0
         core.crossfade = state.crossfade
         core.rate = Float(state.rate ?? 1)
         guard let id = state.currentID, let url = resolveURL(id) else {
@@ -450,12 +477,17 @@ final class SessionController {
             rememberSpot()
             var at = seek ?? 0
             if at < 1, let spot = spots[id] { at = spot }        // long tracks pick up where you left off
-            core.load(id: id, url: url, at: at, playing: state.isPlaying,
+            core.load(id: id, url: url, at: at, playing: sounds,
                       duration: durationOf(id), fade: state.fade, gainDB: gainOf(id))
+            schedulePreload()
+        } else if sounds, core.outdated {
+            let at = seek ?? core.position
+            core.forget()
+            core.load(id: id, url: url, at: at, playing: true, duration: durationOf(id), gainDB: gainOf(id))
             schedulePreload()
         } else {
             if let seek { core.seek(seek) }
-            core.setPlaying(state.isPlaying)
+            core.setPlaying(sounds)
         }
     }
 
@@ -463,6 +495,7 @@ final class SessionController {
 
     func follow(_ s: SessionState) {
         isFollower = true
+        carrying = false
         if state != s { state = s }
         heard.saw(s.currentID)
         sync(position: s.position)
@@ -486,10 +519,11 @@ final class SessionController {
             return
         }
         core.rate = Float(state.rate ?? 1)
+        if sounds, core.loadedID == id, core.outdated { core.forget() }
         if core.loadedID != id {
             // Crossfade along with the Mac when it just moved to this song.
             let fade = position < state.fade + 1.5 ? state.fade : 0
-            core.load(id: id, url: url, at: position, playing: state.isPlaying, fade: fade, gainDB: gainOf(id))
+            core.load(id: id, url: url, at: position, playing: sounds, fade: fade, gainDB: gainOf(id))
             loadedAt = Date()
             schedulePreload()
         } else {
@@ -499,7 +533,7 @@ final class SessionController {
             if !core.isBuffering, Date().timeIntervalSince(loadedAt) > 5, abs(core.position - position) > limit {
                 core.seek(position)
             }
-            core.setPlaying(state.isPlaying)
+            core.setPlaying(sounds)
         }
     }
 
@@ -553,11 +587,33 @@ final class SessionController {
         }
     }
 
+    /// The connection is gone while this device plays the music: it goes on by itself, from the songs that are
+    /// here (4.4.1). Before, it paused: walking out of Wi‑Fi cut the music.
+    func carryOn() {
+        guard isFollower else { return }
+        isFollower = false
+        carrying = true
+        state.position = core.position
+        onApplied?()
+    }
+
+    /// Starts the current song again where it stopped: its stream broke off when the network changed.
+    @discardableResult
+    func reload() -> Bool {
+        guard let id = state.currentID, let url = resolveURL(id) else { return false }
+        let at = core.loadedID == id ? core.position : livePosition
+        core.forget()
+        core.load(id: id, url: url, at: at, playing: sounds, duration: isFollower ? 0 : durationOf(id), gainDB: gainOf(id))
+        loadedAt = Date()
+        return true
+    }
+
     /// Leave follower mode (connection lost): pause and take local control.
     func detach() {
         guard isFollower else { return }
         let position = livePosition
         isFollower = false
+        carrying = false
         state.isPlaying = false
         state.activeDevice = device
         state.position = position

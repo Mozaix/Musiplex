@@ -31,6 +31,7 @@ struct SettingsView: View {
             TasteCard()
             FloatingCard()
             OnlineCard()
+            SecurityCard()
             ServerCard().id("server")
             LinkedServerCard()
             WorkloadCard()
@@ -575,6 +576,8 @@ struct OnlineCard: View {
     @State private var password = ""
     @State private var error: String?
     @State private var busy = false
+    @State private var code = ""
+    @State private var askCode = false
     @State private var googleOn = false
     @Environment(\.webAuthenticationSession) private var webAuth
 
@@ -610,15 +613,20 @@ struct OnlineCard: View {
                         TextField("Server, e.g. music.example.com", text: $address).textFieldStyle(.roundedBorder)
                         TextField("Name or email", text: $user).textFieldStyle(.roundedBorder).frame(width: 140)
                         SecureField("Password", text: $password).textFieldStyle(.roundedBorder).frame(width: 140)
+                        if askCode { TextField("Code", text: $code).textFieldStyle(.roundedBorder).frame(width: 90).textContentType(.oneTimeCode) }
                         Button("Sign In") {
                             busy = true
                             Task {
-                                error = await online.signIn(address: address, user: user, password: password)
+                                let failed = await online.signIn(address: address, user: user, password: password, code: askCode ? code : nil)
                                 busy = false
-                                if error == nil { password = "" }
+                                // Two-step sign-in: the password was right, now the code.
+                                error = failed?.twoStep == true && !askCode ? "Type the code from your authenticator app, or one of your recovery codes." : failed?.message
+                                if failed?.twoStep == true { askCode = true; code = "" }
+                                if failed == nil { password = ""; code = ""; askCode = false }
                             }
                         }
                         .disabled(busy || address.isEmpty || user.isEmpty || password.isEmpty)
+                        .keyboardShortcut(askCode ? .defaultAction : nil)
                     }
                     if googleOn {
                         Button {
@@ -642,6 +650,17 @@ struct OnlineCard: View {
                 try? await Task.sleep(for: .milliseconds(600))
                 if let origin = OnlineAccount.origin(from: address) { googleOn = await OnlineAccount.googleOn(origin: origin) }
             }
+        }
+    }
+}
+
+/// Security (4.4.1): who tried to get in to your online server, and two-step sign-in.
+struct SecurityCard: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let security = model.online.security {
+            SettingsCard(title: "Security", symbol: "lock.shield") { SecurityView(link: security, word: "Mac") }
         }
     }
 }
@@ -786,7 +805,7 @@ struct UpdatesCard: View {
         .task { await check() }
     }
 
-    static func newer(_ a: String, than b: String) -> Bool {
+    nonisolated static func newer(_ a: String, than b: String) -> Bool {
         let p = { (v: String) in v.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) } }
         return p(a).lexicographicallyPrecedes(p(b)) == false && p(a) != p(b)
     }

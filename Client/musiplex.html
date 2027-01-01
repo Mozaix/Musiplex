@@ -579,7 +579,24 @@ const ONLINE_PAGE = !!window.MUSIPLEX_ONLINE;
 const isOnline = hh => /^https?:\/\//.test(hh || "");
 let host = ONLINE_PAGE ? location.origin : store.get("host", "");
 let account = store.get("account", {});      // online address -> { user, owner }
+// Sign-in keys (4.4.1). In a browser the key is in a cookie that no script can read, and `tokens` only says
+// that it's there. The Android app keeps them encrypted by the phone's own key store, Windows and Linux with
+// the computer's Musiplex. What still sat in the page's storage from before is taken out of it.
+const COOKIE = "cookie";
 let tokens = store.get("tokens", {});
+if (bridge && bridge.keys) try { tokens = Object.assign(tokens, JSON.parse(bridge.keys() || "{}")); } catch {}
+function saveKeys() {
+  const mine = Object.fromEntries(Object.entries(tokens).filter(([k, v]) => v && !(local && k === location.hostname)));
+  const text = JSON.stringify(mine);
+  if (bridge && bridge.keepKeys) { try { if (bridge.keepKeys(text)) return store.set("tokens", {}); } catch {} }
+  if (local && local.keys) return void fetch("/local/keys", { method: "POST", headers: { "Content-Type": "application/json", "X-Musiplex": "1" }, body: text })
+    .then(r => { if (!r.ok) throw 0; store.set("tokens", {}); }).catch(() => store.set("tokens", mine));
+  store.set("tokens", mine);
+}
+// What a request for anything but a song or a cover carries: the key in a header, where no log or history keeps it.
+const keyHead = o => tokens[o] && tokens[o] !== COOKIE ? { Authorization: "Bearer " + tokens[o] } : {};
+const keyFetch = (o, url, more = {}) => fetch(url, { cache: "no-store", ...more, credentials: tokens[o] === COOKIE ? "include" : "same-origin", headers: { ...(more.headers || {}), ...keyHead(o) } });
+let tickets = {};      // server address -> a key for songs and covers only, for half a day to a day
 let alts = store.get("alts", {});
 let ws = null, wsHost = "", authed = false, retry = null, wantPin = false, serverName = store.get("serverName", "");
 let catalog = store.get("catalog", { tracks: [], albums: [], playlists: [], history: [] });
@@ -658,20 +675,21 @@ async function keyRefused(o) {
   const key = tokens[o], since = refused[o] = refused[o] || Date.now(), list = [...new Set([o, ...(alts[o] || [])])];
   const says = await Promise.all(list.map(a => {
     const c = new AbortController(); setTimeout(() => c.abort(), 8000);
-    return fetch(`${a}/account/me`, { headers: { Authorization: "Bearer " + key }, cache: "no-store", signal: c.signal }).then(r => r.status).catch(() => 0);
+    return keyFetch(o, `${a}/account/me`, { signal: c.signal }).then(r => r.status).catch(() => 0);
   }));
   if (tokens[o] !== key || (authed && host === o)) return;
   const yes = says.indexOf(200);
   if (yes >= 0) { if (host === o && !authed) { stop(); open(list, yes); } return; }
   if (!says.includes(401) || Date.now() - since < (says.every(x => x === 401) ? 60000 : 600000)) return;
-  delete refused[o]; delete tokens[o]; store.set("tokens", tokens);
+  delete refused[o]; delete tokens[o]; saveKeys();
   if (host === o) { stop(); openSignIn(o); }
 }
 function handle(m) {
   switch (m.type) {
     case "welcome":
       authed = true; wantPin = false; offline.stop(); delete refused[host];
-      tokens[host] = m.token; if (!local) store.set("tokens", tokens);
+      tokens[host] = m.token; saveKeys();
+      if (m.ticket) newTicket(wsHost, m.ticket, m.ticketUntil);
       if (m.hosts && m.hosts.length && !local) { alts[host] = m.hosts.filter(x => x !== host); store.set("alts", alts); }
       serverName = m.name || host; store.set("serverName", serverName);
       noSpeaker = !!m.noSpeaker || /\((Linux|Windows)\)$/.test(serverName);
@@ -686,7 +704,7 @@ function handle(m) {
     case "denied": {
       if (m.busy) break;                                    // online server still starting: try again shortly
       if (isOnline(host) && tokens[host]) { keyRefused(host); break; }
-      delete tokens[host]; store.set("tokens", tokens);
+      delete tokens[host]; saveKeys();
       if (m.signIn || isOnline(host)) { stop(); openSignIn(host); break; }
       const tried = !!($("pin") && $("pin").value);
       wantPin = true; stop();
@@ -709,10 +727,27 @@ const pending = {};
 window.onFetched = (id, status, text) => { const f = pending[id]; delete pending[id]; f && f(status, text); };
 function get(url, done, dataURL) {
   if (bridge) { const id = String(Math.random()); pending[id] = done; dataURL ? bridge.getDataURL(id, url) : bridge.get(id, url); return; }
-  fetch(url).then(r => (dataURL ? r.blob().then(b => new Promise(ok => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(b); })) : r.text()).then(t => done(r.status, t))).catch(() => done(0, ""));
+  (isOnline(host) && !/[?&]t=/.test(url) ? keyFetch(host, url) : fetch(url)).then(r => (dataURL ? r.blob().then(b => new Promise(ok => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(b); })) : r.text()).then(t => done(r.status, t))).catch(() => done(0, ""));
 }
 const base = () => isOnline(wsHost) ? wsHost : `http://${wsHost}:${HTTP}`;
-const tok = () => encodeURIComponent(tokens[host] || "");
+// The key in the address of a song or a cover: the short-lived one, when the server gives those (4.4.1). None at all
+// on the server's own page, which has its cookie. A home server knows only the key you got for its PIN.
+const tok = () => {
+  const t = tickets[wsHost];
+  if (tokens[host] === COOKIE) return wsHost === location.origin || !t ? "" : encodeURIComponent(t.t);
+  return encodeURIComponent(isOnline(host) && t && t.until * 1000 > Date.now() ? t.t : tokens[host] || "");
+};
+// For everything else: an online server gets it in a header; the Android app moves it there by itself.
+const keyed = url => isOnline(host) && !bridge ? url : `${url}${url.includes("?") ? "&" : "?"}t=${encodeURIComponent(tokens[host] || "")}`;
+function newTicket(at, t, until) {
+  if (tickets[at] && tickets[at].t !== t && !(state && state.isPlaying)) loaded = "";      // a song paused for long is asked for again
+  tickets[at] = { t, until: until || 0 };
+}
+setInterval(() => {
+  const at = wsHost, t = tickets[at];
+  if (authed && t && isOnline(host) && t.until * 1000 - Date.now() < 11 * 3600e3)
+    keyFetch(host, `${at}/account/ticket`).then(r => r.ok ? r.json() : null).then(r => { if (r) newTicket(at, r.ticket, r.until); }).catch(() => {});
+}, 1800e3);
 // (artV: a cover you changed has a new number, so it's asked for again.)
 const artURL = id => linked() && id ? `${base()}/art/${id}?t=${tok()}${byId[id] && byId[id].artV ? `&v=${byId[id].artV}` : ""}` : "";
 function setArt(el, id) {
@@ -722,7 +757,7 @@ function setArt(el, id) {
   el.style.backgroundImage = u ? `url("${u}"), linear-gradient(rgb(var(--w)/.13),rgb(var(--w)/.05))` : "";
 }
 function loadCatalog() {
-  get(`${base()}/catalog?t=${tok()}`, (status, text) => {
+  get(keyed(`${base()}/catalog`), (status, text) => {
     if (status !== 200) return;
     let c; try { c = JSON.parse(text); } catch { return; }
     catalog = c; indexCatalog();
@@ -1974,7 +2009,7 @@ let heard = store.get("heard", null), heardAt = 0;
 function loadHeard() {
   if (!linked() || Date.now() - heardAt < 60000) return;
   heardAt = Date.now();
-  get(`${base()}/stats?t=${tok()}`, (status, text) => {
+  get(keyed(`${base()}/stats`), (status, text) => {
     if (status !== 200) return;         // (a server before 4.2 doesn't have it)
     try { const v = JSON.parse(text); if (JSON.stringify(v) === JSON.stringify(heard)) return; heard = v; } catch { return; }
     store.set("heard", heard);
@@ -2150,7 +2185,7 @@ function viewOffline(c, q) {
 }
 // Floaters (Android): Music › Floaters on this phone, and songs shared to Musiplex, go to the
 // server's Floaters on Wi-Fi and join the library; the server's Floating list shows here too.
-const sendFloaters = () => { if (ANDROID && bridge && bridge.sendFloaters) bridge.sendFloaters(linked() ? `${base()}/floaters/add?t=${tok()}` : ""); };
+const sendFloaters = () => { if (ANDROID && bridge && bridge.sendFloaters) bridge.sendFloaters(linked() ? keyed(`${base()}/floaters/add`) : ""); };
 if (ANDROID) setInterval(() => { if (linked() && document.visibilityState === "visible") sendFloaters(); }, 30000);
 window.onFloaters = kept => { if (kept) loadDownloads(); if (route.v === "floaters") render(); };
 function viewFloaters(c) {
@@ -2262,7 +2297,7 @@ function crossfadePills(container) {
   [0, 2, 4, 6, 8, 12].forEach(v => { const b = h(`<button class="${(state && state.crossfade || 0) === v ? "on" : ""}">${v ? v + "s" : "Off"}</button>`); b.onclick = () => { command("crossfade", { value: v }); setTimeout(render, 300); }; p.appendChild(b); });
   container.appendChild(p);
 }
-const APP_VERSION = "4.4";
+const APP_VERSION = "4.5";
 function appVersion() { try { if (bridge && bridge.appVersion) return bridge.appVersion(); } catch {} return APP_VERSION; }
 function viewSettings(c) {
   if (!wide()) backButton(c, "Back");
@@ -2287,7 +2322,7 @@ function viewSettings(c) {
       <input type="file" id="acc-file" multiple accept="audio/*,.flac,.m4a,.opus" class="hidden"><div class="note" id="acc-note">Your songs, playlists and history live on this server, so they're the same on every device you sign in on. Upload songs from here, or send them from the Mac app (Settings › Online).</div></div>`);
     s.appendChild(box);
     const q = id => box.querySelector(id), gb = n => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`;
-    onlineFetch(host, `/account/me?t=${tok()}`).then(r => {
+    onlineFetch(host, "/account/me").then(r => {
       account[host] = { user: r.user, owner: r.owner }; store.set("account", account);
       q("#acc-space").textContent = r.quota ? `${gb(r.used)} of ${gb(r.quota)}` : `${gb(r.used)} used · ${gb(r.free)} free`;
       q("#acc-devs").textContent = r.devices.length;
@@ -2297,18 +2332,18 @@ function viewSettings(c) {
     }).catch(() => {});
     q("#acc-google").onclick = () => googleStart(host, "", true).catch(e => toast(e.message));
     q("#acc-pass").onclick = () => {
-      const b = sheet("setpass", `<h3>Set a Password <button class="x" data-close>Close</button></h3><div class="pad"><div class="dim" style="font-size:14px">Then you can also sign in with your name or email and this password, without Google.</div><input id="sp-new" type="password" placeholder="New password (8 or more characters)" autocomplete="new-password"><button class="btn primary" id="sp-go">Save</button><div id="sp-msg" class="dim" style="font-size:14px;min-height:18px"></div></div>`);
-      b.querySelector("#sp-go").onclick = () => onlineFetch(host, `/account/password?t=${tok()}`, { new: b.querySelector("#sp-new").value })
+      const b = sheet("setpass", `<h3>Set a Password <button class="x" data-close>Close</button></h3><div class="pad"><div class="dim" style="font-size:14px">Then you can also sign in with your name or email and this password, without Google.</div><input id="sp-new" type="password" placeholder="New password (10 or more characters)" autocomplete="new-password"><button class="btn primary" id="sp-go">Save</button><div id="sp-msg" class="dim" style="font-size:14px;min-height:18px"></div></div>`);
+      b.querySelector("#sp-go").onclick = () => onlineFetch(host, "/account/password", { new: b.querySelector("#sp-new").value })
         .then(() => { closeSheet(); toast("Password saved"); }).catch(e => b.querySelector("#sp-msg").textContent = e.message);
     };
     q("#acc-up").onclick = () => q("#acc-file").click();
     q("#acc-file").onchange = e => uploadSongs(e.target.files, msg => { q("#acc-note").textContent = msg || "Done. New songs show up in a few seconds."; });
-    if (q("#acc-inv")) q("#acc-inv").onclick = () => onlineFetch(host, `/account/invite?t=${tok()}`, {}).then(r => {
+    if (q("#acc-inv")) q("#acc-inv").onclick = () => onlineFetch(host, "/account/invite", {}).then(r => {
       const text = `Join my Musiplex: open ${host} (or type ${host.replace(/^https?:\/\//, "")} in the Musiplex app), tap "I have an invite code" and use ${r.code}. It works once, for 14 days.`;
       sheet("invite", `<h3>Invite Someone <button class="x" data-close>Close</button></h3><div class="pad"><div class="dim" style="font-size:14px">Send them this. They get their own account, with their own music.</div><code style="user-select:all;font-size:20px;letter-spacing:.08em">${esc(r.code)}</code><button class="btn primary" id="inv-copy">${icon("copy")} Copy Message</button></div>`);
       $("inv-copy").onclick = () => { (api && api.copy ? api.copy(text) : navigator.clipboard.writeText(text)); toast("Copied"); };
     }).catch(e => toast(e.message));
-    q("#acc-others").onclick = () => onlineFetch(host, `/account/signout-others?t=${tok()}`, {}).then(() => { toast("Other devices signed out"); q("#acc-devs").textContent = "1"; }).catch(e => toast(e.message));
+    q("#acc-others").onclick = () => onlineFetch(host, "/account/signout-others", {}).then(() => { toast("Other devices signed out"); q("#acc-devs").textContent = "1"; }).catch(e => toast(e.message));
     q("#acc-out").onclick = signOut;
     if (!ONLINE_PAGE) { const b = h(`<div class="btns" style="padding:8px 0 0"><button class="btn small">Change Server</button></div>`); b.firstChild.onclick = () => openLink(); s.appendChild(b); }
   } else {
@@ -2446,7 +2481,119 @@ function viewSettings(c) {
   const tb = h(`<div class="btns" style="padding:0 0 8px"><button class="btn small">${icon("sparkles")} Walkthrough</button></div>`);
   tb.firstChild.onclick = openTour; ab.appendChild(tb);
   ab.appendChild(h(`<div class="note">Musiplex ${esc(appVersion())} · ${ANDROID ? "Android" : local && local.windows ? "Windows" : "Desktop"}. Nothing about you is built into the app: the server's PIN and key are made on it, and this ${myWord}'s ID is made here.</div>`));
+  securityCard(c);
   devicesCard(c);
+}
+/** A square code (QR, byte mode, level M) as an SVG: for the authenticator app. Made here, so the key isn't sent anywhere. */
+function qrSVG(text) {
+  const data = [...new TextEncoder().encode(text)], EC = [[10, 1], [16, 1], [26, 1], [18, 2], [24, 2], [16, 4], [18, 4], [22, 4], [22, 5], [26, 5], [30, 5], [22, 8], [22, 9]];
+  const raw = v => { let r = (16 * v + 128) * v + 64; if (v > 1) { const a = Math.floor(v / 7) + 2; r -= (25 * a - 10) * a - 55; if (v > 6) r -= 36; } return r >> 3; };
+  let v = 1; while (v <= 13 && raw(v) - EC[v - 1][0] * EC[v - 1][1] < data.length + (v > 9 ? 3 : 2)) v++;
+  if (v > 13) return "";
+  const [ecLen, blocks] = EC[v - 1], total = raw(v), cap = total - ecLen * blocks, bits = [];
+  const put = (x, n) => { while (n--) bits.push(x >> n & 1); };
+  put(4, 4); put(data.length, v > 9 ? 16 : 8); data.forEach(b => put(b, 8)); put(0, Math.min(4, cap * 8 - bits.length)); while (bits.length % 8) bits.push(0);
+  const words = []; for (let i = 0; i < bits.length; i += 8) words.push(parseInt(bits.slice(i, i + 8).join(""), 2));
+  for (let p = 0xEC; words.length < cap; p ^= 0xEC ^ 0x11) words.push(p);
+  const mul = (a, b) => { let r = 0; for (let i = 7; i >= 0; i--) { r = (r << 1) ^ ((r >> 7) * 0x11D); r ^= (b >> i & 1) * a; } return r; };
+  const gen = Array(ecLen).fill(0); gen[ecLen - 1] = 1;
+  for (let i = 0, root = 1; i < ecLen; i++, root = mul(root, 2)) for (let j = 0; j < ecLen; j++) { gen[j] = mul(gen[j], root); if (j + 1 < ecLen) gen[j] ^= gen[j + 1]; }
+  const short = blocks - total % blocks, len = Math.floor(total / blocks) - ecLen, parts = [];
+  for (let i = 0, at = 0; i < blocks; i++) {
+    const d = words.slice(at, at += len + (i < short ? 0 : 1)), ec = Array(ecLen).fill(0);
+    d.forEach(b => { const f = b ^ ec.shift(); ec.push(0); gen.forEach((g, j) => ec[j] ^= mul(g, f)); });
+    parts.push([d, ec]);
+  }
+  const all = [];
+  for (let i = 0; i <= len; i++) parts.forEach(([d]) => { if (i < d.length) all.push(d[i]); });
+  for (let i = 0; i < ecLen; i++) parts.forEach(([, e]) => all.push(e[i]));
+  const n = 17 + 4 * v, m = Array.from({ length: n }, () => Array(n).fill(null)), set = (x, y, d) => { if (x >= 0 && y >= 0 && x < n && y < n) m[y][x] = d ? 1 : 0; };
+  for (let i = 0; i < n; i++) { set(6, i, i % 2 === 0); set(i, 6, i % 2 === 0); }
+  [[3, 3], [n - 4, 3], [3, n - 4]].forEach(([cx, cy]) => { for (let y = -4; y <= 4; y++) for (let x = -4; x <= 4; x++) { const d = Math.max(Math.abs(x), Math.abs(y)); set(cx + x, cy + y, d !== 2 && d !== 4); } });
+  if (v > 1) {
+    const k = Math.floor(v / 7) + 2, step = Math.ceil((n - 13) / (2 * k - 2)) * 2, pos = [6];
+    for (let p = n - 7; pos.length < k; p -= step) pos.splice(1, 0, p);
+    pos.forEach((cx, i) => pos.forEach((cy, j) => { if (i === 0 && j === 0 || i === 0 && j === k - 1 || i === k - 1 && j === 0) return; for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) set(cx + x, cy + y, Math.max(Math.abs(x), Math.abs(y)) !== 1); }));
+  }
+  if (v > 6) { let r = v; for (let i = 0; i < 12; i++) r = r << 1 ^ (r >> 11) * 0x1F25; const b = v << 12 | r; for (let i = 0; i < 18; i++) { const a = n - 11 + i % 3, q = Math.floor(i / 3), d = b >> i & 1; set(a, q, d); set(q, a, d); } }
+  { let r = 0; for (let i = 0; i < 10; i++) r = r << 1 ^ (r >> 9) * 0x537; const f = r ^ 0x5412, g = i => f >> i & 1;      // level M, pattern 0
+    for (let i = 0; i <= 5; i++) set(8, i, g(i)); set(8, 7, g(6)); set(8, 8, g(7)); set(7, 8, g(8)); for (let i = 9; i < 15; i++) set(14 - i, 8, g(i));
+    for (let i = 0; i < 8; i++) set(n - 1 - i, 8, g(i)); for (let i = 8; i < 15; i++) set(8, n - 15 + i, g(i)); set(8, n - 8, 1); }
+  let i = 0;
+  for (let right = n - 1; right >= 1; right -= 2) { if (right === 6) right = 5; for (let k = 0; k < n; k++) for (let j = 0; j < 2; j++) {
+    const x = right - j, y = (right + 1 & 2) === 0 ? n - 1 - k : k;
+    if (m[y][x] === null) { const d = i < all.length * 8 ? all[i >> 3] >> 7 - (i & 7) & 1 : 0; i++; m[y][x] = d ^ ((x + y) % 2 === 0 ? 1 : 0); }
+  } }
+  return `<svg viewBox="-3 -3 ${n + 6} ${n + 6}" shape-rendering="crispEdges" role="img" aria-label="Square code for your authenticator app" style="width:190px;height:190px;background:#fff;border-radius:12px;display:block;margin:0 auto"><path fill="#000" stroke="none" d="${m.map((r, y) => r.map((d, x) => d ? `M${x} ${y}h1v1h-1z` : "").join("")).join("")}"/></svg>`;
+}
+/** Security (4.4.1): who tried to get in, where you're signed in, and two-step sign-in. */
+function securityCard(c) {
+  const origin = isOnline(host) && tokens[host] ? host : Object.keys(tokens).find(o => isOnline(o) && tokens[o]);
+  if (!origin) return;
+  const s = card(c, "server", "Security"), box = h(`<div><div class="note" style="margin-top:0">Looking…</div></div>`);
+  s.id = "set-security"; s.appendChild(box);
+  const when = t => { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : m < 43200 ? `${Math.round(m / 1440)} day${m < 2160 ? "" : "s"} ago` : new Date(t * 1000).toLocaleDateString(); };
+  const num = n => (n || 0).toLocaleString(), where = x => x.you ? "this network" : x.home ? "at home" : x.address || x.from;
+  const row = (title, detail, side, color) => `<div class="kv" style="align-items:center"><span style="color:var(--text);min-width:0"><b style="overflow-wrap:anywhere">${esc(title)}</b><br><small class="dim">${esc(detail)}</small></span><span style="color:${color || "var(--dim)"};white-space:nowrap">${esc(side)}</span></div>`;
+  const many = (rows, first) => { const d = h(`<div>${rows.slice(0, first).join("")}</div>`); if (rows.length > first) { const b = h(`<div class="btns" style="padding:6px 0 0"><button class="btn small">Show All ${rows.length}</button></div>`); b.firstChild.onclick = () => d.innerHTML = rows.join(""); d.appendChild(b); } return d; };
+  const how = { password: "password", "two-step": "password and code", google: "Google", invite: "new account" };
+  const load = () => onlineFetch(origin, "/account/security").then(r => {
+    box.innerHTML = "";
+    const t = r.today || {}, m = r.month || {}, bad = m.wrong || 0;
+    const knows = (r.events || []).find(e => e.what === "right password, wrong code" && !e.you && Date.now() / 1000 - e.at < 30 * 86400);
+    if (knows) box.appendChild(h(`<div class="note" style="margin:0 0 10px;color:var(--red,#ff6b5e)"><b>Someone may know your password.</b> A sign-in ${esc(when(knows.at))} had it right, but not the code. Change your password.</div>`));
+    box.appendChild(h(`<div>${row("Wrong passwords and codes", r.owner ? "At this server, from anywhere" : "At your account", `${num(t.wrong)} today · ${num(bad)} in 30 days`)}
+      ${r.owner ? row("Turned away", "Tries from an address that was blocked, or too many at once", `${num((t.refused || 0) + (t.limited || 0))} today · ${num((m.refused || 0) + (m.limited || 0))} in 30 days`)
+        + row("Bots looking for other programs", "They go through every address on the internet. Nothing here answers them.", `${num(t.probe)} today · ${num(m.probe)} in 30 days`)
+        + row("Addresses blocked", "After 20 wrong tries, or for looking around", num(r.blocks)) : ""}
+      ${r.guard !== undefined ? row("Stopped at other ports", "By the server's firewall, since it was set up", num(r.guard)) : ""}</div>`));
+    const src = (r.sources || []).filter(x => x.wrong || x.blocks || x.refused), looked = (r.sources || []).length - src.length;
+    box.appendChild(h(`<h4 style="margin:14px 0 4px">Where wrong tries came from</h4>`));
+    box.appendChild(src.length ? many(src.map(x => row(where(x) === x.address ? x.address : `${x.address} (${where(x)})`, `${x.wrong ? `${num(x.wrong)} wrong` : `Looked for other programs ${num(x.probe)}×`}${x.refused ? `, ${num(x.refused)} turned away` : ""}${x.names && x.names.length ? ` · at ${x.names.join(", ")}` : ""} · ${when(x.last)}`, x.blocked ? "Blocked now" : x.blocks ? `Blocked ${x.blocks}×` : "", x.blocked ? "var(--red,#ff6b5e)" : "")), 5) : h(`<div class="note" style="margin:0">Nobody has tried a wrong password${r.since ? ` since ${new Date(r.since * 1000).toLocaleDateString()}` : ""}.</div>`));
+    if (looked > 0 && r.owner) box.appendChild(h(`<div class="note">${num(looked)} more address${looked === 1 ? "" : "es"} only looked for other programs.</div>`));
+    box.appendChild(h(`<h4 style="margin:14px 0 4px">New sign-ins</h4>`));
+    box.appendChild((r.signins || []).length ? many(r.signins.map(x => row(x.device + (x.user !== r.user ? ` · ${x.user}` : ""), `${when(x.at)} · ${where(x)} · ${how[x.how] || x.how}`, x.here ? `This ${ONLINE_PAGE ? "browser" : myWord}` : x.on ? "Signed in" : "Signed out", x.on ? "var(--green)" : "")), 4) : h(`<div class="note" style="margin:0">None yet.</div>`));
+    if ((r.events || []).length) { box.appendChild(h(`<h4 style="margin:14px 0 4px">Your account</h4>`)); box.appendChild(many(r.events.map(x => row(x.what[0].toUpperCase() + x.what.slice(1) + (x.times > 1 ? ` (${x.times}×)` : ""), `${when(x.at)} · ${where(x)}`, "")), 3)); }
+    if (r.missing) box.appendChild(h(`<div class="note">${r.missing === 1 ? "One of your servers is" : `${r.missing} of your servers are`} off or not updated yet, so ${r.missing === 1 ? "its" : "their"} part isn't here.</div>`));
+    box.appendChild(h(`<h4 style="margin:14px 0 4px">Two-step sign-in</h4>`));
+    if (!r.hasPassword) box.appendChild(h(`<div class="note" style="margin:0">You sign in with Google, which has its own.</div>`));
+    else {
+      const b = h(`<div><div class="note" style="margin:0 0 8px">${r.twoStep ? "On: a new device needs your password and a code from your authenticator app." : "A new device then needs a code from an app on your phone too, so a stolen password isn't enough. Works with any authenticator app (Apple Passwords, Google Authenticator, 1Password…)."}</div>
+        <div class="btns" style="padding:0">${r.twoStep ? `<button class="btn small" id="ts-codes">New Recovery Codes</button><button class="btn small red" id="ts-off">Turn Off</button>` : `<button class="btn small primary" id="ts-on">Turn On…</button>`}<button class="btn small" id="ts-pass">Change Password</button></div></div>`);
+      const on = b.querySelector("#ts-on"), off = b.querySelector("#ts-off"), codes = b.querySelector("#ts-codes");
+      if (on) on.onclick = () => twoStepOn(origin, load);
+      if (off) off.onclick = () => askPassword("Turn Off Two-Step Sign-In", "Then your password alone is enough again.", "Turn Off", true, v => onlineFetch(origin, "/account/twostep/off", v).then(() => { closeSheet(); toast("Two-step sign-in is off"); load(); }));
+      if (codes) codes.onclick = () => askPassword("New Recovery Codes", "The ones you have now stop working.", "Make New Codes", true, v => onlineFetch(origin, "/account/twostep/codes", v).then(r => showRecovery(r.codes)));
+      b.querySelector("#ts-pass").onclick = () => askPassword("Change Password", "Your other devices are signed out and need the new one.", "Change", r.twoStep, v => onlineFetch(origin, "/account/password", { old: v.password, code: v.code, new: v.fresh }).then(() => { closeSheet(); toast("Password changed"); load(); }), true);
+      box.appendChild(b);
+    }
+  }).catch(e => { box.innerHTML = `<div class="note" style="margin-top:0">${e.status === 404 ? "Your server is from before 4.5. Update it to see who tried to get in, and to use two-step sign-in." : e.status ? esc(e.message) : "Couldn't reach your server. It keeps counting; look again later."}</div>`; });
+  load();
+}
+function askPassword(title, text, action, code, then, fresh) {
+  const b = sheet("askpass", `<h3>${esc(title)} <button class="x" data-close>Close</button></h3><div class="pad"><div class="dim" style="font-size:14px">${esc(text)}</div>
+    <input id="ap-pass" type="password" placeholder="Your current password" autocomplete="current-password">${code ? `<input id="ap-code" placeholder="Code from your authenticator app" inputmode="numeric" autocomplete="one-time-code" autocapitalize="characters" maxlength="12">` : ""}
+    ${fresh ? `<input id="ap-new" type="password" placeholder="New password (10 or more characters)" autocomplete="new-password">` : ""}<button class="btn primary" id="ap-go">${esc(action)}</button><div id="ap-msg" class="dim" style="font-size:14px;min-height:18px"></div></div>`);
+  const q = id => b.querySelector(id), go = q("#ap-go");
+  const run = () => { go.disabled = true; q("#ap-msg").textContent = ""; then({ password: q("#ap-pass").value, code: code ? q("#ap-code").value.trim() : undefined, fresh: fresh ? q("#ap-new").value : undefined }).catch(e => { q("#ap-msg").textContent = e.message; go.disabled = false; }); };
+  go.onclick = run; b.querySelectorAll("input").forEach(i => i.onkeydown = e => { if (e.key === "Enter") run(); });
+  setTimeout(() => q("#ap-pass").focus(), 350);
+}
+function twoStepOn(origin, after) {
+  askPassword("Turn On Two-Step Sign-In", "First, your password.", "Continue", false, v => onlineFetch(origin, "/account/twostep/begin", v).then(r => {
+    const b = sheet("twostep", `<h3>Two-Step Sign-In <button class="x" data-close>Close</button></h3><div class="pad"><div class="dim" style="font-size:14px">1. Scan this with your authenticator app${ANDROID ? ", or tap the button if the app is on this phone" : ""}.</div>${qrSVG(r.link)}
+      ${/Android|iPhone|iPad|Mac/.test(navigator.userAgent) ? `<a class="btn" id="ts-open" href="${esc(r.link)}">Open in Authenticator App</a>` : ""}<div class="dim" style="font-size:13px;text-align:center">Or type this key into it:<br><code style="user-select:all;font-size:14px;overflow-wrap:anywhere">${esc(r.key.replace(/(.{4})/g, "$1 ").trim())}</code></div>
+      <div class="dim" style="font-size:14px">2. Type the 6-digit code it shows.</div><input id="ts-code" placeholder="6-digit code" inputmode="numeric" autocomplete="one-time-code" maxlength="7"><button class="btn primary" id="ts-go">Turn On</button><div id="ts-msg" class="dim" style="font-size:14px;min-height:18px"></div></div>`);
+    const q = id => b.querySelector(id), go = q("#ts-go");
+    if (q("#ts-open") && bridge && bridge.openUrl) q("#ts-open").onclick = e => { e.preventDefault(); bridge.openUrl(r.link); };
+    const run = () => { go.disabled = true; onlineFetch(origin, "/account/twostep/on", { code: q("#ts-code").value }).then(r => { after(); showRecovery(r.codes); }).catch(e => { q("#ts-msg").textContent = e.message; go.disabled = false; }); };
+    go.onclick = run; q("#ts-code").onkeydown = e => { if (e.key === "Enter") run(); };
+  }));
+}
+function showRecovery(codes) {
+  const b = sheet("recovery", `<h3>Your Recovery Codes</h3><div class="pad"><div class="dim" style="font-size:14px">Keep these somewhere safe, not only on this ${myWord}. If you lose your authenticator app, each one signs you in once. They're shown only now.</div>
+    <code style="user-select:all;font-size:16px;line-height:1.8;text-align:center;columns:2">${codes.map(esc).join("<br>")}</code><button class="btn" id="rc-copy">${icon("copy")} Copy</button><button class="btn primary" data-close>I've Saved Them</button></div>`);
+  b.querySelector("#rc-copy").onclick = () => copyText(codes.join("\n"));
 }
 /** Your Devices (3.3.6), at the very bottom of Settings: Musiplex Online's servers (main and backup)
  *  and every device of yours, each online or offline. */
@@ -2468,7 +2615,7 @@ function devicesCard(c) {
   draw(local_);
   if (!origin) { note.textContent = "Sign in to Musiplex Online to see your servers and all your devices."; return; }
   note.textContent = "Updated every minute. Server 1 is your main server and Server 2 its backup.";
-  const load = () => onlineFetch(origin, `/account/devices?kind=${kindHere}&t=${encodeURIComponent(tokens[origin])}`).then(r => {
+  const load = () => onlineFetch(origin, `/account/devices?kind=${kindHere}`).then(r => {
     const list = (r.servers || []).map((x, i) => ({ name: `Server ${i + 1}`, kind: "server", online: !!x.online,
       detail: `${x.role === "backup" ? "Backup" : "Main"} server${x.address ? " · " + x.address.replace(/^https?:\/\//, "") : ""}${x.here ? " · in use" : ""}` }));
     (r.devices || []).forEach(x => { if (x.here) return; list.push({ name: x.name, kind: x.kind || guess(x.name), online: !!x.online, detail: x.online ? `Online · ${word[x.kind || guess(x.name)] || "Device"}` : ago(x.seen) }); });
@@ -2567,7 +2714,7 @@ function openLink(text) {
     if (web) { if (tokens[web]) start(web); else openSignIn(web); return; }
     const hh = typed.replace(/^\w+:\/\//, "").replace(/[:/].*$/, ""); if (!hh) return setMsg("Type the server's address, or pick one above."); start(hh, $("pin").value.trim());
   };
-  if ($("forget")) $("forget").onclick = () => { if (isOnline(host)) return signOut(); delete tokens[host]; store.set("tokens", tokens); stop(); host = ""; store.set("host", ""); closeSheet(); drawStatus(); };
+  if ($("forget")) $("forget").onclick = () => { if (isOnline(host)) return signOut(); delete tokens[host]; saveKeys(); stop(); host = ""; store.set("host", ""); closeSheet(); drawStatus(); };
   if (wantPin) setTimeout(() => $("pin").focus(), 350);
 }
 // Plain http is only for a server on this computer or your own network (home addresses, Tailscale, .local names).
@@ -2592,7 +2739,10 @@ function onlineAddress(typed) {
 // that hasn't seen the account's servers yet while its main server is off.
 const backupGuess = origin => /^https:\/\/[^/:]+$/.test(origin) ? [8444, 8445, 8446].map(p => origin + ":" + p) : [];
 function onlineFetch(origin, path, body, method, tried) {
-  return fetch((tried ? tried[tried.length - 1] : origin) + path, body === undefined && method !== "POST" ? { cache: "no-store" } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) })
+  const at = tried ? tried[tried.length - 1] : origin;
+  // (X-Musiplex: page: this is the server's own page, so a new sign-in's key can go in its cookie.)
+  return keyFetch(origin, at + path, body === undefined && method !== "POST" ? {} : { method: "POST",
+    headers: { "Content-Type": "application/json", ...(ONLINE_PAGE && at === location.origin ? { "X-Musiplex": "page" } : {}) }, body: JSON.stringify(body || {}) })
     .catch(e => {
       // Can't reach it at all (not an error answer): try the account's other server, if it has one.
       const others = [...(alts[origin] || []), ...backupGuess(origin)].filter((x, i, a) => x !== origin && a.indexOf(x) === i && !(tried || []).includes(x));
@@ -2602,7 +2752,7 @@ function onlineFetch(origin, path, body, method, tried) {
         return { ok: true, json: async () => j, status: 200, _done: true };
       });
     })
-    .then(async r => { if (r._done) return r.json(); let j = {}; try { j = await r.json(); } catch {} if (!r.ok) throw new Error(j.error || (r.status === 401 ? "Signed out" : `The server answered ${r.status}`)); return j; });
+    .then(async r => { if (r._done) return r.json(); let j = {}; try { j = await r.json(); } catch {} if (!r.ok) throw Object.assign(new Error(j.error || (r.status === 401 ? "Signed out" : `The server answered ${r.status}`)), { status: r.status, twoStep: !!j.twoStep }); return j; });
 }
 // Continue with Google: this page (or the Android app, through the phone's browser) goes to the
 // server, which checks the Google account; the one-time code that comes back only works with the
@@ -2624,7 +2774,7 @@ async function googleStart(origin, invite, link) {
   if (!(window.crypto && crypto.subtle)) throw new Error("This browser can't do Google sign-in. Use your password.");
   const verifier = b64u(crypto.getRandomValues(new Uint8Array(32)));
   const cc = b64u(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
-  const r = await onlineFetch(origin, `/account/google/begin${link ? `?t=${encodeURIComponent(tokens[origin] || "")}` : ""}`,
+  const r = await onlineFetch(origin, "/account/google/begin",
     { app: ONLINE_PAGE ? "web" : "android", cc, device: myDevice(), invite: invite || undefined, link: !!link });
   store.set("googleTrip", { origin, verifier, invite: !!invite });
   if (ONLINE_PAGE) location.href = r.url; else bridge.openUrl(r.url);
@@ -2641,7 +2791,7 @@ async function googleBack(code, error, linked) {
 }
 window.googleBack = googleBack;      // the Android app calls this when the browser comes back
 function signedIn(origin, r, isNew) {
-  tokens[origin] = r.token; store.set("tokens", tokens); delete refused[origin];
+  tokens[origin] = r.token; saveKeys(); delete refused[origin];
   account[origin] = { user: r.user, owner: r.owner }; store.set("account", account);
   closeSheet(); start(origin); toast(isNew ? `Welcome, ${r.user}` : `Signed in as ${r.user}`); setTimeout(maybeTour, 900);
 }
@@ -2812,7 +2962,8 @@ function openSignIn(origin, invite, message) {
     ${invite ? `<input id="si-inv" placeholder="Invite code, e.g. 1A2B-3C4D-5E6F" autocapitalize="characters" autocomplete="off">` : ""}
     <button class="btn hidden" id="si-google" style="background:#fff;color:#1f1f1f;font-weight:600"><b style="color:#4285f4">G</b>&nbsp; Continue with Google</button>
     <input id="si-user" placeholder="${invite ? "Pick a name" : "Name or email"}" autocapitalize="off" autocomplete="username" spellcheck="false">
-    <input id="si-pass" type="password" placeholder="Password${invite ? " (8 or more characters)" : ""}" autocomplete="${invite ? "new-password" : "current-password"}">
+    <input id="si-pass" type="password" placeholder="Password${invite ? " (10 or more characters)" : ""}" autocomplete="${invite ? "new-password" : "current-password"}">
+    <input id="si-code" class="hidden" placeholder="6-digit code" inputmode="numeric" autocomplete="one-time-code" autocapitalize="characters" maxlength="12">
     <button class="btn primary" id="si-go">${invite ? "Create Account" : "Sign In"}</button><div id="si-msg" class="dim" style="font-size:14px;min-height:18px">${esc(message || "")}</div>
     <button class="btn" id="si-other">${invite ? "I already have an account" : "I have an invite code"}</button>
     ${ONLINE_PAGE ? "" : `<button class="btn" id="si-home">Use a home server instead</button>`}</div>`);
@@ -2836,17 +2987,24 @@ function openSignIn(origin, invite, message) {
     if (!user || !password) return q("#si-msg").textContent = invite ? "Pick a name and a password." : "Type your name or email, and your password.";
     const b = q("#si-go"); b.disabled = true; q("#si-msg").textContent = invite ? "Making your account…" : "Signing in…";
     try {
-      signedIn(origin, await onlineFetch(origin, invite ? "/account/signup" : "/account/login", { user, password, invite: invite ? q("#si-inv").value : undefined, device: myDevice() }), invite);
-    } catch (e) { q("#si-msg").textContent = e.message || "Couldn't reach it. Check your internet."; b.disabled = false; }
+      signedIn(origin, await onlineFetch(origin, invite ? "/account/signup" : "/account/login", { user, password, code: q("#si-code").value.trim() || undefined, invite: invite ? q("#si-inv").value : undefined, device: myDevice() }), invite);
+    } catch (e) {
+      q("#si-msg").textContent = e.message || "Couldn't reach it. Check your internet."; b.disabled = false;
+      if (!e.twoStep) return;
+      const code = q("#si-code");                       // two-step sign-in: the password was right, now the code
+      if (code.classList.contains("hidden")) q("#si-msg").textContent = "Type the code from your authenticator app, or one of your recovery codes.";
+      code.classList.remove("hidden"); code.value = ""; code.focus();
+    }
   };
   q("#si-go").onclick = go;
+  q("#si-code").onkeydown = e => { if (e.key === "Enter") go(); };
   q("#si-pass").onkeydown = e => { if (e.key === "Enter") go(); };
   setTimeout(() => q(invite ? "#si-inv" : "#si-user").focus(), 350);
 }
 async function signOut() {
   const origin = host;
-  try { await onlineFetch(origin, `/account/logout?t=${encodeURIComponent(tokens[origin] || "")}`, {}); } catch {}
-  delete tokens[origin]; store.set("tokens", tokens); delete account[origin]; store.set("account", account);
+  try { await onlineFetch(origin, "/account/logout", {}); } catch {}
+  delete tokens[origin]; saveKeys(); delete account[origin]; store.set("account", account);
   stop(); catalog = { tracks: [], albums: [], playlists: [], history: [] }; store.set("catalog", catalog); indexCatalog();
   if (!ONLINE_PAGE) { host = ""; store.set("host", ""); }
   render(); drawPlayer(); openSignIn(origin);
@@ -2860,7 +3018,9 @@ function uploadSongs(files, done) {
     if (i >= list.length) { toast(`Uploaded ${ok} of ${list.length} song${list.length === 1 ? "" : "s"}`); return done && done(); }
     const f = list[i++], x = new XMLHttpRequest();
     const path = (f.webkitRelativePath || f.name).split("/").slice(-4).join("/");
-    x.open("POST", `${base()}/library/add?t=${tok()}&path=${encodeURIComponent(path)}`);
+    x.open("POST", keyed(`${base()}/library/add?path=${encodeURIComponent(path)}`));
+    x.withCredentials = tokens[host] === COOKIE;
+    if (isOnline(host)) Object.entries(keyHead(host)).forEach(([k, v]) => x.setRequestHeader(k, v));
     x.upload.onprogress = e => done && done(`Uploading ${i} of ${list.length} · ${Math.round(100 * e.loaded / (e.total || 1))}%`);
     x.onload = () => { if (x.status === 200) ok++; else if (x.status === 507) { let m = "Out of space"; try { m = JSON.parse(x.responseText).error || m; } catch {} toast(m); i = list.length; } next(); };
     x.onerror = () => next();
@@ -3236,7 +3396,7 @@ function loadTasks(done) {
   if (api && api.tasks) return api.tasks().then(r => finish(r && Array.isArray(r.tasks) ? r.tasks : null)).catch(() => finish(null));
   if (local) return L.get("/local/tasks").then(r => finish(r.tasks || [])).catch(() => finish(null));
   if (!linked()) return finish(null);
-  get(`${base()}/tasks?t=${tok()}`, (status, text) => { let r = null; try { r = status === 200 ? JSON.parse(text) : null; } catch {} finish(r ? r.tasks || [] : null); });
+  get(keyed(`${base()}/tasks`), (status, text) => { let r = null; try { r = status === 200 ? JSON.parse(text) : null; } catch {} finish(r ? r.tasks || [] : null); });
 }
 function taskDate(due) {
   if (!due) return null;
@@ -3701,7 +3861,7 @@ function drawNotchFocus(p) {
 
 // ======================================================================= walkthrough
 // A short tour of what this app can do: shown once per release and from Settings → Walkthrough.
-const TOUR_VERSION = "4.4";
+const TOUR_VERSION = "4.5";
 function tourPages() {
   const server = !!local, win = !!(local && local.windows), pc = win ? "PC" : "computer";
   const inSettings = wide() ? (server ? "Settings" : "the sidebar") : "the menu";
@@ -3712,8 +3872,8 @@ function tourPages() {
       : "Your Musiplex library, played from this browser.",
     p: server ? ["Add music in Settings → Import Folder…, or drop songs into the Floaters folder (Settings → Open Floaters): they show up by themselves."]
       : ["It finds your server by itself on your home Wi‑Fi. Away from home, turn on Tailscale on both.", "The status button at the top shows the connection. Tap it to pair or change server."] });
-  P.push({ ic: "expand", t: "New in 4.4", isNew: true, d: "A full-screen player with lyrics, and servers on any computer, with or without router ports.",
-    p: ["Click the song in the player bar: it fills the window, with the words beside it.", "A Windows PC, a Mac, a Linux computer and an Android device can all be your server, and cover for each other in any order.",
+  P.push({ ic: "expand", t: "New in 4.5", isNew: true, d: "A safer way in, a full-screen player with lyrics, and servers on any computer.",
+    p: ["Settings → Security shows who tried to get in to your online server, and turns on two-step sign-in.", "Click the song in the player bar: it fills the window, with the words beside it.", "A Windows PC, a Mac, a Linux computer and an Android device can all be your server, and cover for each other in any order.",
       "Tailscale can connect them all, so there's nothing to set on your router. The setup asks which one you want.", ...(win ? ["A new logo shows everywhere right away: window, taskbar, tray and Start menu."] : [])] });
   P.push({ ic: "logo", t: "Your look, your logo", d: "Six designs to pick from: Glass, Quiet Dark, Daylight, Studio, Poster and Record Shelf. And three logos.",
     p: ["Change them any time in Settings → Look & Logo. Each device keeps its own.", "Edit Home, at the top of Home, picks what Home shows and in which order.",
@@ -3848,6 +4008,10 @@ async function boot() {
       if (tokens[host]) start(host);
       return googleBack(back.get("google"), back.get("google-error"), back.has("google-linked"));
     }
+    if (tokens[host] && tokens[host] !== COOKIE && location.protocol === "https:") {
+      // The key this page kept until now moves into the cookie (4.4.1), and out of the page.
+      try { const r = await onlineFetch(host, "/account/cookie", {}); if (r.cookie) { tokens[host] = COOKIE; saveKeys(); } } catch {}
+    }
     if (tokens[host]) { start(host); maybeTour(); } else if (!store.get("look", "")) lookWelcome(() => openSignIn(host)); else openSignIn(host);   // the tour comes after signing in
     return;
   }
@@ -3856,7 +4020,9 @@ async function boot() {
     try {
       const r = await fetch("/local/token", { cache: "no-store" });
       if (r.ok) {
-        local = await r.json(); tokens[host] = local.token; serverName = local.name;
+        local = await r.json();
+        if (local.keys) try { tokens = Object.assign(tokens, await (await fetch("/local/keys", { cache: "no-store" })).json()); if (Object.keys(store.get("tokens", {})).length) saveKeys(); } catch {}
+        tokens[host] = local.token; serverName = local.name;
         deviceName = PANEL ? (MODE === "mini" ? "Mini player" : "Notch") : local.computer || "This computer";
         build(); start(host); maybeTour(); return;
       }
@@ -3864,6 +4030,7 @@ async function boot() {
     start(host); maybeTour(); return;   // opened from another computer: pairs with the PIN like a phone
   }
   bridge && bridge.discover(true);
+  if (bridge && bridge.keepKeys && Object.keys(store.get("tokens", {})).length) saveKeys();
   maybeTour();
   if (host) start(host); else setTimeout(() => { if (!host && sheetName !== "tour" && sheetName !== "look") openLink(); }, 1500);
 }

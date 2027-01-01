@@ -10,6 +10,11 @@ final class PhoneAppDelegate: NSObject, UIApplicationDelegate {
         return true
     }
 
+    /// The iPhone app stands upright; only StandBy lies on its side (4.5).
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        UIDevice.current.userInterfaceIdiom == .pad ? .all : StandBy.shared.mask
+    }
+
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
                      completionHandler: @escaping () -> Void) {
         BackgroundEvents.handler = completionHandler
@@ -150,7 +155,7 @@ final class DownloadStore: NSObject, URLSessionDownloadDelegate {
     }
 
     private func start(_ track: Track, _ url: URL, on session: URLSession) {
-        var request = URLRequest(url: url)
+        var request = ServerKey.request(url)
         request.networkServiceType = .responsiveData
         let task = session.downloadTask(with: request)
         task.taskDescription = (try? JSONEncoder().encode(track)).map { String(decoding: $0, as: UTF8.self) }

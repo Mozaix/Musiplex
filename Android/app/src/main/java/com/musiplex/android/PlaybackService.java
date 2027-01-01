@@ -26,7 +26,6 @@ import org.json.JSONObject;
 
 import java.io.InputStream;
 import java.net.HttpURLConnection;
-import java.net.URL;
 
 /**
  * The lock-screen / notification player (like the iPhone's Live Activity and lock screen):
@@ -83,7 +82,7 @@ public class PlaybackService extends Service {
 
     private static Bitmap fetch(String url) {
         try {
-            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+            HttpURLConnection c = Safe.connect(url);
             c.setConnectTimeout(5000);
             c.setReadTimeout(10000);
             if (c.getResponseCode() != 200) return null;

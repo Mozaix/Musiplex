@@ -292,32 +292,9 @@ if [[ "$role" = main && "$via" = ports ]]; then
     systemctl disable --now caddy >/dev/null 2>&1 || true
     touch "$conf/caddy-was-installed-by-musiplex"
   fi
-  cat > "$conf/Caddyfile" <<EOF
-{
-	http_port $http_port
-	https_port $https_port
-	admin off
-	default_sni $domain$( [[ "${MUSIPLEX_SETUP_TEST:-}" = 1 ]] && printf '\n\tlocal_certs' )
-	servers {
-		protocols h1 h2
-		timeouts {
-			read_header 15s
-			idle 5m
-		}
-	}
-}
-
-http://$domain {
-	redir https://$domain{uri} permanent
-}
-
-$domain {
-	header Strict-Transport-Security "max-age=31536000"
-	reverse_proxy 127.0.0.1:8780 {
-		flush_interval -1
-	}
-}
-EOF
+  "$py" "$dest/Linux/cloud/caddy_config.py" "$conf/Caddyfile" "$domain" --http "$http_port" --https "$https_port" \
+    $([[ -f "$data/.tls12" ]] && echo --tls12) $([[ "${MUSIPLEX_SETUP_TEST:-}" = 1 ]] && echo --test) ||
+    die "The HTTPS settings weren't changed."
   chmod 644 "$conf/Caddyfile"
   # A Caddy of its own (as the musiplex user), so any web server already on this computer is left
   # alone, and Musiplex can read the certificate to share it with a backup.
@@ -360,8 +337,6 @@ WantedBy=multi-user.target
 EOF
   chmod 755 "$conf"            # the Caddyfile is read by the musiplex user (no secrets in it)
   chmod 600 "$conf/duckdns" 2>/dev/null || true
-  caddy validate --config "$conf/Caddyfile" --adapter caddyfile >/dev/null 2>&1 ||
-    die "Caddy didn't like its settings: caddy validate --config $conf/Caddyfile --adapter caddyfile"
   musiplex-cloud address "https://$domain" >/dev/null
 else
   systemctl disable --now musiplex-caddy >/dev/null 2>&1 || true

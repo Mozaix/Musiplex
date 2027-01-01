@@ -138,6 +138,18 @@ jobs:
           sudo musiplex-cloud users | grep owner1
           test -f /usr/share/applications/musiplex-server.desktop
           grep -q '"role": "main"' /opt/musiplex/server-info.json
+      - name: The security checklist, HTTPS settings and the look at the computer itself, for real (4.4.1)
+        run: |
+          set -eux
+          sudo musiplex-cloud verify | tee /tmp/verify.txt || true
+          caddy=$(command -v caddy || ls /opt/musiplex*/bin/caddy /opt/musiplex*/caddy 2>/dev/null | head -1)
+          conf=$(systemctl cat musiplex-caddy | grep -oE '/[^ ]*Caddyfile' | head -1)
+          grep -n 'tls1.3' "$conf"; sudo "$caddy" validate --config "$conf" --adapter caddyfile
+          sudo nft list table inet musiplex_guard | grep -E 'ct count|limit rate'        # the finer limits were taken
+          sudo musiplex-harden | tee /tmp/harden.txt                                     # only looks
+          sudo musiplex-cloud audit 20
+          test "$(curl -s --http1.1 -m 5 -o /dev/null -w '%{http_code}' -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+            -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H 'Origin: https://evil.example' http://127.0.0.1:8780/ws)" = 403
       - name: The guard blocks every unused port from the internet, and only from there (4.1)
         run: |
           set -eux
@@ -155,7 +167,12 @@ jobs:
           python3 -m http.server 9999 --bind :: > /dev/null 2>&1 & other=$!
           sleep 2
           try() { sudo ip netns exec world curl -s -k -o /dev/null -m 3 --interface "$1" "$2" && echo open || { [ $? = 28 ] && echo blocked || echo open; }; }
-          is() { got="$(try "$2" "$3")"; echo "$1: $got"; [ "$got" = "$4" ]; }
+          is() {
+            got="$(try "$2" "$3")"
+            # A slow machine may need a second try to answer. "blocked" gets none: one way in is one too many.
+            for _ in 1 2 3; do [ "$4" = open ] && [ "$got" != open ] || break; sleep 2; got="$(try "$2" "$3")"; done
+            echo "$1: $got"; [ "$got" = "$4" ]
+          }
           sudo musiplex-firewall status        # learns this home's IPv6 network
           is "internet, Musiplex"      198.51.100.9   https://10.77.0.1/          open
           is "internet, other program" 198.51.100.9   http://10.77.0.1:9999/      blocked
@@ -252,6 +269,12 @@ jobs:
         run: for i in 2 3 4; do sudo ifconfig lo0 alias 127.0.0.$i; done
       - name: Three servers, chained
         run: python Linux/cloud/check_servers.py
+      - name: A home server's own protections (4.4.1)
+        if: ${{ !cancelled() }}
+        run: python Linux/check_home.py
+      - name: Sign-in, limits, blocking, the audit log and the host settings (4.4.1)
+        if: ${{ !cancelled() && runner.os != 'Windows' }}
+        run: python Linux/cloud/check_security.py
       - name: Musiplex Server for the Mac (from source, with Caddy)
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         env:

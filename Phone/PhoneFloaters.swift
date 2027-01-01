@@ -118,7 +118,7 @@ final class PhoneFloaters: NSObject {
             return
         }
         let file = Self.folder.appendingPathComponent(item.name)
-        var request = URLRequest(url: url)
+        var request = ServerKey.request(url)
         request.httpMethod = "POST"
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = 60

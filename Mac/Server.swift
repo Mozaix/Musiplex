@@ -68,6 +68,8 @@ final class Server {
         return parts.count == 4 && parts[0] == 100 && (64...127).contains(parts[1])
     }
 
+    /// Whether your phone is home.
+    let home = HomeWatch()
     /// Asks the app to add a playlist to Apple Music (sent from a phone).
     @ObservationIgnored var onExport: ((String) -> Void)?
     /// A device asked to start Surprise.
@@ -119,6 +121,7 @@ final class Server {
         }
         openPorts()
 
+        http.onHome = { [weak self] id, host in Task { @MainActor in self?.home.seen(id, at: host) } }
         nearby.onConnect = { [weak self] peer in
             guard let self, !self.clients.contains(where: { $0.peer == peer }) else { return }
             self.clients.append(Client(name: peer.displayName, conn: nil, peer: peer))
@@ -175,6 +178,10 @@ final class Server {
             let ws = NWProtocolWebSocket.Options()
             ws.autoReplyPing = true
             ws.maximumMessageSize = 8 << 20
+            ws.setClientRequestHandler(.main) { _, headers in       // not from another website (4.4.1)
+                let origin = headers.first { $0.name.lowercased() == "origin" }?.value
+                return NWProtocolWebSocket.Response(status: HomeOnly.trusts(origin: origin) ? .accept : .reject, subprotocol: nil)
+            }
             params.defaultProtocolStack.applicationProtocols.insert(ws, at: 0)
             let listener = try NWListener(using: params, on: NWEndpoint.Port(rawValue: UInt16(Net.wsPort))!)
             listener.service = NWListener.Service(
@@ -226,6 +233,8 @@ final class Server {
     // MARK: Connections
 
     private func accept(_ conn: NWConnection) {
+        // Only from home, and not more strangers at once than a home has devices (4.4.1).
+        guard HomeOnly.allows(conn.endpoint), clients.lazy.filter({ $0.conn != nil && !$0.authed }).count < 100 else { return conn.cancel() }
         let client = Client(conn: conn, peer: nil)
         clients.append(client)
         let id = client.id
@@ -320,9 +329,14 @@ final class Server {
             welcome.hosts = [tailscale, magicDNS].compactMap { $0 }
             send(welcome, to: clients[j])
             send(Message(type: "focus", text: FocusController.shared.state.json), to: clients[j])
+            if case .hostPort(let host, _)? = clients[j].conn?.endpoint, ["iphone", "android"].contains(clients[j].kind) {
+                home.seen(deviceID, at: "\(host)")
+            }
+            home.back(deviceID)
             devicesChanged()
         case "command":
             guard clients[i].authed, let command = m.command else { return }
+            home.used()
             if let seq = m.seq {
                 let key = clients[i].deviceID
                 if seenSeqs[key, default: []].contains(seq) { return }
@@ -426,10 +440,9 @@ final class Server {
             send(Message(type: "promoted", state: session.snapshot, devices: devices), to: clients[j])
         }
         if client.authed, !client.backup { devicesChanged() }
-        // A device left (you walked out with your phone): pause, so nothing keeps playing to an empty room.
-        if lost, client.authed, !client.backup, !stillHere, session.state.isPlaying {
-            session.perform(Command(action: "pause"))
-        }
+        // Lost isn't gone: Wi‑Fi drops for a moment all the time. HomeWatch looks whether the phone really left
+        // the house, and pauses then (4.4.1; before, the music stopped at every drop).
+        if lost, client.authed, !client.backup, !stillHere, client.nearby, client.kind == "iphone" { home.lost(client.deviceID) }
         // If that device was the speaker, pause rather than suddenly blasting the Mac.
         let active = session.state.activeDevice
         if active != "mac", !phones.contains(where: { $0.deviceID == active }) {

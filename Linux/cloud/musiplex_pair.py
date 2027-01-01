@@ -296,6 +296,7 @@ class Link:
         self.next = 0.0          # when to ask it again
         self.merges = False      # it puts accounts together (4.1.1), instead of the newest file winning
         self.strong = False      # it can read passwords kept the stronger way (4.2)
+        self.shield = False      # it asks for the second step, and knows the page's cookie (4.4.1)
         self.accounts = 0        # its accounts.json that was put together with ours last
 
     @property
@@ -333,6 +334,10 @@ class Pair:
     def strong(self) -> bool:
         """Every paired server can read a password kept the 4.2 way."""
         return all(self.link(p).strong for p in self.node.peers)
+
+    def shield(self) -> bool:
+        """Every paired server is 4.4.1 or newer."""
+        return all(self.link(p).shield for p in self.node.peers)
 
     # ---- what's here
 
@@ -447,6 +452,7 @@ class Pair:
         if (wait := await self.cloud.slow_down(request)):
             return web.json_response({"error": wait}, status=429)
         self.cloud.failed(request)
+        self.cloud.wrong(request)
         return web.json_response({"error": "not paired"}, status=403)
 
     async def hello(self, request):
@@ -462,6 +468,7 @@ class Pair:
                    and pairing.get("usedBy") in (None, url.rstrip("/")))
         if not code_ok:
             self.cloud.failed(request)
+            self.cloud.wrong(request)
             return web.json_response({"error": "That pairing code isn't this server's current one: it's from an "
                                                "older pairing, or more than an hour old. Make a new one on this server "
                                                "(musiplex-cloud pair, or Add a Backup in Musiplex Server)."}, status=403)
@@ -560,7 +567,7 @@ class Pair:
         files, gone = await asyncio.get_running_loop().run_in_executor(None, self.local, 5)
         ready = now_ns() - SETTLE_NS
         return web.json_response({"files": {r: v for r, v in list(files.items()) if v[0] < ready}, "gone": dict(gone),
-                                  "free": shutil.disk_usage(self.data).free, "url": self.node.own_url(), "merges": True, "strong": True,
+                                  "free": shutil.disk_usage(self.data).free, "url": self.node.own_url(), "merges": True, "strong": True, "shield": True,
                                   **({} if self.node.backup else {"cluster": self.cluster(request["peer"])})})
 
     async def file(self, request):
@@ -690,6 +697,7 @@ class Pair:
         link = self.link(peer)
         link.merges = theirs.get("merges") is True
         link.strong = theirs.get("strong") is True
+        link.shield = theirs.get("shield") is True
         listed = theirs.get("files", {}).get("accounts.json")
         if link.merges and listed and listed[0] != link.accounts:
             restart |= await self.join_accounts(peer, listed[0]) or set()
@@ -901,7 +909,8 @@ class Pair:
         if not cert_file.exists():
             return None
         ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
-        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        # The same as Caddy at the main server: TLS 1.3 (4.4.1), or 1.2 as well for Android 8 and 9.
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2 if (self.data / ".tls12").exists() else ssl.TLSVersion.TLSv1_3
         ctx.load_cert_chain(cert_file, key_file)
         self.server_ctx = ctx
         self.cert_seen = cert_file.read_text(encoding="utf-8")

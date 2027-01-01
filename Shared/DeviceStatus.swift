@@ -58,10 +58,11 @@ enum YourDevices {
         var json: [String: Any]?
         for origin in account.addresses {
             guard var c = URLComponents(string: origin + "/account/devices") else { continue }
-            c.queryItems = [URLQueryItem(name: "kind", value: kind), URLQueryItem(name: "t", value: token)]
+            c.queryItems = [URLQueryItem(name: "kind", value: kind)]
             guard let url = c.url else { continue }
             var request = URLRequest(url: url, timeoutInterval: 8)
             request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
             guard let (data, response) = try? await URLSession.shared.data(for: request),
                   (response as? HTTPURLResponse)?.statusCode == 200,
                   let answer = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { continue }

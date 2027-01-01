@@ -18,7 +18,6 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
-import java.net.URL;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -170,7 +169,7 @@ final class Floaters {
         HttpURLConnection c = null;
         try {
             String name = URLEncoder.encode(f.getName(), "UTF-8").replace("+", "%20");
-            c = (HttpURLConnection) new URL(url + "&name=" + name).openConnection();
+            c = Safe.connect(url + "&name=" + name);
             c.setRequestMethod("POST");
             c.setDoOutput(true);
             c.setConnectTimeout(8000);

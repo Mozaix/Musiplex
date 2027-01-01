@@ -392,7 +392,7 @@ public class MainActivity extends Activity {
     }
 
     static byte[] read(String url, int connect, int timeout) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        HttpURLConnection c = Safe.connect(url);
         c.setConnectTimeout(connect);
         c.setReadTimeout(timeout);
         try {
@@ -453,6 +453,13 @@ public class MainActivity extends Activity {
         }
 
         /** The app's version, for Settings. */
+        /** Sign-in keys for Musiplex Online, encrypted (4.4.1). */
+        @JavascriptInterface
+        public String keys() { return Safe.read(MainActivity.this); }
+
+        @JavascriptInterface
+        public boolean keepKeys(String json) { return Safe.keep(MainActivity.this, json); }
+
         @JavascriptInterface
         public String appVersion() {
             try {
@@ -544,7 +551,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void openUrl(String url) {
             main.post(() -> {
-                if (url == null || !url.matches("(?i)https?://.*")) return;      // web pages only
+                if (url == null || !url.matches("(?i)(https?://|otpauth://totp/).*")) return;      // web pages, and an authenticator app
                 try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception ignored) {}
             });
         }
@@ -656,7 +663,7 @@ public class MainActivity extends Activity {
                 File part = new File(songs(), id + ".part");
                 File done = new File(songs(), id + "." + ext.replaceAll("[^a-zA-Z0-9]", ""));
                 try {
-                    HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                    HttpURLConnection c = Safe.connect(url);
                     c.setConnectTimeout(8000);
                     c.setReadTimeout(30000);
                     long total = c.getContentLengthLong();

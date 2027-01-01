@@ -131,24 +131,21 @@ final class PhoneModel {
         artDir = support.appendingPathComponent("art")
         try? FileManager.default.createDirectory(at: artDir, withIntermediateDirectories: true)
 
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-        // Headphones, AirPods or a speaker came or went: pause, rather than carrying on out loud.
-        NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
-            guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
-                  let reason = AVAudioSession.RouteChangeReason(rawValue: raw),
-                  reason == .oldDeviceUnavailable || reason == .newDeviceAvailable else { return }
-            MainActor.assumeIsolated {
-                guard let self, self.session.isAudibleHere, self.session.state.isPlaying else { return }
-                self.send(Command(action: "pause"))
-            }
-        }
+        audio.playsHere = { [unowned self] in playsHere }
+        audio.hold = { [unowned self] in session.held = $0 }
+        audio.pause = { [unowned self] in send(Command(action: "pause")) }
+        audio.resume = { [unowned self] in send(Command(action: "resume")) }
+        audio.restart = { [unowned self] in session.reload() }
+        audio.start()
         session.state.activeDevice = deviceID
         PhoneFocus.shared.send = { [weak self] focus in
             self?.transmit(Message(type: "focus", text: focus.json))
         }
         session.resolveURL = { [unowned self] id in
-            localCopy(id) ?? upcoming.url(for: id) ?? (link == .wifi ? streamURL(id) : nil)
+            localCopy(id) ?? upcoming.url(for: id) ?? (link == .wifi || !session.isFollower ? streamURL(id) : nil)
         }
+        // Without the server: the songs that are here (downloaded, or fetched ahead) come first.
+        session.canPlay = { [unowned self] id in isLinked || localCopy(id) != nil || upcoming.url(for: id) != nil }
         session.gainOf = { [unowned self] id in SoundTuning.shared.settings.level ? (track(id)?.gain ?? 0) : 0 }
         SoundTuning.shared.onLevel = { [unowned self] in session.refreshGain() }
         // Offline song and artist radio, from what's downloaded (the Mac answers when connected).
@@ -167,13 +164,13 @@ final class PhoneModel {
             listenedOffline()
         }
         session.durationOf = { [unowned self] in track($0)?.duration ?? 0 }
-        nowPlaying = NowPlayingBridge { [unowned self] in send($0) }
-        LiveControl.handler = { [unowned self] in send(Command(action: $0)) }
+        nowPlaying = NowPlayingBridge { [unowned self] in tapped($0) }
+        LiveControl.handler = { [unowned self] in tapped(Command(action: $0)) }
         SoundTuning.shared.pauseMusic = { [unowned self] in send(Command(action: "pause")) }
         WidgetPlay.handler = { [unowned self] mode in
             _ = await playForSiri { mode == "last" ? self.playLastAlbum() : self.startSurprise() }
         }
-        watch.onCommand = { [unowned self] in send($0) }
+        watch.onCommand = { [unowned self] in tapped($0) }
         watch.onResend = { [unowned self] in publish() }
 
         let artDir = artDir
@@ -217,6 +214,7 @@ final class PhoneModel {
 
         setUpNearby()
         startBrowsing()
+        watchNetwork()
         reconnect()
     }
 
@@ -285,7 +283,7 @@ final class PhoneModel {
     }
 
     private func streamURL(_ id: String) -> URL? {
-        guard var url = remoteURL("file/\(id).\(track(id)?.ext ?? "m4a")") else { return nil }
+        guard var url = remoteURL("file/\(id).\(track(id)?.ext ?? "m4a")", playing: true) else { return nil }
         let save = streamQuality == "always" || (streamQuality == "cellular" && !LyricsStore.shared.onWiFi)
         if save, var c = URLComponents(url: url, resolvingAgainstBaseURL: false) {
             c.queryItems = (c.queryItems ?? []) + [URLQueryItem(name: "q", value: "low")]
@@ -347,8 +345,13 @@ final class PhoneModel {
         downloads.remove(gone)
     }
 
-    private func remoteURL(_ path: String) -> URL? {
-        guard let host, let token = activeToken else { return nil }
+    @ObservationIgnored private let tickets = MediaTicket()
+
+    /// (Fetch it with ServerKey.request, which moves an online server's key to a header. `playing`: the player can't
+    /// do that, so it gets the short-lived one.)
+    private func remoteURL(_ path: String, playing: Bool = false) -> URL? {
+        guard let host, var token = activeToken else { return nil }
+        if playing, isOnline { token = tickets.key(for: host, else: token) }
         if host.hasPrefix("http"), var comps = URLComponents(string: host + "/" + path) {     // online
             comps.queryItems = (comps.queryItems ?? []) + [URLQueryItem(name: "t", value: token)]
             return comps.url
@@ -374,6 +377,7 @@ final class PhoneModel {
             Task { @MainActor in
                 guard let self, let ip else { return }
                 self.lanHost = ip
+                self.tellHome()
                 self.reconnect()
             }
         }
@@ -387,6 +391,8 @@ final class PhoneModel {
     func setActive(_ on: Bool) {
         active = on
         if on {
+            checkLink()
+            tellHome()
             USBLink.shared.onAvailable = { [weak self] in self?.reconnect() }
             USBLink.shared.start()
             reconnect()
@@ -420,7 +426,7 @@ final class PhoneModel {
                 if let up {
                     if macFallback { macFallback = false; updateRadios() }
                     open(up)
-                } else if token != nil {
+                } else if token != nil, !playsHere {
                     // No internet, or both servers are off: your Mac instead, over Wi‑Fi, the USB
                     // cable or Bluetooth (3.3.6). Online is asked again each time.
                     if !macFallback { macFallback = true; updateRadios() }
@@ -484,7 +490,8 @@ final class PhoneModel {
         Task {
             try? await Task.sleep(for: .seconds(link == .nearby ? 15 : 6))
             retrying = false
-            if active, link == .offline || link == .nearby || link == .searching { reconnect() }
+            // (Locked, too, while it plays: before, a locked iPhone that lost Wi‑Fi never came back.)
+            if active || playsHere, link == .offline || link == .nearby || link == .searching { reconnect() }
         }
     }
 
@@ -554,6 +561,7 @@ final class PhoneModel {
         task.receive { [weak self] result in
             Task { @MainActor in
                 guard let self, self.socket === task else { return }
+                self.heardAt = Date()
                 switch result {
                 case .failure:
                     self.dropped()
@@ -744,6 +752,7 @@ final class PhoneModel {
                 UserDefaults.standard.set(m.token, forKey: "token")
                 if !viaNearby, host != USBLink.host { UserDefaults.standard.set(host, forKey: "lastHost") }
             }
+            if isOnline, let host { tickets.take(m.ticket, until: m.ticketUntil, from: host) }
             if isOnline, let hosts = m.hosts, hosts.count > 1, var account = online, account.servers != hosts {
                 account.servers = hosts                     // main and backup: switch between them
                 online = account
@@ -760,7 +769,8 @@ final class PhoneModel {
             if macFallback { watchForOnline() }
             refreshDevices()
             ArtCache.shared.resetMisses()
-            if let state = m.state { session.follow(state) }
+            if let state = m.state { join(state) }
+            tellHome()
             fetchCatalog()
             // Swap listening history with the Mac (plays made offline go up, the Mac's come down).
             recommender.saveNow()
@@ -796,13 +806,20 @@ final class PhoneModel {
                 link = .searching
                 // "Busy" is a server that's still starting. It isn't signed out: try again.
                 if m.busy == true { retryLater() } else { refused() }
+            } else if viaNearby, playsHere {
+                // Some Mac close by doesn't know this iPhone. That's no reason to stop looking for the
+                // server that does while the music plays (4.4.1).
+                nearby.disconnect()
+                viaNearby = false
+                link = .offline
+                retryLater()
             } else {
                 link = .needsPIN
             }
         case "state":
-            if isLinked, let state = m.state { session.follow(state) }
+            if isLinked, let state = m.state, !handing(state) { session.follow(state) }
         case "tick":
-            if isLinked { session.tick(position: m.position ?? 0, isPlaying: m.isPlaying ?? false) }
+            if isLinked, handover == nil { session.tick(position: m.position ?? 0, isPlaying: m.isPlaying ?? false) }
         case "devices":
             devices = m.devices ?? devices
             publish()
@@ -864,14 +881,176 @@ final class PhoneModel {
             viaNearby = false
         }
         abandonNearbyDownloads()
-        session.detach()
+        handover = nil
+        if playsHere, session.core.loadedID != nil {
+            // Out of Wi‑Fi's reach with the music on: it goes on by itself, and finds the server again (4.4.1).
+            if session.isFollower { lostQueue = session.state.queue }
+            stayAwake()
+            session.carryOn()
+        } else {
+            if session.isFollower { lostQueue = session.state.queue }
+            session.detach()
+        }
         link = .offline
         publish()
-        if active {
+        if active || playsHere {
             if !isOnline { nearby.connect() }
             retryLater()
         }
     }
+
+    // MARK: The music goes on (4.4.1)
+
+    /// This device is the speaker, and the music is on.
+    private var playsHere: Bool { session.isAudibleHere && session.state.isPlaying && session.state.currentID != nil }
+    @ObservationIgnored private let audio = AudioWatch()
+    /// The server's queue when the connection was lost.
+    @ObservationIgnored private var lostQueue: [String]?
+    /// The server's last word.
+    @ObservationIgnored private var heardAt = Date()
+    @ObservationIgnored private var checkingLink = false
+    /// The song list in use is the online server's (else your Mac's): a song has another ID on each.
+    @ObservationIgnored private var catalogOnline = UserDefaults.standard.object(forKey: "catalogOnline") as? Bool {
+        didSet { UserDefaults.standard.set(catalogOnline, forKey: "catalogOnline") }
+    }
+
+    /// Just reconnected and telling the server what plays here; its answers from before that don't count.
+    private struct Handover { let id = UUID(); var latest: SessionState }
+    @ObservationIgnored private var handover: Handover?
+
+    /// Connected: do as the server says, or tell it what went on here meanwhile.
+    private func join(_ s: SessionState) {
+        handover = nil
+        guard !session.isFollower, catalogOnline == isOnline, let id = session.state.currentID, byID[id] != nil else { return session.follow(s) }
+        let mine = session.snapshot
+        let plan = Handoff.plan(mine: mine, server: s, known: lostQueue, device: deviceID)
+        guard !plan.isEmpty else { return session.follow(s) }
+        let now = Handover(latest: s)
+        handover = now
+        session.follow(mine)
+        for c in plan { transmit(Message(type: "command", command: c)) }
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            guard let h = handover, h.id == now.id else { return }
+            handover = nil
+            if isLinked { session.follow(h.latest) }
+        }
+    }
+
+    /// True while the server's answer isn't what was just handed to it.
+    private func handing(_ s: SessionState) -> Bool {
+        guard handover != nil else { return false }
+        handover?.latest = s
+        var mine = session.state
+        mine.position = session.livePosition
+        guard Handoff.arrived(s, mine: mine, device: deviceID) else { return true }
+        handover = nil
+        return false
+    }
+
+    /// The network changed (out of the garage, onto mobile data): check the connection at once, instead of
+    /// waiting for it to time out.
+    private func watchNetwork() {
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.active || self.playsHere else { return }
+                self.networkChange?.cancel()
+                self.networkChange = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(700))
+                    guard let self, !Task.isCancelled else { return }
+                    if self.socket != nil { self.checkLink(now: true) } else if !self.isLinked { self.reconnect() }
+                    self.tellHome()
+                }
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "musiplex.path", qos: .utility))
+        network = monitor
+    }
+    @ObservationIgnored private var network: NWPathMonitor?
+    @ObservationIgnored private var networkChange: Task<Void, Never>?
+
+    /// A connection can die without a word. When the server has been quiet, ask whether it's there.
+    private func checkLink(now: Bool = false) {
+        guard link == .wifi, let socket, !checkingLink, now || Date().timeIntervalSince(heardAt) > 10 else { return }
+        checkingLink = true
+        Task {
+            let fine = await Self.answers(socket)
+            checkingLink = false
+            if fine { heardAt = Date() } else if self.socket === socket { dropped() }
+        }
+    }
+
+    @ObservationIgnored private var soundTimer: Timer?
+    @ObservationIgnored private var quietSince: Date?
+    @ObservationIgnored private var reloadedAt = Date.distantPast
+    @ObservationIgnored private var night: Night?
+
+    /// iOS puts an app that makes no sound to sleep: ask for the time to get the music going again.
+    private func stayAwake() { if night == nil { night = Night("music") } }
+
+    /// While the music should play here, looks every few seconds whether it does.
+    private func watchSound() {
+        guard playsHere else {
+            soundTimer?.invalidate(); soundTimer = nil
+            quietSince = nil
+            night?.over(); night = nil
+            return
+        }
+        guard soundTimer == nil else { return }
+        soundTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.lookAtSound() }
+        }
+        soundTimer?.tolerance = 1
+    }
+
+    private func lookAtSound() {
+        guard playsHere, !audio.busy else { quietSince = nil; if !playsHere { watchSound() }; return }
+        checkLink()
+        if session.core.isSounding {
+            quietSince = nil
+            if isLinked { night?.over(); night = nil }
+            return
+        }
+        let since = quietSince ?? Date()
+        quietSince = since
+        stayAwake()
+        guard Date().timeIntervalSince(since) > 7 else { return }
+        if isLinked {
+            // Connected, but the song's own stream broke off with the old network: start it again where it was.
+            guard Date().timeIntervalSince(reloadedAt) > 15 else { return }
+            reloadedAt = Date()
+            let at = session.core.position
+            if session.reload(), at > 0, abs(session.livePosition - at) > 3 {
+                transmit(Message(type: "command", command: Command(action: "seek", value: at)))
+            }
+        } else {
+            // No connection yet, and nothing left of this song: on to the next one that's on this device.
+            let s = session.state
+            guard let i = s.queue.indices.first(where: { $0 > s.index && session.canPlay(s.queue[$0]) }) else { return }
+            quietSince = nil
+            session.perform(Command(action: "jump", index: i))
+        }
+    }
+
+    /// A button on the lock screen, in the car, on the Watch. Pressing pause yourself means it: it stays paused.
+    private func tapped(_ command: Command) {
+        if command.action == "pause" || command.action == "toggle" && playsHere { audio.stay() }
+        send(command)
+    }
+
+    /// Tells your Mac, over home Wi‑Fi, that this iPhone is home. When it's gone from there for a few minutes the
+    /// Mac pauses its music. It proves itself with the pairing key, without sending the key.
+    private func tellHome() {
+        guard kind == "iphone", let lanHost, let token, LyricsStore.shared.onWiFi, Date().timeIntervalSince(toldHome) > 30 else { return }
+        toldHome = Date()
+        var c = URLComponents()
+        c.scheme = "http"; c.host = lanHost; c.port = Net.httpPort; c.path = "/home"
+        c.queryItems = [URLQueryItem(name: "id", value: deviceID), URLQueryItem(name: "k", value: Net.homeProof(token: token, device: deviceID))]
+        guard let url = c.url else { return }
+        URLSession.shared.dataTask(with: URLRequest(url: url, timeoutInterval: 5)).resume()
+    }
+    @ObservationIgnored private var toldHome = Date.distantPast
 
     // MARK: Your Devices (3.3.6)
 
@@ -927,23 +1106,23 @@ final class PhoneModel {
     // MARK: Musiplex Online
 
     /// Signs in (or makes an account with an invite) and switches to the online server.
-    func signIn(address: String, user: String, password: String, invite: String?) async -> String? {
-        guard let origin = OnlineAccount.origin(from: address) else { return "Type the server's address, like music.example.com." }
+    func signIn(address: String, user: String, password: String, code: String?, invite: String?) async -> OnlineError? {
+        guard let origin = OnlineAccount.origin(from: address) else { return OnlineError("Type the server's address, like music.example.com.") }
         return finishSignIn(await OnlineAccount.signIn(origin: origin, user: user.trimmingCharacters(in: .whitespaces), password: password,
-                                                       invite: invite?.trimmingCharacters(in: .whitespaces), device: UIDevice.current.name))
+                                                       invite: invite?.trimmingCharacters(in: .whitespaces), code: code, device: UIDevice.current.name))
     }
 
     /// Continue with Google (`open` is the sign-in sheet; see OnlineAccount.signInWithGoogle).
     func signInWithGoogle(address: String, invite: String?, open: (URL) async throws -> URL) async -> String? {
         guard let origin = OnlineAccount.origin(from: address) else { return "Type the server's address, like music.example.com." }
         return finishSignIn(await OnlineAccount.signInWithGoogle(origin: origin, invite: invite?.trimmingCharacters(in: .whitespaces),
-                                                                 device: UIDevice.current.name, open: open))
+                                                                 device: UIDevice.current.name, open: open))?.message
     }
 
-    private func finishSignIn(_ result: Result<(String, OnlineAccount), OnlineError>) -> String? {
+    private func finishSignIn(_ result: Result<(String, OnlineAccount), OnlineError>) -> OnlineError? {
         switch result {
         case .failure(let e):
-            return e.message
+            return e
         case .success(let (key, account)):
             refusedSince = nil
             switchServer {
@@ -955,6 +1134,9 @@ final class PhoneModel {
             return nil
         }
     }
+
+    /// For Settings › Security (4.4.1).
+    var security: SecurityLink? { online.flatMap { a in onlineToken.map { SecurityLink(account: a, token: $0) } } }
 
     /// Split (3.3.8): your Mac leaves your online session, so it and this phone each play their own
     /// music. The Mac joins again from its speaker button.
@@ -997,7 +1179,7 @@ final class PhoneModel {
         Task {
             // Downloaded (gzip-compressed by the Mac) and decoded off the main thread.
             let catalog = await Task.detached(priority: .userInitiated) { () -> Catalog? in
-                guard let (data, _) = try? await URLSession.shared.data(from: url) else { return nil }
+                guard let (data, _) = try? await URLSession.shared.data(for: ServerKey.request(url)) else { return nil }
                 return try? JSONDecoder().decode(Catalog.self, from: data)
             }.value
             guard let catalog else { return }
@@ -1039,6 +1221,7 @@ final class PhoneModel {
         history = catalog.history ?? history
         if save { DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.runSmartDownloads(); self?.enforceStorageLimit() } }
         appleMusic.schedule()
+        if save { catalogOnline = isOnline }
         byID = Dictionary(catalog.tracks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         floating = (catalog.floating ?? []).compactMap { byID[$0] }
         floaters.takeIn()
@@ -1340,7 +1523,7 @@ final class PhoneModel {
         // A song on this device has its cover inside the file: no connection needed (3.3.6).
         if byID[id]?.artV == nil, let file = localCopy(id), let data = await Self.embeddedArt(file) { return data }
         if link == .wifi, let url = remoteURL("art/\(id)") {
-            guard let (data, response) = try? await URLSession.shared.data(from: url),
+            guard let (data, response) = try? await URLSession.shared.data(for: ServerKey.request(url)),
                   (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
             return data
         }
@@ -1411,17 +1594,18 @@ final class PhoneModel {
                 }
                 if let playing {
                     session.state.isPlaying = playing
-                    session.core.setPlaying(playing)
+                    session.core.setPlaying(playing && !session.held)
                 }
             }
         } else {
-            activateAudio()
+            // (Pausing for a call isn't asking for the sound.)
+            if command.action != "pause" { activateAudio() }
             session.perform(command)
         }
     }
 
     func send(_ action: String, value: Double? = nil, text: String? = nil) {
-        send(Command(action: action, value: value, text: text))
+        tapped(Command(action: action, value: value, text: text))
     }
 
     func play(_ tracks: [Track], at index: Int) {
@@ -1437,9 +1621,7 @@ final class PhoneModel {
         }
     }
 
-    private func activateAudio() {
-        try? AVAudioSession.sharedInstance().setActive(true)
-    }
+    private func activateAudio() { audio.activate(wanted: true) }
 
     // MARK: Playlists (saved on the Mac)
 
@@ -1670,7 +1852,8 @@ final class PhoneModel {
     private func publish() {
         let state = session.state
         let track = currentTrack
-        if state.currentID != nil { activateAudio() }
+        if state.currentID != nil { audio.activate() }        // (never in the middle of a call)
+        watchSound()
         let position = session.livePosition
         nowPlaying?.update(track: track, position: position, playing: state.isPlaying)
 

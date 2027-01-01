@@ -38,6 +38,9 @@ final class HTTPServer: @unchecked Sendable {
     var onStats: (() -> Data)?
     var onBlendImport: ((Data) -> String?)?
 
+    /// A paired iPhone is on this Wi‑Fi: its ID and address (any thread).
+    var onHome: (@Sendable (String, String) -> Void)?
+
     func setJam(code: String?, state: Data) {
         lock.lock(); jamCode = code; jamState = state; lock.unlock()
     }
@@ -114,8 +117,12 @@ final class HTTPServer: @unchecked Sendable {
         let listener = try NWListener(using: params, on: NWEndpoint.Port(rawValue: UInt16(port))!)
         listener.newConnectionHandler = { [weak self] conn in
             guard let self else { return }
+            guard HomeOnly.allows(conn.endpoint) else { return conn.cancel() }      // only from home (4.4.1)
             conn.start(queue: self.queue)
-            self.readHead(conn, Data())
+            // Half a question that never ends doesn't stay either.
+            let asked = Asked()
+            self.queue.asyncAfter(deadline: .now() + 20) { if !asked.whole { conn.cancel() } }
+            self.readHead(conn, Data(), asked)
         }
         listener.stateUpdateHandler = { if case .failed(let e) = $0 { onFailed(e) } }     // the port is taken, usually
         listener.start(queue: queue)
@@ -128,12 +135,16 @@ final class HTTPServer: @unchecked Sendable {
         listener = nil
     }
 
-    private func readHead(_ conn: NWConnection, _ buffer: Data) {
+    /// Whether a connection has said what it wants (only touched on `queue`).
+    private final class Asked: @unchecked Sendable { var whole = false }
+
+    private func readHead(_ conn: NWConnection, _ buffer: Data, _ asked: Asked) {
         conn.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self] data, _, done, error in
             guard let self else { return }
             var buffer = buffer
             if let data { buffer.append(data) }
             if let end = buffer.range(of: Data("\r\n\r\n".utf8)) {
+                asked.whole = true
                 let head = String(decoding: buffer[..<end.lowerBound], as: UTF8.self)
                 let length = head.components(separatedBy: "\r\n").first { $0.lowercased().hasPrefix("content-length:") }
                     .flatMap { Int($0.dropFirst(15).trimmingCharacters(in: .whitespaces)) } ?? 0
@@ -147,7 +158,7 @@ final class HTTPServer: @unchecked Sendable {
             } else if error != nil || done || buffer.count > 65536 {
                 conn.cancel()
             } else {
-                self.readHead(conn, buffer)
+                self.readHead(conn, buffer, asked)
             }
         }
     }
@@ -197,6 +208,15 @@ final class HTTPServer: @unchecked Sendable {
         // /ping, artwork and songs may be read by the Musiplex page on Windows, Linux and Android
         // (its Sound tab processes the music, which needs CORS). Everything else stays same-origin.
         if path == "/ping" { return respond(conn, 200, "OK", body: Data("musiplex".utf8), cors: true) }
+        // Your iPhone says it's home (4.4.1).
+        if path == "/home" {
+            func given(_ name: String) -> String { comps.queryItems?.first { $0.name == name }?.value ?? "" }
+            let id = given("id")
+            guard !id.isEmpty, id.count < 80, given("k") == Net.homeProof(token: token, device: id),
+                  case .hostPort(let host, _) = conn.endpoint else { return respond(conn, 401, "Unauthorized") }
+            onHome?(id, "\(host)")
+            return respond(conn, 200, "OK", body: Data("ok".utf8))
+        }
 
         // Workload on this Mac: where to sync (no PIN), the task list, and the Toddle link.
         if path.hasPrefix("/local/") {

@@ -421,9 +421,11 @@ struct RecordView: View {
     let playing: Bool
     /// Glass shows it round in a small player.
     var small = false
+    /// A turning record in every look (StandBy).
+    var vinyl = false
 
     var body: some View {
-        if Theme.look == .shelf { SpinningRecord(id: id, playing: playing) }
+        if vinyl || Theme.look == .shelf { SpinningRecord(id: id, playing: playing) }
         else if small, Theme.look == .glass { ArtworkView(id: id, radius: 400).overlay(Circle().strokeBorder(Theme.edge)) }
         else { ArtworkView(id: id, radius: small ? min(Theme.cover, 8) : Theme.cover * 1.4) }
     }
