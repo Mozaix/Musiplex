@@ -2658,6 +2658,9 @@ class Server:
         if not client["authed"]:
             return
         source = m.get("source") or client["name"]
+        if kind == "quiet":
+            client["quiet"] = m.get("seq") == 1
+            return
         if kind == "standby":
             # A Mac signed in to Musiplex Online (3.3.8): listed under Play on, but it only plays the
             # sound when someone picks it. Answered, so the Mac knows this server can do it.
@@ -2936,7 +2939,11 @@ class Server:
             n += 1
             playing = self.session.state["isPlaying"] and bool(self.phones())
             if playing:
-                self.broadcast({"type": "tick", "position": self.session.position(), "isPlaying": True})
+                # A device on StandBy (4.5) saves its battery: every 30 seconds is enough for it.
+                tick = {"type": "tick", "position": self.session.position(), "isPlaying": True}
+                for ws, c in list(self.clients.items()):
+                    if c["authed"] and (n % 10 == 0 or not c.get("quiet")):
+                        asyncio.ensure_future(self.send(ws, tick))
             s = self.session.state
             spot = (self.session.current(), s["index"], len(s["queue"]), s["isPlaying"])
             if s["queue"] and (spot != self.saved_spot or playing and n % 20 == 0):

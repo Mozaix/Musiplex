@@ -21,6 +21,8 @@ final class Server {
         var backup = false
         /// This device keeps a Bluetooth standby link next to Wi‑Fi.
         var wantsBackup = false
+        /// It shows StandBy and saves its battery: fewer position ticks (4.5).
+        var quiet = false
         let conn: NWConnection?
         let peer: MCPeerID?
 
@@ -85,6 +87,7 @@ final class Server {
     @ObservationIgnored private let nearby: NearbyHost
     @ObservationIgnored private var listener: NWListener?
     @ObservationIgnored private var ticker: Timer?
+    @ObservationIgnored private var ticks = 0
     @ObservationIgnored private var magicDNS: String?
     /// Recent command numbers per device, so a command sent over two links runs once.
     @ObservationIgnored private var seenSeqs: [String: [Int]] = [:]
@@ -334,6 +337,8 @@ final class Server {
             }
             home.back(deviceID)
             devicesChanged()
+        case "quiet":
+            if clients[i].authed { clients[i].quiet = m.seq == 1 }
         case "command":
             guard clients[i].authed, let command = m.command else { return }
             home.used()
@@ -483,7 +488,8 @@ final class Server {
                 MainActor.assumeIsolated {
                     guard let self, self.session.state.isPlaying else { return }
                     let tick = Message(type: "tick", position: self.session.core.position, isPlaying: true)
-                    self.phones.forEach { self.send(tick, to: $0) }
+                    self.ticks += 1
+                    for p in self.phones where !p.quiet || self.ticks % 10 == 0 { self.send(tick, to: p) }
                 }
             }
             ticker?.tolerance = 0.5

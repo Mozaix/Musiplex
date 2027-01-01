@@ -109,6 +109,9 @@ final class AppModel {
         let artDir = library.artDir
         ArtCache.shared.loader = { id in ArtCache.decode(file: artDir.appendingPathComponent("\(id).jpg")) }
 
+        // Starting up takes far more memory than running does: what's left of it goes back.
+        Task { try? await Task.sleep(for: .seconds(45)); Memory.giveBack() }
+
         let bridge = NowPlayingBridge { [weak self] c in self?.control(c) }
         nowPlaying = bridge
         session.onChange = { server.broadcast($0) }
@@ -716,7 +719,7 @@ struct MusiplexApp: App {
     var body: some Scene {
         // One main window only (a window group let extra, stale copies appear that wouldn't close).
         Window("Musiplex", id: "main") {
-            RootView()
+            WindowRest { RootView() }
                 .environment(model)
                 .task { Looks.shared.applyLogo() }
                 .frame(minWidth: 980, minHeight: 640)

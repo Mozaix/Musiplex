@@ -69,6 +69,7 @@ struct PhoneSidebar: View {
                     ForEach([PhoneTab.home, .songs, .albums, .artists, .playlists, .downloaded, .floaters]) { row($0) }
                     section("Tools").padding(.top, 16)
                     ForEach([PhoneTab.sound, .focus, .history, .settings]) { row($0) }
+                    if StandBy.shared.settings.on { actionRow(StandBy.symbol, "StandBy") { StandBy.shared.show() } }
                     actionRow("globe", "Browser", action: showBrowser)
                     // December 1 – January 1 only.
                     actionRow(Wrapped.isOpen() ? "gift.fill" : "chart.bar.fill",

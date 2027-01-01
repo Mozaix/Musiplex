@@ -228,6 +228,18 @@ struct ArtworkView: View {
     }
 }
 
+/// Once every so often, or (paused) just once. Unlike `.animation` it asks nothing of the screen in between.
+struct Ticks: TimelineSchedule {
+    let every: Double, paused: Bool
+    func entries(from start: Date, mode: TimelineScheduleMode) -> AnyIterator<Date> {
+        var n = 0
+        return AnyIterator {
+            defer { n += 1 }
+            return paused && n > 0 ? nil : start.addingTimeInterval(Double(n) * every)
+        }
+    }
+}
+
 /// Seek bar that polls the playhead and lets you drag to seek.
 struct ScrubBar: View {
     let duration: Double
@@ -236,13 +248,15 @@ struct ScrubBar: View {
     var showTimes = true
     /// When false the bar stops redrawing entirely (nothing is moving).
     var playing = true
+    /// Seconds between moves.
+    var every = 0.5
     /// A drag began or ended.
     var onDrag: (Bool) -> Void = { _ in }
     @State private var drag: Double?
     @State private var hover = false
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 0.5, paused: !playing)) { _ in
+        TimelineView(Ticks(every: every, paused: !playing)) { _ in
             let pos = drag ?? min(position(), max(duration, 0))
             let active = hover || drag != nil
             HStack(spacing: 10) {

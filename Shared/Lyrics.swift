@@ -242,6 +242,10 @@ struct LyricsView: View {
     let playing: Bool
     let onSeek: (Double) -> Void
     var fontSize: CGFloat = 22
+    /// StandBy (4.5): wakes up when the next line is due and draws only then, rather than four times a second.
+    var calm = false
+    var rate = 1.0
+    @State private var line: Int?
     private var store: LyricsStore { .shared }
 
     var body: some View {
@@ -257,42 +261,58 @@ struct LyricsView: View {
     }
 
     private var lines: some View {
-        let all = store.lines
-        return ScrollViewReader { proxy in
-            TimelineView(.periodic(from: .now, by: 0.25)) { _ in
-                let now = store.lineIndex(at: position())
-                ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: fontSize * 0.7) {
-                        if store.lyrics?.instrumental == true && all.isEmpty {
-                            Text("Instrumental").font(.system(size: fontSize, weight: .bold)).foregroundStyle(Theme.dim)
-                        }
-                        ForEach(Array(all.enumerated()), id: \.offset) { i, line in
-                            Text(line.text.isEmpty ? "♪" : line.text)
-                                .font(.system(size: fontSize, weight: .bold))
-                                .foregroundStyle(lineColor(i, now))
-                                .scaleEffect(i == now ? 1.03 : 1, anchor: .leading)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .contentShape(Rectangle())
-                                .onTapGesture { if line.time >= 0 { onSeek(line.time) } }
-                                .id(i)
-                        }
-                    }
-                    .padding(.vertical, 80)
-                    .animation(.easeOut(duration: 0.25), value: now)
-                }
-                .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12),
-                                             .init(color: .black, location: 0.85), .init(color: .clear, location: 1)],
-                                     startPoint: .top, endPoint: .bottom))
-                .onChange(of: now) { _, i in
-                    guard let i else { return }
-                    withAnimation(.easeInOut(duration: 0.45)) { proxy.scrollTo(i, anchor: UnitPoint(x: 0, y: 0.35)) }
-                }
-                // Opening the notch (or the player) again lands on the line being sung, not the top.
-                .onAppear { jump(proxy, now) }
-                .onChange(of: all.count) { _, _ in jump(proxy, store.lineIndex(at: position())) }
+        ScrollViewReader { proxy in
+            if calm {
+                page(proxy, line).task(id: "\(track?.id ?? "") \(playing ? -1 : Int(position())) \(store.lines.count)") { await follow() }
+            } else {
+                TimelineView(.periodic(from: .now, by: 0.25)) { _ in page(proxy, store.lineIndex(at: position())) }
             }
         }
+    }
+
+    private func follow() async {
+        while !Task.isCancelled {
+            let at = position(), now = store.lineIndex(at: at)
+            if now != line { line = now }
+            guard playing, store.lyrics?.timed == true else { return }
+            // (A line is bright 0.2 s before it's sung.) At least once a second, for a jump in the song.
+            let next = store.lines.dropFirst(now.map { $0 + 1 } ?? 0).first.map { ($0.time - 0.2 - at) / max(rate, 0.25) } ?? 1
+            try? await Task.sleep(for: .seconds(min(max(next + 0.02, 0.05), 1)), tolerance: .milliseconds(next < 1 ? 20 : 200))
+        }
+    }
+
+    private func page(_ proxy: ScrollViewProxy, _ now: Int?) -> some View {
+        let all = store.lines
+        return ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: fontSize * 0.7) {
+                if store.lyrics?.instrumental == true && all.isEmpty {
+                    Text("Instrumental").font(.system(size: fontSize, weight: .bold)).foregroundStyle(Theme.dim)
+                }
+                ForEach(Array(all.enumerated()), id: \.offset) { i, line in
+                    Text(line.text.isEmpty ? "♪" : line.text)
+                        .font(.system(size: fontSize, weight: .bold))
+                        .foregroundStyle(lineColor(i, now))
+                        .scaleEffect(i == now ? 1.03 : 1, anchor: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .contentShape(Rectangle())
+                        .onTapGesture { if line.time >= 0 { onSeek(line.time) } }
+                        .id(i)
+                }
+            }
+            .padding(.vertical, 80)
+            .animation(.easeOut(duration: 0.25), value: now)
+        }
+        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12),
+                                     .init(color: .black, location: 0.85), .init(color: .clear, location: 1)],
+                             startPoint: .top, endPoint: .bottom))
+        .onChange(of: now) { _, i in
+            guard let i else { return }
+            withAnimation(.easeInOut(duration: 0.45)) { proxy.scrollTo(i, anchor: UnitPoint(x: 0, y: 0.35)) }
+        }
+        // Opening the notch (or the player) again lands on the line being sung, not the top.
+        .onAppear { jump(proxy, now) }
+        .onChange(of: all.count) { _, _ in jump(proxy, store.lineIndex(at: position())) }
     }
 
     private func jump(_ proxy: ScrollViewProxy, _ line: Int?) {

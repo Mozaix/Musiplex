@@ -308,9 +308,13 @@ private enum Tools {
         }
         let mine = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         let here = ((try? fm.contentsOfDirectory(atPath: support.path)) ?? []).filter { $0.hasPrefix("Musiplex-") }.map { String($0.dropFirst(9)) }
-        let tries = versions(newest: await newest(), mine: mine, here: here, atLeast: atLeast)
+        let latest = await newest()
+        let tries = versions(newest: latest, mine: mine, here: here, atLeast: atLeast)
         for version in tries { if let folder = await download(version) { return folder } }
-        if tries.isEmpty, let atLeast { throw Stop("The device already has Musiplex \(atLeast), which is newer than the newest one on GitHub.") }
+        // Before 4.5 this said to check the internet, which was fine.
+        if let latest, let atLeast, UpdatesCard.newer(atLeast, than: latest) {
+            throw Stop("The device has Musiplex \(atLeast), which isn't on GitHub yet (the newest there is \(latest)). It can be refreshed once \(atLeast) is published.")
+        }
         throw Stop("Couldn't download Musiplex's source from GitHub. Check the internet connection and try again.")
     }
 

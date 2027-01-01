@@ -38,6 +38,24 @@ struct LookPicker: View {
                     .accessibilityLabel("\(look.name). \(look.line)").accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Accent color").font(.callout.weight(.bold))
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 38, maximum: 44), spacing: 6)], alignment: .leading, spacing: 6) {
+                    ForEach(AccentID.allCases) { a in
+                        let on = looks.accent == a, c = a.colors ?? (Theme.style.accent, Theme.style.accent2)
+                        Button { withAnimation(.easeInOut(duration: 0.3)) { looks.pick(a) } } label: {
+                            Circle().fill(LinearGradient(colors: [c.0, c.1], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                .overlay { if a == .look { Image(systemName: "paintpalette.fill").font(.system(size: 12)).foregroundStyle(Theme.style.ink) } }
+                                .frame(width: 28, height: 28).padding(4)
+                                .overlay(Circle().strokeBorder(on ? Theme.text : .clear, lineWidth: 2))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(a.name).accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }
+            }
+            .padding(.leading, 4)
             HStack(spacing: 14) {
                 Text("Logo").font(.callout.weight(.bold))
                 ForEach(LogoID.allCases) { logo in

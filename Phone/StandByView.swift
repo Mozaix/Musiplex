@@ -1,66 +1,53 @@
 import SwiftUI
 import UIKit
 
-/// The whole StandBy screen: your pages side by side. Tap for the buttons, hold a side to change what it shows.
+/// The whole StandBy screen: two sides, each a stack you swipe up and down. Tap for the buttons, hold a side to
+/// change what it shows.
 struct StandByView: View {
     @Environment(PhoneModel.self) private var model
     @State private var standBy = StandBy.shared
-    @State private var page: UUID?
     @State private var buttons = false
     @State private var scrubbing = false
     @State private var hide: Task<Void, Never>?
 
     var body: some View {
-        let s = standBy.settings, state = model.session.state
+        let s = standBy.settings, state = model.session.state, track = model.currentTrack, store = LyricsStore.shared
+        // While they're being looked up, it's worth waiting for them.
+        let lyrics = !(store.trackID == track?.id && [.none, .offline].contains(store.status))
+        let drawn = StandBySettings.drawn(left: s.at(.left), right: s.at(.right), song: track != nil, lyrics: lyrics)
+        let wide = s.left.isEmpty || s.right.isEmpty
         TimelineView(.everyMinute) { now in
             let minute = Calendar.current.component(.minute, from: now.date)
             ZStack {
-                if s.glow { StandByGlow(id: state.currentID) }
+                if s.glow, !standBy.saving { StandByGlow(id: state.currentID) }
                 GeometryReader { geo in
-                    ScrollView(.horizontal) {
-                        LazyHStack(spacing: 0) {
-                            ForEach(s.pages) { p in
-                                StandByPageView(page: p, inset: standBy.inset, change: { side, part in change(p.id, side, part) },
-                                                scrubbing: { scrubbing = $0 })
-                                    .frame(width: geo.size.width, height: geo.size.height)
-                            }
+                    // The iPad held upright has one above the other.
+                    let tall = geo.size.height > geo.size.width
+                    let size = CGSize(width: wide || tall ? geo.size.width : geo.size.width / 2,
+                                      height: wide || !tall ? geo.size.height : geo.size.height / 2)
+                    (tall ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))) {
+                        ForEach(StandBySide.allCases.filter { !s[$0].isEmpty }, id: \.self) { side in
+                            StandByStack(side: side, wide: wide, tall: tall, song: track != nil, lyrics: lyrics,
+                                         here: side == .left ? drawn.left : drawn.right, other: side == .left ? drawn.right : drawn.left,
+                                         dots: buttons, scrubbing: $scrubbing)
+                                .frame(width: size.width, height: size.height)
                         }
-                        .scrollTargetLayout()
                     }
-                    .scrollTargetBehavior(.paging)
-                    .scrollPosition(id: $page)
-                    .scrollIndicators(.hidden)
-                    .scrollDisabled(scrubbing)
                 }
                 // Nothing stays in the very same place all night.
                 .offset(x: CGFloat([0, 3, 5, 3, 0, -3, -5, -3][minute % 8]), y: CGFloat([0, 2, 0, -2][minute % 4]))
                 .simultaneousGesture(TapGesture().onEnded { showButtons(!buttons) })
-                if buttons { overlay(s).transition(.opacity) }
+                if buttons { overlay.transition(.opacity) }
             }
             .modifier(NightRed(on: s.isRed(hour: Calendar.current.component(.hour, from: now.date))))
         }
         .background(Color.black.ignoresSafeArea())
         .persistentSystemOverlays(.hidden)
         .statusBarHidden()
-        .onAppear {
-            page = s.pages.indices.contains(s.page) ? s.pages[s.page].id : s.pages.first?.id
-            showButtons(true)                   // for a moment, so it's clear they're there
+        .onAppear { showButtons(true) }                   // for a moment, so it's clear they're there
+        .task(id: "\(track?.id ?? "") \(s.left.contains(.lyrics) || s.right.contains(.lyrics))") {
+            if s.left.contains(.lyrics) || s.right.contains(.lyrics) { LyricsStore.shared.load(track) }
         }
-        .onChange(of: page) { _, id in
-            if let i = standBy.settings.pages.firstIndex(where: { $0.id == id }) { standBy.settings.page = i }
-            if buttons { showButtons(true) }
-        }
-        .onChange(of: s.pages.map(\.id)) { _, ids in
-            if page.map({ !ids.contains($0) }) ?? true { page = ids.first }
-        }
-        .task(id: model.currentTrack?.id) {
-            if s.pages.contains(where: { $0.left == .lyrics || $0.right == .lyrics }) { LyricsStore.shared.load(model.currentTrack) }
-        }
-    }
-
-    private func change(_ id: UUID, _ side: Int, _ part: StandByPart?) {
-        guard let i = standBy.settings.pages.firstIndex(where: { $0.id == id }) else { return }
-        standBy.settings.pages[i].set(side, part)
     }
 
     private func showButtons(_ on: Bool) {
@@ -73,7 +60,7 @@ struct StandByView: View {
         }
     }
 
-    private func overlay(_ s: StandBySettings) -> some View {
+    private var overlay: some View {
         let state = model.session.state
         return VStack {
             HStack {
@@ -91,23 +78,15 @@ struct StandByView: View {
                 .accessibilityLabel("Close StandBy")
             }
             Spacer()
-            HStack(spacing: 18) {
-                if s.pages.count > 1 {
-                    HStack(spacing: 6) {
-                        ForEach(s.pages) { p in Circle().fill(.white.opacity(p.id == page ? 1 : 0.35)).frame(width: 7, height: 7) }
-                    }
-                    .accessibilityHidden(true)
+            if model.currentTrack != nil {
+                HStack(spacing: 6) {
+                    button("backward.fill", "Previous") { model.send("prev") }
+                    button(state.isPlaying ? "pause.fill" : "play.fill", state.isPlaying ? "Pause" : "Play") { model.send("toggle") }
+                    button("forward.fill", "Next") { model.send("next") }
                 }
-                if model.currentTrack != nil {
-                    HStack(spacing: 6) {
-                        button("backward.fill", "Previous") { model.send("prev") }
-                        button(state.isPlaying ? "pause.fill" : "play.fill", state.isPlaying ? "Pause" : "Play") { model.send("toggle") }
-                        button("forward.fill", "Next") { model.send("next") }
-                    }
-                }
+                .padding(.horizontal, 12).padding(.vertical, 2)
+                .background(.black.opacity(0.82), in: Capsule())
             }
-            .padding(.horizontal, 16).padding(.vertical, 2).frame(minHeight: 30)
-            .background(.black.opacity(0.82), in: Capsule())
         }
         .buttonStyle(.plain)
         .foregroundStyle(.white)
@@ -122,10 +101,123 @@ struct StandByView: View {
     }
 }
 
-extension StandByPage {
-    /// Side 1 may be empty; then the other fills the screen.
-    mutating func set(_ side: Int, _ part: StandByPart?) {
-        if side == 1 { right = part } else if let part { left = part } else if let other = right { left = other; right = nil }
+/// One side. Only the one you see does anything; the ones above and below keep still.
+private struct StandByStack: View {
+    let side: StandBySide, wide: Bool, tall: Bool
+    let song: Bool, lyrics: Bool
+    /// What's drawn here and on the other side (see StandBySettings.drawn).
+    let here: StandByPart?, other: StandByPart?
+    let dots: Bool
+    @Binding var scrubbing: Bool
+    @State private var standBy = StandBy.shared
+    /// The page in view, counted from the top.
+    @State private var at = 0
+    @State private var moved = false
+    /// On its way to a part picked in the menu or in Settings.
+    @State private var going = false
+    @State private var settle: Task<Void, Never>?
+    @State private var calm: Task<Void, Never>?
+
+    var body: some View {
+        let parts = standBy.settings[side], current = standBy.settings.at(side), inset = standBy.inset
+        GeometryReader { geo in
+            ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                LazyVStack(spacing: 0) {
+                    ForEach(parts) { part in
+                        let on = part == current
+                        StandByTile(part: on ? here ?? part : StandBySettings.drawn(part, beside: other, song: song, lyrics: lyrics),
+                                    wide: wide, still: !on, scrubbing: { scrubbing = $0 })
+                            .padding(.leading, wide || tall || side == .left ? inset + 5 : 12)
+                            .padding(.trailing, wide || tall || side == .right ? inset + 5 : 12)
+                            .padding(.vertical, 22)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .contentShape(Rectangle())
+                            .contextMenu { menu(part, parts) }
+                            .accessibilityHidden(!on)
+                    }
+                }
+                .onGeometryChange(for: Int.self) { p in
+                    Int((-p.frame(in: .scrollView).minY / max(geo.size.height, 1)).rounded())
+                } action: { at = $0; settled() }
+            }
+            .scrollTargetBehavior(.paging)
+            .scrollIndicators(.hidden)
+            .scrollDisabled(scrubbing || parts.count < 2)
+            .onAppear { go(proxy, current, slide: false) }
+            .onChange(of: geo.size) { _, _ in go(proxy, current, slide: false) }          // the iPad was turned
+            .onChange(of: current) { _, part in
+                if parts.firstIndex(where: { $0 == part }) != at { go(proxy, part, slide: true) }
+            }
+            .onChange(of: parts) { _, _ in go(proxy, current, slide: false) }
+            }
+        }
+        .overlay(alignment: side == .left && !tall ? .leading : .trailing) {
+            if parts.count > 1, dots || moved {
+                VStack(spacing: 6) {
+                    ForEach(parts) { Circle().fill(.white.opacity($0 == current ? 1 : 0.35)).frame(width: 6, height: 6) }
+                }
+                .padding(.horizontal, max(inset - 9, 6))
+                .transition(.opacity)
+                .accessibilityHidden(true)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(side == .left ? "Left side" : "Right side")
+    }
+
+    /// Only where a swipe came to rest counts, not the places on its way there.
+    private func settled() {
+        guard !going else { return }
+        settle?.cancel()
+        settle = Task {
+            try? await Task.sleep(for: .milliseconds(150))
+            let parts = standBy.settings[side]
+            guard !Task.isCancelled, !going, parts.indices.contains(at), parts[at] != standBy.settings.at(side) else { return }
+            standBy.settings.go(side, parts[at])
+            showDots()
+        }
+    }
+
+    private func go(_ proxy: ScrollViewProxy, _ part: StandByPart?, slide: Bool) {
+        guard let part else { return }
+        settle?.cancel()
+        going = true
+        settle = Task {
+            await Task.yield()                              // (a part just added has to be there first)
+            if slide { withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(part.id, anchor: .top) } } else { proxy.scrollTo(part.id, anchor: .top) }
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            if at != standBy.settings[side].firstIndex(of: part) { proxy.scrollTo(part.id, anchor: .top) }
+            await Task.yield()
+            going = false
+        }
+    }
+
+    private func showDots() {
+        calm?.cancel()
+        withAnimation(.easeOut(duration: 0.15)) { moved = true }
+        calm = Task {
+            try? await Task.sleep(for: .seconds(1.2))
+            if !Task.isCancelled { withAnimation(.easeOut(duration: 0.4)) { moved = false } }
+        }
+    }
+
+    /// Hold a side to change it, without going to Settings.
+    @ViewBuilder private func menu(_ part: StandByPart, _ parts: [StandByPart]) -> some View {
+        Picker("Show here", selection: Binding(get: { part }, set: { standBy.settings.show(side, $0) })) {
+            ForEach(StandByPart.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+        }
+        if wide {
+            Menu("Add Another Side", systemImage: "rectangle.split.2x1") {
+                ForEach(StandByPart.allCases.filter { $0 != part }) { p in
+                    Button(p.title, systemImage: p.symbol) { standBy.settings.show(side.other, p) }
+                }
+            }
+        }
+        if parts.count > 1 || !wide {
+            Button(parts.count > 1 ? "Remove \(part.title)" : "Remove This Side", systemImage: "minus.circle") { standBy.settings.remove(side, part) }
+        }
     }
 }
 
@@ -133,11 +225,15 @@ extension StandByPage {
 private struct NightRed: ViewModifier {
     let on: Bool
     func body(content: Content) -> some View {
-        content
-            .background(Color.black.ignoresSafeArea())          // black stays black under the red
-            .grayscale(on ? 1 : 0)
-            .overlay { if on { Color(red: 0.75, green: 0.06, blue: 0.03).blendMode(.multiply).allowsHitTesting(false).ignoresSafeArea() } }
-            .compositingGroup()
+        if on {
+            content
+                .background(Color.black.ignoresSafeArea())          // black stays black under the red
+                .grayscale(1)
+                .overlay { Color(red: 0.75, green: 0.06, blue: 0.03).blendMode(.multiply).allowsHitTesting(false).ignoresSafeArea() }
+                .compositingGroup()
+        } else {
+            content                                                 // by day, no second pass over the whole screen
+        }
     }
 }
 
@@ -160,72 +256,21 @@ private struct StandByGlow: View {
     }
 }
 
-/// One page, also drawn small in Settings (`live` false: nothing can be pressed there).
-struct StandByPageView: View {
-    @Environment(PhoneModel.self) private var model
-    let page: StandByPage
-    var live = true
-    var inset: CGFloat = 28
-    var change: (Int, StandByPart?) -> Void = { _, _ in }
-    var scrubbing: (Bool) -> Void = { _ in }
-
-    var body: some View {
-        let track = model.currentTrack, store = LyricsStore.shared
-        // While they're being looked up, it's worth waiting for them.
-        let lyrics = !(store.trackID == track?.id && [.none, .offline].contains(store.status))
-        let parts = page.shown(song: track != nil, lyrics: lyrics)
-        GeometryReader { geo in
-            HStack(spacing: 24) {
-                ForEach(Array(parts.enumerated()), id: \.element) { i, part in
-                    StandByTile(part: part, wide: parts.count == 1, live: live, scrubbing: scrubbing)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .contentShape(Rectangle())
-                        .modifier(Changing(on: live, part: i == 0 ? page.left : page.right, side: i,
-                                           alone: page.right == nil, change: change))
-                }
-            }
-            .padding(.horizontal, inset)
-            .padding(.vertical, 22)
-            .frame(width: geo.size.width, height: geo.size.height)
-        }
-    }
-}
-
-/// Hold a side to change it, without going to Settings.
-private struct Changing: ViewModifier {
-    let on: Bool, part: StandByPart?, side: Int, alone: Bool
-    let change: (Int, StandByPart?) -> Void
-    func body(content: Content) -> some View {
-        if on {
-            content.contextMenu {
-                Picker("Show here", selection: Binding(get: { part }, set: { change(side, $0) })) {
-                    ForEach(StandByPart.allCases) { Label($0.title, systemImage: $0.symbol).tag(Optional($0)) }
-                }
-                if alone {
-                    Menu("Add Another Side", systemImage: "rectangle.split.2x1") {
-                        ForEach(StandByPart.allCases.filter { $0 != part }) { p in
-                            Button(p.title, systemImage: p.symbol) { change(1, p) }
-                        }
-                    }
-                } else {
-                    Button("Remove This Side", systemImage: "rectangle") { change(side, nil) }
-                }
-            }
-        } else { content }
-    }
-}
-
+/// One thing on one side, also drawn small in Settings (`live` false: nothing can be pressed there).
 struct StandByTile: View {
     @Environment(PhoneModel.self) private var model
     let part: StandByPart
     /// It has the whole screen.
     var wide = false
     var live = true
+    /// Out of sight, above or below the one that shows.
+    var still = false
     /// The song's bar is being dragged (the pages keep still then).
     var scrubbing: (Bool) -> Void = { _ in }
     @State private var colors: [Color]?
 
     private var settings: StandBySettings { StandBy.shared.settings }
+    private var saving: Bool { StandBy.shared.saving }
 
     /// The clock's colors (two, for the big one).
     private var tint: [Color] {
@@ -246,32 +291,41 @@ struct StandByTile: View {
         let track = model.currentTrack, state = model.session.state
         GeometryReader { geo in
             let w = geo.size.width, h = geo.size.height
+            let k = max(1, min(w / (wide ? 760 : 380), h / 370))           // larger on the iPad
+            let moves = state.isPlaying && !still
             Group {
                 switch part {
                 case .clock: clock(w, h)
                 case .cover, .record:
-                    VStack(spacing: 10) {
-                        RecordView(id: track?.id, playing: state.isPlaying, vinyl: part == .record)
-                            .aspectRatio(1, contentMode: .fit)
-                            .shadow(color: .black.opacity(0.5), radius: 16, y: 8)
-                        VStack(spacing: 1) {
-                            Text(track?.title ?? "").font(.system(size: 19, weight: .bold))
-                            Text(track?.artist ?? "").font(.system(size: 15)).foregroundStyle(.white.opacity(0.65))
+                    VStack(spacing: 10 * k) {
+                        Group {
+                            if part == .record { RecordView(id: track?.id, playing: moves && !saving, vinyl: true) }
+                            else { ArtworkView(id: track?.id, radius: settings.cover == .square ? 0 : settings.cover == .circle ? 1000 : 14 * k) }
                         }
-                        .lineLimit(1)
+                        .aspectRatio(1, contentMode: .fit)
+                        if settings.names {
+                            VStack(spacing: 1) {
+                                Text(track?.title ?? "").font(.system(size: 19 * k, weight: .bold))
+                                Text(track?.artist ?? "").font(.system(size: 15 * k)).foregroundStyle(.white.opacity(0.65))
+                            }
+                            .lineLimit(1)
+                        }
                     }
                 case .lyrics:
-                    LyricsView(track: track, position: { model.session.livePosition }, playing: state.isPlaying,
-                               onSeek: { _ in }, fontSize: wide ? 36 : 27)
+                    LyricsView(track: track, position: { model.session.livePosition }, playing: moves,
+                               onSeek: { _ in }, fontSize: (wide ? 36 : 27) * k * settings.lyrics.factor, calm: true, rate: state.rate ?? 1)
                         .allowsHitTesting(false)            // a tap here is for the buttons, not a jump in the song
-                case .song: song(track, state)
-                case .next: next(state)
+                case .song: song(track, state, k)
+                case .next: next(state, k)
+                case .notices: StandByNotices(k: k, rows: max(2, Int((h - 40 * k) / (62 * k))))
                 case .visualizer:
-                    VStack(spacing: 14) {
-                        if live { VisualizerView(playing: state.isPlaying, bars: wide ? 40 : 20, colors: tint).frame(height: h * 0.6) }
-                        else { bars.frame(height: h * 0.6) }
+                    VStack(spacing: 14 * k) {
+                        if live {
+                            VisualizerView(playing: moves, bars: wide ? 40 : 20, colors: tint, fps: saving ? 4 : 20, listens: moves && !saving)
+                                .frame(height: h * 0.6)
+                        } else { bars.frame(height: h * 0.6) }
                         Text([track?.title, track?.artist].compactMap { $0 }.joined(separator: " · "))
-                            .font(.system(size: 17, weight: .semibold)).lineLimit(1)
+                            .font(.system(size: 17 * k, weight: .semibold)).lineLimit(1)
                     }
                 case .calendar: StandByCalendar(tint: tint[0], size: min(w / 7.4, h / 8))
                 case .battery: battery(min(w, h) * 0.72)
@@ -290,10 +344,10 @@ struct StandByTile: View {
             TimelineView(.everyMinute) { c in
                 VStack(spacing: 0) {
                     Text(Self.time(c.date).joined(separator: ":"))
-                        .font(.system(size: min(w * 0.46, h * 0.72), weight: .semibold, design: .rounded).monospacedDigit())
+                        .font(type(min(w * 0.46, h * 0.72), .semibold))
                         .lineLimit(1).minimumScaleFactor(0.4)
                         .foregroundStyle(LinearGradient(colors: tint, startPoint: .topLeading, endPoint: .bottomTrailing))
-                    date(c.date, wide ? 26 : 19)
+                    date(c.date, (wide ? 26 : 19) * max(1, h / 370))
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(c.date.formatted(date: .complete, time: .shortened))
@@ -312,20 +366,34 @@ struct StandByTile: View {
                 .accessibilityLabel(c.date.formatted(date: .omitted, time: .shortened))
             }
         case .analog:
-            TimelineView(.periodic(from: .now, by: 1)) { c in
-                StandByDial(date: c.date, tint: tint[0]).aspectRatio(1, contentMode: .fit)
-                    .accessibilityLabel(c.date.formatted(date: .omitted, time: .shortened))
+            // Without the second hand there's one thing to draw a minute, not sixty.
+            if settings.seconds, !saving, !still, live {
+                TimelineView(.periodic(from: .now, by: 1)) { c in dial(c.date, seconds: true) }
+            } else {
+                TimelineView(.everyMinute) { c in dial(c.date, seconds: false) }
             }
         }
     }
 
+    private func dial(_ d: Date, seconds: Bool) -> some View {
+        StandByDial(date: d, tint: tint[0], seconds: seconds, design: design).aspectRatio(1, contentMode: .fit)
+            .accessibilityLabel(d.formatted(date: .omitted, time: .shortened))
+    }
+
+    private var design: Font.Design {
+        switch settings.face { case .rounded, .thin: .rounded; case .plain: .default; case .serif: .serif; case .mono: .monospaced }
+    }
+    private func type(_ size: CGFloat, _ weight: Font.Weight) -> Font {
+        .system(size: size, weight: settings.face == .thin ? .thin : weight, design: design).monospacedDigit()
+    }
+
     private func big(_ text: String, _ size: CGFloat, _ color: Color) -> some View {
-        Text(text).font(.system(size: size, weight: .heavy, design: .rounded).monospacedDigit())
+        Text(text).font(type(size, .heavy))
             .lineLimit(1).minimumScaleFactor(0.5).foregroundStyle(color)
     }
 
     private func date(_ d: Date, _ size: CGFloat) -> some View {
-        Text(d.formatted(.dateTime.weekday(.wide).month(.wide).day())).font(.system(size: size, weight: .medium, design: .rounded))
+        Text(d.formatted(.dateTime.weekday(.wide).month(.wide).day())).font(.system(size: size, weight: .medium, design: design))
             .foregroundStyle(.white.opacity(0.65)).lineLimit(1).minimumScaleFactor(0.6)
     }
 
@@ -339,52 +407,53 @@ struct StandByTile: View {
 
     // MARK: Song
 
-    private func song(_ track: Track?, _ state: SessionState) -> some View {
-        VStack(alignment: .leading, spacing: 18) {
+    private func song(_ track: Track?, _ state: SessionState, _ k: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 18 * k) {
             HStack(spacing: 16) {
-                ArtworkView(id: track?.id, radius: 12).frame(width: 92, height: 92)
+                ArtworkView(id: track?.id, radius: 12).frame(width: 92 * k, height: 92 * k)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(track?.title ?? "").font(.system(size: 24, weight: .bold)).lineLimit(2).minimumScaleFactor(0.75)
-                    Text(track?.artist ?? "").font(.system(size: 17)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+                    Text(track?.title ?? "").font(.system(size: 24 * k, weight: .bold)).lineLimit(2).minimumScaleFactor(0.75)
+                    Text(track?.artist ?? "").font(.system(size: 17 * k)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }
             ScrubBar(duration: track?.duration ?? 0, position: { model.session.livePosition },
-                     onSeek: { model.send("seek", value: $0) }, playing: state.isPlaying, onDrag: scrubbing)
+                     onSeek: { model.send("seek", value: $0) }, showTimes: !saving, playing: state.isPlaying && !still,
+                     every: saving ? 10 : 1, onDrag: scrubbing)
             HStack {
                 Spacer()
-                control("backward.fill", "Previous", 30) { model.send("prev") }
+                control("backward.fill", "Previous", 30 * k) { model.send("prev") }
                 Spacer()
-                control(state.isPlaying ? "pause.fill" : "play.fill", state.isPlaying ? "Pause" : "Play", 44) { model.send("toggle") }
+                control(state.isPlaying ? "pause.fill" : "play.fill", state.isPlaying ? "Pause" : "Play", 44 * k) { model.send("toggle") }
                 Spacer()
-                control("forward.fill", "Next", 30) { model.send("next") }
+                control("forward.fill", "Next", 30 * k) { model.send("next") }
                 Spacer()
             }
         }
-        .frame(maxWidth: 480)
+        .frame(maxWidth: 480 * k)
         .allowsHitTesting(live)
     }
 
     private func control(_ symbol: String, _ label: String, _ size: CGFloat, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: size, weight: .semibold)).frame(width: 70, height: 64).contentShape(Rectangle())
+            Image(systemName: symbol).font(.system(size: size, weight: .semibold)).frame(width: size * 1.6 + 20, height: size + 20).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
     }
 
-    private func next(_ state: SessionState) -> some View {
+    private func next(_ state: SessionState, _ k: CGFloat) -> some View {
         let ids = Array(state.queue.enumerated().dropFirst(state.index + 1).prefix(4))
-        return VStack(alignment: .leading, spacing: 12) {
-            Text(ids.isEmpty ? "Nothing Next" : "Up Next").font(.system(size: 17, weight: .bold)).foregroundStyle(.white.opacity(0.65))
+        return VStack(alignment: .leading, spacing: 12 * k) {
+            Text(ids.isEmpty ? "Nothing Next" : "Up Next").font(.system(size: 17 * k, weight: .bold)).foregroundStyle(.white.opacity(0.65))
             ForEach(ids, id: \.offset) { index, id in
                 if let t = model.track(id) {
                     Button { model.send(Command(action: "jump", index: index)) } label: {
-                        HStack(spacing: 12) {
-                            ArtworkView(id: id, radius: 7).frame(width: 50, height: 50)
+                        HStack(spacing: 12 * k) {
+                            ArtworkView(id: id, radius: 7).frame(width: 50 * k, height: 50 * k)
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(t.title).font(.system(size: 18, weight: .semibold)).lineLimit(1)
-                                Text(t.artist).font(.system(size: 14)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+                                Text(t.title).font(.system(size: 18 * k, weight: .semibold)).lineLimit(1)
+                                Text(t.artist).font(.system(size: 14 * k)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
                             }
                             Spacer(minLength: 0)
                         }
@@ -394,7 +463,7 @@ struct StandByTile: View {
                 }
             }
         }
-        .frame(maxWidth: 480, alignment: .leading)
+        .frame(maxWidth: 480 * k, alignment: .leading)
         .allowsHitTesting(live)
     }
 
@@ -421,7 +490,7 @@ struct StandByTile: View {
                 .stroke(charging || (level ?? 1) > 0.2 ? Color.green : .red, style: StrokeStyle(lineWidth: size * 0.08, lineCap: .round))
                 .rotationEffect(.degrees(-90))
             VStack(spacing: 2) {
-                Image(systemName: charging ? "bolt.fill" : "iphone").font(.system(size: size * 0.13)).foregroundStyle(.green)
+                Image(systemName: charging ? "bolt.fill" : StandBy.pad ? "ipad" : "iphone").font(.system(size: size * 0.13)).foregroundStyle(.green)
                 Text(level.map { "\(Int(($0 * 100).rounded()))%" } ?? "–")
                     .font(.system(size: size * 0.25, weight: .semibold, design: .rounded).monospacedDigit())
             }
@@ -435,9 +504,11 @@ struct StandByTile: View {
 /// A clock with hands.
 private struct StandByDial: View {
     let date: Date, tint: Color
+    var seconds = true
+    var design = Font.Design.rounded
     var body: some View {
         let c = Calendar.current.dateComponents([.hour, .minute, .second], from: date)
-        let s = Double(c.second ?? 0), m = Double(c.minute ?? 0) + s / 60, h = Double((c.hour ?? 0) % 12) + m / 60
+        let s = seconds ? Double(c.second ?? 0) : 0, m = Double(c.minute ?? 0) + s / 60, h = Double((c.hour ?? 0) % 12) + m / 60
         Canvas { g, size in
             let r = min(size.width, size.height) / 2, mid = CGPoint(x: size.width / 2, y: size.height / 2)
             func at(_ turn: Double, _ far: Double) -> CGPoint {
@@ -452,11 +523,11 @@ private struct StandByDial: View {
                 line(Double(i) / 60, hour ? 0.86 : 0.93, 0.97, hour ? 0.028 : 0.012, .white.opacity(hour ? 0.9 : 0.35))
             }
             for n in 1...12 {
-                g.draw(Text("\(n)").font(.system(size: r * 0.17, weight: .semibold, design: .rounded)).foregroundStyle(.white), at: at(Double(n) / 12, 0.7))
+                g.draw(Text("\(n)").font(.system(size: r * 0.17, weight: .semibold, design: design)).foregroundStyle(.white), at: at(Double(n) / 12, 0.7))
             }
             line(h / 12, 0, 0.48, 0.065, .white)
             line(m / 60, 0, 0.8, 0.045, .white)
-            line(s / 60, -0.14, 0.86, 0.016, tint)
+            if seconds { line(s / 60, -0.14, 0.86, 0.016, tint) }
             g.fill(Path(ellipseIn: CGRect(x: mid.x - r * 0.045, y: mid.y - r * 0.045, width: r * 0.09, height: r * 0.09)), with: .color(tint))
         }
     }
@@ -497,6 +568,55 @@ private struct StandByCalendar: View {
     }
 }
 
+/// What Musiplex has to tell you. Apps can't read other apps' notifications; iOS shows those over StandBy by itself.
+private struct StandByNotices: View {
+    @Environment(PhoneModel.self) private var model
+    let k: CGFloat, rows: Int
+    private struct Note: Identifiable { let id: String, symbol: String, color: Color, title: String, line: String }
+
+    private var notes: [Note] {
+        var out: [Note] = []
+        if let ends = AppExpiry.mine, ends.timeIntervalSinceNow < 2 * 86400 {
+            out.append(Note(id: "ends", symbol: "exclamationmark.triangle.fill", color: .orange, title: "Refresh Musiplex soon", line: "Works until \(AppExpiry.line(ends))"))
+        }
+        if !model.isLinked {
+            out.append(Note(id: "link", symbol: "wifi.slash", color: .gray, title: "Not connected", line: "Playing what's on this \(StandBy.device)"))
+        }
+        let busy = model.downloads.progress.count, waiting = model.floaters.pending + model.floating.count
+        if busy > 0 {
+            out.append(Note(id: "down", symbol: "arrow.down.circle.fill", color: .blue, title: "Downloading \(busy) song\(busy == 1 ? "" : "s")", line: "To this \(StandBy.device)"))
+        }
+        if waiting > 0 {
+            out.append(Note(id: "float", symbol: "tray.and.arrow.down.fill", color: .purple, title: "\(waiting) song\(waiting == 1 ? "" : "s") in Floaters", line: "Waiting for a playlist"))
+        }
+        for v in model.history.prefix(max(0, rows - out.count)) {
+            out.append(Note(id: "v\(v.number)", symbol: "music.note.list", color: .green, title: v.summary,
+                            line: "\(v.source) · \(v.date.formatted(.relative(presentation: .named)))"))
+        }
+        return Array(out.prefix(rows))
+    }
+
+    var body: some View {
+        let notes = notes
+        VStack(alignment: .leading, spacing: 12 * k) {
+            Text(notes.isEmpty ? "No Notifications" : "From Musiplex").font(.system(size: 17 * k, weight: .bold)).foregroundStyle(.white.opacity(0.65))
+            ForEach(notes) { n in
+                HStack(spacing: 12 * k) {
+                    Image(systemName: n.symbol).font(.system(size: 18 * k, weight: .semibold)).foregroundStyle(n.color)
+                        .frame(width: 42 * k, height: 42 * k).background(n.color.opacity(0.18), in: RoundedRectangle(cornerRadius: 10 * k, style: .continuous))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(n.title).font(.system(size: 17 * k, weight: .semibold)).lineLimit(1)
+                        Text(n.line).font(.system(size: 14 * k)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .frame(maxWidth: 480 * k, alignment: .leading)
+    }
+}
+
 // MARK: - Settings
 
 /// StandBy in Settings: on or off, and the way to everything else.
@@ -507,13 +627,16 @@ struct StandBySection: View {
     var body: some View {
         Section {
             Toggle("StandBy", isOn: $standBy.settings.on)
+            Button { standBy.show() } label: { Label("Show It Now", systemImage: "play.rectangle") }
             Button { editing = true } label: { Label("Customize StandBy", systemImage: StandBy.symbol) }
                 .sheet(isPresented: $editing) { StandBySheet() }
             ScreenOnGuide()
         } header: {
             Text("StandBy")
         } footer: {
-            Text("With Musiplex open, charge your iPhone on its side and it turns into a clock, the album cover, lyrics and more. Not charging? Open the player and tap the StandBy button next to the lyrics button. When the iPhone is locked, Apple's own StandBy shows instead.")
+            Text(StandBy.pad
+                 ? "A clock, the album cover, lyrics and more, across the whole screen. Tap the StandBy button at the top of Musiplex or in the player. It also opens by itself when your iPad is charging and nobody has touched it for a minute."
+                 : "With Musiplex open, charge your iPhone on its side and it turns into a clock, the album cover, lyrics and more. Not charging? Tap the StandBy button in the player or in the menu. When the iPhone is locked, Apple's own StandBy shows instead.")
         }
     }
 }
@@ -521,30 +644,27 @@ struct StandBySection: View {
 /// How to keep the screen from turning off. StandBy does it by itself; Low Power Mode and Auto-Lock are iOS's own
 /// settings, which no app can change, so here's where they are.
 struct ScreenOnGuide: View {
-    @State private var saving = ProcessInfo.processInfo.isLowPowerModeEnabled
+    @State private var standBy = StandBy.shared
     @State private var open = false
 
     var body: some View {
         DisclosureGroup(isExpanded: $open) {
             VStack(alignment: .leading, spacing: 12) {
-                Text("StandBy keeps the screen on by itself, charging or not, without you touching it. If your screen still turns off, check these two in the iPhone's Settings app:")
-                step(1, "Turn off Low Power Mode", "Settings › Battery (then Power Mode, if it's there) › Low Power Mode off. While it's on, the iPhone locks after 30 seconds and Auto‑Lock can't be changed.")
-                step(2, "Set Auto‑Lock to Never", "Settings › Display & Brightness › Auto‑Lock › Never. This counts for every app, so lock the iPhone with the side button when you're done.")
-                Text("Without a charger, a screen that stays on uses the battery much faster.").foregroundStyle(.secondary)
+                Text("StandBy keeps the screen on by itself, charging or not, without you touching it. If your screen still turns off, check these two in the \(StandBy.device)'s Settings app:")
+                step(1, "Turn off Low Power Mode", "Settings › Battery (then Power Mode, if it's there) › Low Power Mode off. While it's on, the \(StandBy.device) locks after 30 seconds and Auto‑Lock can't be changed.")
+                step(2, "Set Auto‑Lock to Never", "Settings › Display & Brightness › Auto‑Lock › Never. This counts for every app, so lock the \(StandBy.device) with the \(StandBy.pad ? "top" : "side") button when you're done.")
+                Text("Without a charger, a screen that stays on uses the battery faster. Save Battery, in Customize StandBy, keeps that as low as it goes.").foregroundStyle(.secondary)
             }
             .font(.subheadline)
             .padding(.vertical, 6)
         } label: {
             VStack(alignment: .leading, spacing: 3) {
                 Label("Keep the Screen On", systemImage: "sun.max")
-                if saving {
+                if standBy.lowPower {
                     Label("Low Power Mode is on, so the screen may turn off", systemImage: "exclamationmark.triangle.fill")
                         .font(.footnote).foregroundStyle(.orange)
                 }
             }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: DispatchQueue.main)) { _ in
-            saving = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
     }
 
@@ -569,98 +689,138 @@ struct StandBySheet: View {
         NavigationStack {
             Form {
                 Section {
-                    Toggle("StandBy", isOn: $standBy.settings.on)
+                    StandByPreview(left: s.at(.left), right: s.at(.right)).listRowInsets(EdgeInsets())
                     Button { standBy.show() } label: { Label("Show It Now", systemImage: "play.rectangle") }
                 } footer: {
-                    Text("Swipe left or right for your other pages. Tap for the buttons. Hold one side to change what it shows. Nothing playing, or a song without lyrics? That side shows a clock or something else until there is.")
+                    Text("Swipe up or down on a side for the next thing in it. Tap for the buttons. Hold a side to change it. Nothing playing, or a song without lyrics? That side shows a clock or something else until there is.")
                 }
-                Section { ScreenOnGuide() }
-                ForEach(Array(s.pages.enumerated()), id: \.element.id) { i, page in
-                    Section {
-                        StandByPreview(page: page).listRowInsets(EdgeInsets())
-                        Picker("Left", selection: Binding(get: { page.left }, set: { set(page.id, 0, $0) })) { choices }
-                        Picker("Right", selection: Binding(get: { page.right }, set: { set(page.id, 1, $0) })) {
-                            Text("Nothing (left fills the screen)").tag(StandByPart?.none)
-                            ForEach(StandByPart.allCases) { Label($0.title, systemImage: $0.symbol).tag(Optional($0)) }
-                        }
-                    } header: {
-                        HStack {
-                            Text("Page \(i + 1)")
-                            Spacer()
-                            if s.pages.count > 1 {
-                                Menu {
-                                    if i > 0 { Button("Move Up", systemImage: "arrow.up") { move(i, i - 1) } }
-                                    if i < s.pages.count - 1 { Button("Move Down", systemImage: "arrow.down") { move(i, i + 1) } }
-                                    Button("Delete Page", systemImage: "trash", role: .destructive) { delete(page.id) }
-                                } label: {
-                                    Image(systemName: "ellipsis.circle").font(.body).frame(width: 44, height: 30).contentShape(Rectangle())
-                                }
-                                .accessibilityLabel("Page \(i + 1) options")
-                            }
-                        }
-                    }
-                }
-                if s.pages.count < StandBySettings.maxPages {
-                    Button { withAnimation { standBy.settings.pages.append(StandByPage(left: .calendar, right: .clock)) } } label: {
-                        Label("Add Page", systemImage: "plus")
-                    }
+                stack(.left)
+                stack(.right)
+                Section {
+                    Button { withAnimation { standBy.settings.swapSides() } } label: { Label("Swap Sides", systemImage: "arrow.left.arrow.right") }
+                    Button { withAnimation { back() } } label: { Label("Back to the Standard Sides", systemImage: "arrow.uturn.backward") }
+                        .disabled(s.left == StandBySettings.startLeft && s.right == StandBySettings.startRight)
                 }
                 Section("Clock") {
                     Picker("Style", selection: $standBy.settings.clock) {
                         ForEach(StandBySettings.Clock.allCases) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.segmented)
+                    Picker("Type", selection: $standBy.settings.face) {
+                        ForEach(StandBySettings.Face.allCases) { Text($0.title).tag($0) }
+                    }
                     Picker("Color", selection: $standBy.settings.tint) {
                         ForEach(StandBySettings.Tint.allCases) { Text($0.title).tag($0) }
                     }
+                    if s.clock == .analog { Toggle("Second hand", isOn: $standBy.settings.seconds) }
+                }
+                Section("Cover & Lyrics") {
+                    Picker("Cover", selection: $standBy.settings.cover) {
+                        ForEach(StandBySettings.Cover.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    Toggle("Song's name under the cover", isOn: $standBy.settings.names)
+                    Picker("Lyrics size", selection: $standBy.settings.lyrics) {
+                        ForEach(StandBySettings.Size.allCases) { Text($0.title).tag($0) }
+                    }
                 }
                 Section {
-                    Toggle("Glow from the album cover", isOn: $standBy.settings.glow)
+                    Picker("Save battery", selection: $standBy.settings.saver) {
+                        ForEach(StandBySettings.Saver.allCases) { Text($0.title).tag($0) }
+                    }
+                } header: {
+                    Text("Battery")
+                } footer: {
+                    Text("Dims the screen after 20 seconds without a touch, and stops what moves by itself: the record, the second hand, the glow. It's always on in Low Power Mode. Musiplex also talks to your server less while StandBy shows.")
+                }
+                Section {
                     Picker("Red and dim", selection: $standBy.settings.night) {
                         ForEach(StandBySettings.Night.allCases) { Text($0.title).tag($0) }
                     }
+                    Toggle("Glow from the album cover", isOn: $standBy.settings.glow)
                 } header: {
                     Text("Background & Night")
                 } footer: {
-                    Text("Red light is easier on your eyes in a dark room. The screen stays on while StandBy shows.")
+                    Text(StandBy.pad ? "Red light is easier on your eyes in a dark room."
+                         : "Red light is easier on your eyes in a dark room. Without the glow the background is pure black, and there the iPhone's screen turns its pixels off.")
                 }
                 Section {
-                    Button("Back to the Standard Pages") { withAnimation { standBy.settings.pages = StandBySettings.start } }
-                        .disabled(s.pages.map { [$0.left, $0.right] } == StandBySettings.start.map { [$0.left, $0.right] })
+                    Toggle(StandBy.pad ? "Open by itself while charging" : "Open when charging on its side", isOn: $standBy.settings.opens)
                 }
+                Section { ScreenOnGuide() }
             }
             .navigationTitle("StandBy")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Done") { dismiss() } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { EditButton() }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
         }
         .looked()
     }
 
-    private var choices: some View {
-        ForEach(StandByPart.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+    /// What's on a side, in its order.
+    private func stack(_ side: StandBySide) -> some View {
+        let parts = standBy.settings[side], here = standBy.settings.at(side)
+        return Section {
+            ForEach(parts) { part in
+                Button { standBy.settings.go(side, part) } label: {
+                    HStack {
+                        Label(part.title, systemImage: part.symbol)
+                        Spacer()
+                        if part == here { Image(systemName: "checkmark").font(.footnote.bold()).foregroundStyle(Theme.accent) }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(part == here ? .isSelected : [])
+            }
+            .onMove { from, to in standBy.settings[side].move(fromOffsets: from, toOffset: to) }
+            .onDelete { gone in for p in gone.map({ parts[$0] }) { withAnimation { standBy.settings.remove(side, p) } } }
+            let more = StandByPart.allCases.filter { !parts.contains($0) }
+            if !more.isEmpty {
+                Menu {
+                    ForEach(more) { p in Button(p.title, systemImage: p.symbol) { withAnimation { standBy.settings[side].append(p) } } }
+                } label: { Label("Add", systemImage: "plus") }
+            }
+        } header: {
+            Text(side == .left ? "Left Side" : "Right Side")
+        } footer: {
+            if side == .right {
+                Text("Top to bottom, the way you swipe. Edit moves and removes them. A side with nothing in it leaves the whole screen to the other.")
+            }
+        }
     }
 
-    private func set(_ id: UUID, _ side: Int, _ part: StandByPart?) {
-        guard let i = standBy.settings.pages.firstIndex(where: { $0.id == id }) else { return }
-        withAnimation { standBy.settings.pages[i].set(side, part) }
+    private func back() {
+        standBy.settings.left = StandBySettings.startLeft
+        standBy.settings.right = StandBySettings.startRight
+        standBy.settings.atLeft = nil
+        standBy.settings.atRight = nil
     }
-    private func move(_ from: Int, _ to: Int) { withAnimation { standBy.settings.pages.swapAt(from, to) } }
-    private func delete(_ id: UUID) { withAnimation { standBy.settings.pages.removeAll { $0.id == id } } }
 }
 
-/// The real page, drawn small.
+/// The real thing, drawn small.
 private struct StandByPreview: View {
-    let page: StandByPage
-    private let full = CGSize(width: 760, height: 372)
+    @Environment(PhoneModel.self) private var model
+    let left: StandByPart?, right: StandByPart?
+    private let full = CGSize(width: 820, height: 380)
     var body: some View {
+        let store = LyricsStore.shared, track = model.currentTrack
+        let lyrics = !(store.trackID == track?.id && [.none, .offline].contains(store.status))
+        let drawn = StandBySettings.drawn(left: left, right: right, song: track != nil, lyrics: lyrics)
         GeometryReader { geo in
-            let k = geo.size.width / full.width
-            StandByPageView(page: page, live: false)
-                .foregroundStyle(.white)
-                .environment(\.colorScheme, .dark)
-                .frame(width: full.width, height: full.height)
-                .background(.black)
-                .scaleEffect(k, anchor: .topLeading)
+            HStack(spacing: 24) {
+                let wide = drawn.left == nil || drawn.right == nil
+                if let l = drawn.left { StandByTile(part: l, wide: wide, live: false) }
+                if let r = drawn.right { StandByTile(part: r, wide: wide, live: false) }
+            }
+            .padding(24)
+            .foregroundStyle(.white)
+            .environment(\.colorScheme, .dark)
+            .frame(width: full.width, height: full.height)
+            .background(.black)
+            .scaleEffect(geo.size.width / full.width, anchor: .topLeading)
         }
         .aspectRatio(full.width / full.height, contentMode: .fit)
         .clipped()

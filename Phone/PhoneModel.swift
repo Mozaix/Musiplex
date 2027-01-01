@@ -103,6 +103,22 @@ final class PhoneModel {
     @ObservationIgnored private var active = true
     @ObservationIgnored private var probing = false
     @ObservationIgnored private var retrying = false
+    /// StandBy is on screen (4.5): the server is asked and heard less, and Bluetooth rests, so the battery lasts.
+    @ObservationIgnored var quiet = false {
+        didSet {
+            guard quiet != oldValue else { return }
+            tellQuiet()
+            updateRadios()
+            misses = 0
+            if !quiet { if isLinked { checkLink() } else if active { reconnect() } }
+        }
+    }
+    /// Tries in a row that found no server.
+    @ObservationIgnored private var misses = 0
+
+    /// The server says where the song is every 3 seconds, and each time wakes the radio. Every 30 is plenty here: the
+    /// clock runs on by itself, and a new song, a pause or a jump is told at once anyway. Older servers don't know this.
+    private func tellQuiet() { if isLinked { transmit(Message(type: "quiet", seq: quiet ? 1 : 0)) } }
     @ObservationIgnored private let artDir: URL
     @ObservationIgnored private var artWaiters: [String: [CheckedContinuation<Data?, Never>]] = [:]
     @ObservationIgnored private var nearbyQueue: [Track] = []
@@ -488,7 +504,12 @@ final class PhoneModel {
         guard !retrying else { return }
         retrying = true
         Task {
-            try? await Task.sleep(for: .seconds(link == .nearby ? 15 : 6))
+            // In StandBy each try waits longer than the last, up to a minute. (When the network changes, and when the
+            // music stops for want of it, it's tried at once.)
+            let wait: Double = link == .nearby ? 15 : 6
+            misses += 1
+            let calm = quiet && !(playsHere && !session.core.isSounding)
+            try? await Task.sleep(for: .seconds(calm ? min(wait * pow(2, Double(min(misses, 5) - 1)), 60) : wait))
             retrying = false
             // (Locked, too, while it plays: before, a locked iPhone that lost Wi‑Fi never came back.)
             if active || playsHere, link == .offline || link == .nearby || link == .searching { reconnect() }
@@ -691,7 +712,7 @@ final class PhoneModel {
     /// yet, or keeping a standby link. On Wi‑Fi without standby it's off, so it
     /// can't interfere with streaming.
     private func updateRadios() {
-        nearby.setBrowsing(!isOnline && (link != .wifi || bluetoothBackup))
+        nearby.setBrowsing(!isOnline && (link != .wifi || bluetoothBackup && !quiet))
     }
 
     func submit(pin: String) {
@@ -766,6 +787,8 @@ final class PhoneModel {
             devices = m.devices ?? []
             if !isOnline { lastMacName = macName; UserDefaults.standard.set(macName, forKey: "lastMacName") }
             link = viaNearby ? .nearby : .wifi
+            misses = 0
+            if quiet { tellQuiet() }
             if macFallback { watchForOnline() }
             refreshDevices()
             ArtCache.shared.resetMisses()
@@ -972,7 +995,7 @@ final class PhoneModel {
 
     /// A connection can die without a word. When the server has been quiet, ask whether it's there.
     private func checkLink(now: Bool = false) {
-        guard link == .wifi, let socket, !checkingLink, now || Date().timeIntervalSince(heardAt) > 10 else { return }
+        guard link == .wifi, let socket, !checkingLink, now || Date().timeIntervalSince(heardAt) > (quiet && session.core.isSounding ? 45 : 10) else { return }
         checkingLink = true
         Task {
             let fine = await Self.answers(socket)

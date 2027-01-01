@@ -97,25 +97,38 @@ struct VisualizerView: View {
     var playing: Bool
     var bars = 24
     var colors: [Color] = [Theme.accent, Theme.accent2]
+    var fps = 30.0
+    /// Listen to the song for it. Without, the bars only sway, which is much less work.
+    var listens = true
+    @State private var counted = false
+    /// How many of these listen now (the player's, StandBy's).
+    @MainActor private static var listening = 0 { didSet { SoundTuning.shared.settings.analyse = listening > 0 } }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: !playing)) { ctx in
-            let bands = SoundTuning.shared.bands()
+        TimelineView(.animation(minimumInterval: 1 / fps, paused: !playing)) { ctx in
+            let bands = listens ? SoundTuning.shared.bands() : []
             let t = ctx.date.timeIntervalSinceReferenceDate
-            GeometryReader { geo in
-                HStack(alignment: .center, spacing: 3) {
-                    ForEach(0..<bars, id: \.self) { i in
-                        Capsule()
-                            .fill(LinearGradient(colors: colors, startPoint: .bottom, endPoint: .top))
-                            .frame(height: max(4, geo.size.height * level(i, bands, t)))
-                    }
+            // Drawn as one picture (4.5), not as a view per bar.
+            Canvas { g, size in
+                let w = max(1, (size.width - 3 * CGFloat(bars - 1)) / CGFloat(bars))
+                for i in 0..<bars {
+                    let h = max(4, size.height * level(i, bands, t))
+                    let r = CGRect(x: CGFloat(i) * (w + 3), y: (size.height - h) / 2, width: w, height: h)
+                    g.fill(Path(roundedRect: r, cornerRadius: w / 2),
+                           with: .linearGradient(Gradient(colors: colors), startPoint: CGPoint(x: 0, y: r.maxY), endPoint: CGPoint(x: 0, y: r.minY)))
                 }
-                .frame(maxHeight: .infinity)
             }
         }
-        .onAppear { SoundTuning.shared.settings.analyse = true }
-        .onDisappear { SoundTuning.shared.settings.analyse = false }
+        .onAppear { count(listens) }
+        .onChange(of: listens) { _, on in count(on) }
+        .onDisappear { count(false) }
         .accessibilityHidden(true)
+    }
+
+    private func count(_ on: Bool) {
+        guard on != counted else { return }
+        counted = on
+        Self.listening += on ? 1 : -1
     }
 
     private func level(_ i: Int, _ bands: [Double], _ t: Double) -> Double {

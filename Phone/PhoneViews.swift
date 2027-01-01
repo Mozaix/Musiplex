@@ -501,6 +501,12 @@ struct PhoneRoot: View {
             } else {
                 Text("Musiplex").font(.largeTitle.bold())
                 Spacer()
+                if StandBy.shared.settings.on {
+                    Button { StandBy.shared.show() } label: {
+                        Image(systemName: StandBy.symbol).font(.title3).foregroundStyle(Theme.accent)
+                    }
+                    .accessibilityLabel("StandBy")
+                }
                 Button { showBrowser = true } label: {
                     Image(systemName: "globe").font(.title3).foregroundStyle(Theme.dim)
                 }
@@ -1605,6 +1611,7 @@ struct NowPlayingView: View {
                 .matchedGeometryEffect(id: "art", in: space)
                 .aspectRatio(1, contentMode: .fit)
         } bar: {
+            if StandBy.shared.settings.on { StageButton(symbol: StandBy.symbol, label: "StandBy") { StandBy.shared.show() } }
             StageButton(symbol: "list.bullet", label: "Up next") { showQueue = true }
         } buttons: {
             songButtons
@@ -1894,6 +1901,7 @@ struct LinkSheet: View {
                         }
                     }
                 }
+                if !onlineOnly, !focusServer, StandBy.available { StandBySection() }
                 onlineSection
                 serverSection
                 if !onlineOnly {
@@ -1928,7 +1936,6 @@ struct LinkSheet: View {
                 } footer: {
                     Text("Choose what Home shows and in which order.")
                 }
-                if StandBy.available { StandBySection() }
                 if let ends = AppExpiry.mine {
                     Section {
                         LabeledContent("Works until", value: AppExpiry.line(ends))

@@ -101,10 +101,12 @@ enum Walkthrough {
                                      "The pill at the top shows how you're connected. Tap it to pair or change Mac."]),
             WalkthroughPage(symbol: "musiplex", title: "New in 4.5", isNew: true,
                             text: phone ? "StandBy: charge your iPhone on its side, and Musiplex becomes a clock, a cover and your lyrics."
-                                        : "The music stays on when you're on the move.",
-                            points: (phone ? ["Not charging? The StandBy button in the player, next to lyrics, opens it too.",
-                                              "Settings › StandBy picks what each page shows, the clock's style, and red light at night. Hold a side to change it right there."] : []) +
-                                    ["Out of Wi‑Fi's reach, the song goes on, and Musiplex finds your server again by itself.",
+                                        : "StandBy: a clock, the cover and your lyrics across the whole screen.",
+                            points: [phone ? "Not charging? The StandBy button in the player, next to lyrics, and in the menu opens it too."
+                                           : "Tap the StandBy button at the top, or in the player. It also opens by itself when your iPad charges and nobody touches it for a minute.",
+                                     "Two sides, each with its own stack: swipe up or down on one for the clock, the calendar, notifications and more. Settings › StandBy picks what's in them.",
+                                     "It goes easy on the battery: a black background, a dimmer screen when it isn't touched, and less talking to your server.",
+                                     "Out of Wi‑Fi's reach, the song goes on, and Musiplex finds your server again by itself.",
                                      "After a call the music comes back, in the car and on headphones too.",
                                      "Settings › Security shows who tried to get in to your online server, and turns on two-step sign-in.",
                                      "Fixed: Musiplex could close by itself when the connection came and went."]),

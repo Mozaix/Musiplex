@@ -84,11 +84,32 @@ struct LookStyle {
     ]
 }
 
+/// The accent: the look's own, or one you like better in every look (4.5).
+enum AccentID: String, CaseIterable, Identifiable {
+    case look, red, orange, yellow, green, mint, blue, purple, pink
+    var id: String { rawValue }
+    var name: String { self == .look ? "The look's own" : rawValue.capitalized }
+
+    /// The color, the one it fades into, and words on it. Light ones for the dark looks, strong ones for Daylight's day.
+    private static let all: [AccentID: (Color, Color)] = [
+        .red: pair(0xFF7B72, 0xFF9E80, 0xC9251B, 0xE0532B), .orange: pair(0xFFA657, 0xFFC46B, 0xB65000, 0xD97706),
+        .yellow: pair(0xFFD84D, 0xFFB84D, 0x8A6100, 0xB45309), .green: pair(0x7EE08A, 0xB6E36A, 0x1B7A34, 0x4D7C0F),
+        .mint: pair(0x6FE3CF, 0x8FD3FF, 0x0F766E, 0x0369A1), .blue: pair(0x7FB8FF, 0xA5A3FF, 0x1D4FD7, 0x5B3DF0),
+        .purple: pair(0xC4A3FF, 0xF0A6FF, 0x6D28D9, 0xA21CAF), .pink: pair(0xFF9AC6, 0xFFB09A, 0xBE185D, 0xDB4B2F),
+    ]
+    private static func pair(_ a: Int, _ b: Int, _ dayA: Int, _ dayB: Int) -> (Color, Color) {
+        (.dayNight(day: dayA, 1, night: a, 1), .dayNight(day: dayB, 1, night: b, 1))
+    }
+    var colors: (Color, Color)? { Self.all[self] }
+    static let ink = Color.dayNight(day: 0xFFFFFF, 1, night: 0x14100C, 1)
+}
+
 /// The look and logo in use. Views that read it (through Theme) redraw by themselves when it changes.
 @Observable final class Looks: @unchecked Sendable {
     static let shared = Looks()
     private(set) var look: LookID
     private(set) var logo: LogoID
+    private(set) var accent: AccentID
     /// Nobody has picked a look on this device yet: the picker opens by itself.
     private(set) var isDue: Bool
 
@@ -96,10 +117,13 @@ struct LookStyle {
         let d = UserDefaults.standard
         look = LookID(rawValue: d.string(forKey: "look") ?? "") ?? .glass
         logo = LogoID(rawValue: d.string(forKey: "logo") ?? "") ?? .record
+        accent = AccentID(rawValue: d.string(forKey: "accent") ?? "") ?? .look
         isDue = d.string(forKey: "look") == nil
     }
 
     func pick(_ new: LookID) { look = new; UserDefaults.standard.set(new.rawValue, forKey: "look") }
+
+    func pick(_ new: AccentID) { accent = new; UserDefaults.standard.set(new.rawValue, forKey: "accent") }
 
     @MainActor func pick(_ new: LogoID) {
         logo = new; UserDefaults.standard.set(new.rawValue, forKey: "logo")
@@ -134,10 +158,10 @@ enum Theme {
     static var raised: Color { style.raised }
     static var text: Color { style.text }
     static var dim: Color { style.dim }
-    static var accent: Color { style.accent }
-    static var accent2: Color { style.accent2 }
+    static var accent: Color { Looks.shared.accent.colors?.0 ?? style.accent }
+    static var accent2: Color { Looks.shared.accent.colors?.1 ?? style.accent2 }
     /// Words and symbols on the accent color.
-    static var ink: Color { style.ink }
+    static var ink: Color { Looks.shared.accent == .look ? style.ink : AccentID.ink }
     /// The play button: white in the looks where the covers bring the color.
     static var play: Color { look == .glass || look == .quiet ? .white : accent }
     static var playInk: Color { look == .glass || look == .quiet ? Color(hex: 0x112233) : ink }
