@@ -1673,7 +1673,7 @@ struct NowPlayingView: View {
     private var speakers: some View {
         let state = model.session.state, track = model.currentTrack, linked = model.isLinked
         let audible = linked ? state.activeDevice : model.deviceID
-        // Which device is audible. Every other one mirrors silently.
+        // Which device is audible. Every other one only shows the song.
         return VStack(spacing: 10) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -1833,8 +1833,8 @@ struct NowPlayingView: View {
         if model.link == .nearby, let track, !model.isDownloaded(track.id) {
             return "Over Bluetooth only downloaded songs play on this \(model.deviceWord)"
         }
-        if audible == model.deviceID { return "Sound is on this \(model.deviceWord) · other devices mirror, muted" }
-        return "Sound is on \(model.deviceName(audible)) · this \(model.deviceWord) is mirroring, muted"
+        if audible == model.deviceID { return "Sound is on this \(model.deviceWord) · your other devices show it" }
+        return "Sound is on \(model.deviceName(audible)) · this \(model.deviceWord) shows it"
     }
 
     private func control(_ name: String, size: CGFloat, active: Bool = false, action: @escaping () -> Void) -> some View {

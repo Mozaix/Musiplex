@@ -332,13 +332,15 @@ final class AppModel {
     /// The notch and the Mac's own Now Playing, when the song or its place changed.
     private func showPlaying() {
         let track = shownTrack, playing = shownState.isPlaying, position = shownPosition
+        // Shown here, but played by your phone: a Mac that says it's playing gets the AirPods, and the phone stops.
+        let elsewhere = onlineHere && !online.live.isAudibleHere
         let expected = shown.position + (shown.playing ? Date().timeIntervalSince(shown.at) : 0)
-        guard !onlineHere || track?.id != shown.id || playing != shown.playing || abs(position - expected) > 2 else { return }
-        shown = (track?.id, playing, position, Date())
+        guard !onlineHere || track?.id != shown.id || elsewhere != shown.elsewhere || playing != shown.playing || abs(position - expected) > 2 else { return }
+        shown = (track?.id, playing, position, Date(), elsewhere)
         notch?.refresh()
-        nowPlaying?.update(track: track, position: position, playing: playing)
+        nowPlaying?.update(track: elsewhere ? nil : track, position: position, playing: playing)
     }
-    @ObservationIgnored private var shown: (id: String?, playing: Bool, position: Double, at: Date) = (nil, false, 0, .distantPast)
+    @ObservationIgnored private var shown: (id: String?, playing: Bool, position: Double, at: Date, elsewhere: Bool) = (nil, false, 0, .distantPast, false)
 
     /// Your own copy of a song, by title and artist (looked up often, so it's kept until the library changes).
     private func ownCopy(_ title: String, _ artist: String) -> String? {

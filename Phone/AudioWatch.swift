@@ -21,6 +21,8 @@ final class AudioWatch {
     var restart: () -> Void = {}
 
     private var on = false                              // the sound is ours
+    private var along = false                           // on mute, next to other apps (the music is on another device)
+    private var playedOn = ""                           // where the music last played
     private var resumeAfter = false
     private var output = ""                             // where the music played when the call came
     private var endedAt = Date.distantPast
@@ -33,8 +35,11 @@ final class AudioWatch {
         center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] n in
             let type = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
             let options = AVAudioSession.InterruptionOptions(rawValue: n.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+            let reason = (n.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt).flatMap(AVAudioSession.InterruptionReason.init)
             MainActor.assumeIsolated {
+                PlaybackLog.add("interruption \(type == .began ? "began" : "ended"), reason \(reason?.rawValue ?? 0), resume \(options.contains(.shouldResume))")
                 switch type {
+                case .began where reason == .routeDisconnected: self?.unplugged()
                 case .began: self?.began()
                 case .ended: self?.ended(goOn: options.contains(.shouldResume))
                 default: break
@@ -82,10 +87,40 @@ final class AudioWatch {
         if wanted, busy { resumeAfter = true; output = now }
         guard wanted || !busy else { return false }
         if on, !busy { return true }
+        if along { along = false; try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default) }
         guard (try? AVAudioSession.sharedInstance().setActive(true)) != nil else { return false }
         on = true
+        playedOn = now
         if busy { busy = false; ending?.cancel(); hold(false) }
         return true
+    }
+
+    /// The music is on another device: this one leaves the sound alone, so AirPods stay where the music is.
+    func rest() {
+        guard !busy, on || along else { return }
+        on = false
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        if along { along = false; try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default) }
+        PlaybackLog.add("sound given back")
+    }
+
+    /// Locked, with the music on another device: iOS keeps the app awake for the Live Activity only while it plays.
+    /// On mute and mixed with other apps, it isn't the one that's "playing".
+    func playAlong() {
+        guard !busy, !along else { return }
+        if on { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+        on = false
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: .mixWithOthers)
+        along = (try? AVAudioSession.sharedInstance().setActive(true)) != nil
+    }
+
+    /// The AirPods went to another device, and iOS calls that an interruption. Nobody has the sound here, so it isn't
+    /// held back like in a call, and when they come back the music goes on.
+    private func unplugged() {
+        on = false
+        guard !busy, playsHere() else { return }
+        pause()
+        if !playedOn.isEmpty, playedOn != "phone" { lost = (playedOn, Date()) }
     }
 
     /// You paused it yourself: it stays paused after the call, and when the headphones come back.
@@ -138,6 +173,8 @@ final class AudioWatch {
 
     private func moved(from before: String?, gone: Bool) {
         let now = now
+        PlaybackLog.add("\(gone ? "output gone" : "new output"), \(now == "phone" ? "speaker" : now == "car" ? "car" : "other") now, \(playsHere() ? "playing" : "silent")")
+        defer { if !gone { playedOn = now } }
         guard !busy, Date().timeIntervalSince(endedAt) > 4, before != now else { return }
         // The car or headphones dropped out for a moment and are back.
         if !gone, let l = lost, l.output == now, Date().timeIntervalSince(l.at) < 45 {
@@ -167,5 +204,24 @@ final class Night {
         guard id != .invalid else { return }
         UIApplication.shared.endBackgroundTask(id)
         id = .invalid
+    }
+}
+
+/// Why the music started or stopped lately, kept on this device only, without song names: a few hundred short lines,
+/// for finding out what went wrong.
+@MainActor
+enum PlaybackLog {
+    private static let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("playback.log")
+    private static var lines: [String] = (try? String(contentsOf: file, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? []
+    private static var save: Task<Void, Never>?
+
+    static func add(_ what: String) {
+        lines = (lines + [Date().formatted(.iso8601) + " " + what]).suffix(300)
+        guard save == nil else { return }
+        save = Task {
+            try? await Task.sleep(for: .seconds(2))
+            save = nil
+            try? lines.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+        }
     }
 }

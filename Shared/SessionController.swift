@@ -207,6 +207,7 @@ final class PlayerCore {
     func unload() {
         guard loadedID != nil else { return }
         stopFade(keepOutgoing: false)
+        player.pause()                  // (an empty player can count as playing, too)
         player.replaceCurrentItem(with: nil)
         loadedID = nil
     }
@@ -325,6 +326,10 @@ final class SessionController {
         didSet { if held != oldValue, core.loadedID != nil { core.setPlaying(sounds) } }
     }
     private var sounds: Bool { state.isPlaying && !held }
+    /// The song plays on another device. Before, this one played along on mute: for iOS that's playing, so AirPods
+    /// left the device you were listening on, and the music there stopped. Now it plays nothing, unless the app says
+    /// it has to (and has made the sound ready for it).
+    @ObservationIgnored var playsAlong: () -> Bool = { false }
     /// Going on without the server the music came from (its volume still counts).
     @ObservationIgnored private var carrying = false
     /// Whether a song can play right now. Without a connection, one that can't is passed over.
@@ -583,6 +588,11 @@ final class SessionController {
         return false
     }
 
+    /// The app went to the background, or came back: whether it plays along can be different there.
+    func lookAgain() {
+        if isFollower, !isAudibleHere { sync(position: serverPosition) }
+    }
+
     private func sync(position: Double, moved: Bool = false) {
         let late = before(position)
         if !late {
@@ -593,6 +603,7 @@ final class SessionController {
         // like the Android app. Under the phone's own volume, which no app can change.
         core.volume = isAudibleHere ? Float(min(max(state.volume, 0), 1)) : 0
         defer { onApplied?() }
+        if !isAudibleHere, !playsAlong() { core.unload(); return }
         if late { core.setPlaying(sounds); return }
         guard let id = state.currentID, let url = resolveURL(id) else {
             core.unload()
@@ -710,6 +721,10 @@ final class SessionController {
         state.position = position
         core.setPlaying(false)
         core.volume = 1
+        // Played elsewhere, so it isn't loaded here: ready to go on from the same place.
+        if core.loadedID == nil, let id = state.currentID, let url = resolveURL(id) {
+            core.load(id: id, url: url, at: position, playing: false, duration: durationOf(id), gainDB: gainOf(id))
+        }
         onApplied?()
     }
 }

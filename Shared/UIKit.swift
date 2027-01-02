@@ -338,6 +338,9 @@ final class NowPlayingBridge {
         let center = MPNowPlayingInfoCenter.default()
         guard let track else {
             center.nowPlayingInfo = nil
+            #if os(macOS)
+            center.playbackState = .stopped
+            #endif
             return
         }
         var info: [String: Any] = [

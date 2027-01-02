@@ -107,6 +107,7 @@ final class PhoneModel {
     @ObservationIgnored var quiet = false {
         didSet {
             guard quiet != oldValue else { return }
+            PlaybackLog.add(quiet ? "StandBy on" : "StandBy off")
             tellQuiet()
             updateRadios()
             misses = 0
@@ -149,8 +150,8 @@ final class PhoneModel {
 
         audio.playsHere = { [unowned self] in playsHere }
         audio.hold = { [unowned self] in session.held = $0 }
-        audio.pause = { [unowned self] in send(Command(action: "pause")) }
-        audio.resume = { [unowned self] in send(Command(action: "resume")) }
+        audio.pause = { [unowned self] in PlaybackLog.add("paused by the sound watch"); send(Command(action: "pause")) }
+        audio.resume = { [unowned self] in PlaybackLog.add("resumed by the sound watch"); send(Command(action: "resume")) }
         audio.restart = { [unowned self] in session.reload() }
         audio.start()
         session.state.activeDevice = deviceID
@@ -162,6 +163,11 @@ final class PhoneModel {
         }
         // Without the server: the songs that are here (downloaded, or fetched ahead) come first.
         session.canPlay = { [unowned self] id in isLinked || localCopy(id) != nil || upcoming.url(for: id) != nil }
+        session.playsAlong = { [unowned self] in
+            guard kind == "iphone", session.state.isPlaying, UIApplication.shared.applicationState == .background else { return false }
+            audio.playAlong()
+            return true
+        }
         session.gainOf = { [unowned self] id in SoundTuning.shared.settings.level ? (track(id)?.gain ?? 0) : 0 }
         SoundTuning.shared.onLevel = { [unowned self] in session.refreshGain() }
         // Offline song and artist radio, from what's downloaded (the Mac answers when connected).
@@ -409,6 +415,7 @@ final class PhoneModel {
 
     func setActive(_ on: Bool) {
         active = on
+        session.lookAgain()
         if on {
             checkLink()
             tellHome()
@@ -506,7 +513,7 @@ final class PhoneModel {
     private func retryLater() {
         guard !retrying else { return }
         retrying = true
-        Task {
+        retry = Task {
             // In StandBy each try waits longer than the last, up to a minute. (When the network changes, and when the
             // music stops for want of it, it's tried at once.)
             let wait: Double = link == .nearby ? 15 : 6
@@ -517,6 +524,16 @@ final class PhoneModel {
             // (Locked, too, while it plays: before, a locked iPhone that lost Wi‑Fi never came back.)
             if active || playsHere, link == .offline || link == .nearby || link == .searching { reconnect() }
         }
+    }
+
+    @ObservationIgnored private var retry: Task<Void, Never>?
+    @ObservationIgnored private var hurriedAt = Date.distantPast
+    /// The music ran out while StandBy's long wait was on: look for the server now.
+    private func hurry() {
+        guard retrying, Date().timeIntervalSince(hurriedAt) > 12 else { return }
+        hurriedAt = Date()
+        misses = 0
+        retry?.cancel()                 // (ends the wait, not the try)
     }
 
     private func firstReachable(_ hosts: [String]) async -> String? {
@@ -844,7 +861,12 @@ final class PhoneModel {
                 link = .needsPIN
             }
         case "state":
-            if isLinked, let state = m.state, !handing(state) { session.follow(state) }
+            if isLinked, let state = m.state, !handing(state) {
+                if state.isPlaying != session.state.isPlaying || state.activeDevice != session.state.activeDevice {
+                    PlaybackLog.add("server: \(state.isPlaying ? "playing" : "paused") \(state.activeDevice == deviceID ? "here" : "on another device")")
+                }
+                session.follow(state)
+            }
         case "tick":
             if isLinked, handover == nil { session.tick(position: m.position ?? 0, isPlaying: m.isPlaying ?? false) }
         case "devices":
@@ -896,6 +918,7 @@ final class PhoneModel {
     }
 
     private func dropped() {
+        PlaybackLog.add("connection lost, \(playsHere ? "playing here" : "not playing here")")
         if !viaNearby, hasBackup, nearby.isConnected {
             promoteBackup(state: nil, devices: nil)
             return
@@ -957,10 +980,18 @@ final class PhoneModel {
         session.follow(mine)
         for c in plan { transmit(Message(type: "command", command: c)) }
         Task {
-            try? await Task.sleep(for: .seconds(4))
-            guard let h = handover, h.id == now.id else { return }
-            handover = nil
-            if isLinked { session.follow(h.latest) }
+            // A slow connection can take longer to answer. Before, the music stopped here after four seconds, because
+            // the server's last word was still "paused".
+            for _ in 0..<4 {
+                try? await Task.sleep(for: .seconds(4))
+                guard let h = handover, h.id == now.id, isLinked else { return }
+                if playsHere, !h.latest.isPlaying { continue }
+                handover = nil
+                return session.follow(h.latest)
+            }
+            guard handover?.id == now.id else { return }
+            PlaybackLog.add("no answer to what plays here")
+            dropped()                               // and again, while the music goes on
         }
     }
 
@@ -1053,6 +1084,7 @@ final class PhoneModel {
             }
         } else {
             // No connection yet, and nothing left of this song: on to the next one that's on this device.
+            hurry()
             let s = session.state
             guard let i = s.queue.indices.first(where: { $0 > s.index && session.canPlay(s.queue[$0]) }) else { return }
             quietSince = nil
@@ -1939,10 +1971,12 @@ final class PhoneModel {
     private func publish() {
         let state = session.state
         let track = currentTrack
-        if state.currentID != nil { audio.activate() }        // (never in the middle of a call)
+        // (Never in the middle of a call.) Only where the music is: the device that takes the sound gets your AirPods.
+        let here = !session.isFollower || session.isAudibleHere
+        if here { if state.isPlaying { audio.activate() } } else if session.core.loadedID == nil { audio.rest() }
         watchSound()
         let position = session.livePosition
-        nowPlaying?.update(track: track, position: position, playing: state.isPlaying)
+        nowPlaying?.update(track: here ? track : nil, position: position, playing: state.isPlaying)
 
         let audible = isLinked ? state.activeDevice : deviceID
         let audibleInfo = audible == deviceID ? DeviceInfo(id: deviceID, name: deviceWord, kind: kind)
