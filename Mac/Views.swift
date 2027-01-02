@@ -582,12 +582,13 @@ struct MainView: View {
                         Text("Songs").pageTitle()
                         Text("\(library.tracks.count)").font(.title3).foregroundStyle(Theme.dim)
                         Spacer()
-                        SortFilterMenu(sort: $songSort, genre: $songGenre,
-                                       genres: model.recommender.taste(library.tracks).map(\.genre))
                         DuplicateButtons()
                     }
                     if library.tracks.isEmpty { EmptyLibrary() } else {
-                        TrackList(tracks: SongSort.list(library.tracks, sort: songSort, genre: songGenre, model.recommender), sort: $songSort)
+                        let genres = model.recommender.genreList(library.tracks), genre = genres.contains(songGenre) ? songGenre : ""
+                        let tracks = SongSort.list(library.tracks, sort: songSort, genre: genre, model.recommender)
+                        SongsBar(sort: $songSort, genre: $songGenre, genres: genres, count: tracks.count) { model.playAll(tracks, shuffled: $0) }
+                        TrackList(tracks: tracks, sort: $songSort)
                     }
                 }
             case .albums:
@@ -700,6 +701,13 @@ struct HomeView: View {
                         }
                     }
                 }
+            }
+        case .suggested: songs("Suggested from your library", model.recommender.suggested(library.tracks))
+        case .internet:
+            SuggestedRow(discover: model.discover, playing: model.shownState.isPlaying, size: 156) {
+                Discover.Taste(library.tracks, model.recommender)
+            } quiet: {
+                if model.shownState.isPlaying { model.send("pause") }
             }
         case .albums:
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {

@@ -3,13 +3,15 @@ import SwiftUI
 /// What Home shows and in which order (4.2). Kept on each device as one line of text, the same as the web
 /// player's (Client/musiplex.html, HOME_PARTS: change them together): "mixes,albums,-artists" = Artists hidden.
 enum HomePart: String, CaseIterable, Identifiable {
-    case surprise, mixes, albums, again, playlists, added, top, artists
+    case surprise, mixes, suggested, internet, albums, again, playlists, added, top, artists
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .surprise: "Surprise and Guess"
         case .mixes: "Made for You"
+        case .suggested: "Suggested from your library"
+        case .internet: "Suggested from the internet"
         case .albums: "Newest albums"
         case .again: "Play again"
         case .playlists: "Your playlists"
@@ -22,6 +24,8 @@ enum HomePart: String, CaseIterable, Identifiable {
         switch self {
         case .surprise: "Start music right away"
         case .mixes: "Your mixes and Discover"
+        case .suggested: "Songs of yours you rarely or never play"
+        case .internet: "New to you. Sends artist and genre names to Apple"
         case .albums: "Six small tiles"
         case .again: "Songs you played last"
         case .playlists: "The ones you made"
@@ -34,6 +38,8 @@ enum HomePart: String, CaseIterable, Identifiable {
         switch self {
         case .surprise: "sparkles"
         case .mixes: "square.grid.2x2.fill"
+        case .suggested: "lightbulb.fill"
+        case .internet: "globe"
         case .albums: "square.stack.fill"
         case .again: "clock.arrow.circlepath"
         case .playlists: "music.note.list"
@@ -46,7 +52,7 @@ enum HomePart: String, CaseIterable, Identifiable {
     fileprivate var weight: CGFloat {
         switch self {
         case .added: 34
-        case .playlists, .mixes, .artists: 22
+        case .playlists, .mixes, .artists, .suggested, .internet: 22
         default: 14
         }
     }
@@ -61,7 +67,8 @@ struct HomeLayout: RawRepresentable, Equatable {
 
     init(items: [Item]) { self.items = items }
 
-    /// Unknown names are skipped, and parts a newer version added come at the end, switched off.
+    /// Unknown names are skipped. Parts a newer version added come where they are in the usual layout, switched
+    /// on if they are there (4.6).
     init(rawValue: String) {
         var out: [Item] = []
         for word in rawValue.split(separator: ",") {
@@ -71,7 +78,11 @@ struct HomeLayout: RawRepresentable, Equatable {
             }
         }
         guard !out.isEmpty else { self = .standard; return }
-        items = out + HomePart.allCases.filter { p in !out.contains { $0.part == p } }.map { Item(part: $0, on: false) }
+        for (i, item) in Self.standard.items.enumerated() where !out.contains(where: { $0.part == item.part }) {
+            let before = i == 0 ? nil : out.firstIndex { $0.part == Self.standard.items[i - 1].part }
+            out.insert(item, at: before.map { $0 + 1 } ?? 0)
+        }
+        items = out
     }
     var rawValue: String { items.map { ($0.on ? "" : "-") + $0.part.rawValue }.joined(separator: ",") }
 

@@ -47,7 +47,7 @@ struct SettingsView: View {
     }
 }
 
-/// Autoplay and Smart Shuffle (the rest is in the player's ⋯ menu).
+/// Autoplay (the rest is in the player's buttons and its ⋯ menu).
 struct PlaybackCard: View {
     @Environment(AppModel.self) private var model
 
@@ -58,7 +58,7 @@ struct PlaybackCard: View {
                 Toggle("Autoplay similar songs when the queue ends", isOn: Binding(
                     get: { state.autoplay ?? true }, set: { _ in model.send("autoplay") }))
                     .toggleStyle(.switch)
-                Text("Shuffle has a third setting, Smart Shuffle (✨): click the shuffle button twice and every few songs it adds one you don't have in that list but that fits. The ⋯ button by the volume has the sleep timer, speed, song radio, Listen Together and the visualizer. Volume leveling, headphone curves and crossfeed are in Sound.")
+                Text("Smart Shuffle is the ✨ button next to Shuffle: every few songs it adds one that isn't in that list but fits. The ⋯ button by the volume has the sleep timer, speed, song radio, Listen Together and the visualizer. Volume leveling, headphone curves and crossfeed are in Sound.")
                     .font(.caption).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
             }
         }

@@ -476,26 +476,83 @@ enum SongSort: String, CaseIterable, Identifiable {
     }
 }
 
-/// "Sort" and "Genre" in one small menu.
-struct SortFilterMenu: View {
+/// The top of Songs (4.6): play or shuffle everything that's listed, sort it, and pick a genre to hear only that.
+struct SongsBar: View {
     @Binding var sort: String
     @Binding var genre: String
     let genres: [String]
+    let count: Int
+    /// Space at the sides, which the row of genres scrolls through.
+    var edge: CGFloat = 0
+    /// True: shuffled.
+    let play: (Bool) -> Void
 
     var body: some View {
-        Menu {
-            Picker("Sort By", selection: $sort) {
-                ForEach(SongSort.allCases) { Text($0.rawValue).tag($0.rawValue) }
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                big("Play", "play.fill", main: true) { play(false) }
+                big("Shuffle", "shuffle", main: false) { play(true) }
+                Spacer(minLength: 0)
+                Menu {
+                    Picker("Sort By", selection: $sort) {
+                        ForEach(SongSort.allCases) { Text($0.rawValue).tag($0.rawValue) }
+                    }
+                } label: {
+                    // Only the arrows where the name has no room.
+                    ViewThatFits(in: .horizontal) {
+                        Label(sort, systemImage: "arrow.up.arrow.down").fixedSize()
+                        Image(systemName: "arrow.up.arrow.down").padding(.horizontal, 6)
+                    }
+                    .font(.callout.weight(.semibold)).lineLimit(1).frame(minHeight: 40).contentShape(Rectangle())
+                }
+                #if os(macOS)
+                .fixedSize()
+                #endif
+                .accessibilityLabel("Sort by \(sort)")
             }
-            Picker("Genre", selection: $genre) {
-                Text("All Genres").tag("")
-                ForEach(genres, id: \.self) { Text($0).tag($0) }
+            .padding(.horizontal, edge)
+            if !genres.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        chip("All", "")
+                        ForEach(genres, id: \.self) { chip($0, $0) }
+                    }
+                    .padding(.horizontal, edge)
+                }
             }
-        } label: {
-            Label(genre.isEmpty ? sort : "\(sort) · \(genre)", systemImage: "line.3.horizontal.decrease.circle")
-                .font(.callout.weight(.semibold))
         }
-        .fixedSize()
+    }
+
+    private var what: String { genres.contains(genre) ? "\(count) \(genre) songs" : "all \(count) songs" }
+
+    private func big(_ title: String, _ symbol: String, main: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize()
+                .padding(.horizontal, 18).padding(.vertical, 10)
+                .background(main ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Theme.raised), in: Capsule())
+                .foregroundStyle(main ? Theme.ink : Theme.text)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(count == 0)
+        .opacity(count == 0 ? 0.5 : 1)
+        .accessibilityLabel("\(title) \(what)")
+        #if os(macOS)
+        .help("\(title) \(what)")
+        #endif
+    }
+
+    private func chip(_ title: String, _ value: String) -> some View {
+        let on = value == (genres.contains(genre) ? genre : "")
+        return Button { genre = on ? "" : value } label: {
+            Text(title).font(.footnote.weight(.semibold)).lineLimit(1)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(on ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.raised), in: Capsule())
+                .foregroundStyle(on ? Theme.ink : Theme.text)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 

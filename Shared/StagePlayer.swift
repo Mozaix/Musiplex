@@ -129,21 +129,26 @@ struct StagePlayer<Cover: View, Bar: View, Buttons: View, Foot: View>: View {
     private var controls: some View {
         VStack(spacing: 14) {
             ScrubBar(duration: track?.duration ?? 0, position: position, onSeek: { send("seek", $0) }, playing: state.isPlaying)
-            HStack {
-                control(state.smart == true ? "sparkles" : "shuffle", state.smart == true ? "Smart Shuffle" : "Shuffle", 19, on: state.shuffle) { send("shuffle", nil) }
-                Spacer()
+            HStack(spacing: 10) {
+                HStack(spacing: 0) {
+                    control("shuffle", "Shuffle", 19, on: state.shuffle) { send("shuffle", nil) }
+                    control("sparkles", "Smart Shuffle", 19, on: state.smart == true) { send("smart", nil) }
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity)
                 control("backward.fill", "Previous song", 26) { send("prev", nil) }
-                Spacer()
                 Button { send("toggle", nil) } label: {
                     Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 26, weight: .bold)).foregroundStyle(Theme.playInk)
                         .frame(width: 66, height: 66).background(Theme.play, in: Theme.round(66))
                 }
                 .accessibilityLabel(state.isPlaying ? "Pause" : "Play")
-                Spacer()
                 control("forward.fill", "Next song", 26) { send("next", nil) }
-                Spacer()
-                control(state.repeatMode == .one ? "repeat.1" : "repeat", "Repeat", 19, on: state.repeatMode != .off) { send("repeat", nil) }
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    control(state.repeatMode == .one ? "repeat.1" : "repeat", "Repeat", 19, on: state.repeatMode != .off) { send("repeat", nil) }
+                }
+                .frame(maxWidth: .infinity)
             }
             .buttonStyle(.plain)
             VStack(spacing: 14) { foot }
@@ -159,6 +164,10 @@ struct StagePlayer<Cover: View, Bar: View, Buttons: View, Foot: View>: View {
                 .frame(width: 46, height: 46).contentShape(Rectangle())
         }
         .accessibilityLabel(label)
+        .accessibilityAddTraits(on ? .isSelected : [])
+        #if os(macOS)
+        .help(label)
+        #endif
     }
 }
 

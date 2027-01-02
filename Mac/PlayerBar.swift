@@ -58,9 +58,13 @@ struct PlayerBar: View {
             // Transport
             VStack(spacing: 4) {
                 HStack(spacing: 22) {
-                    icon(state.smart == true ? "sparkles" : "shuffle", active: state.shuffle) { model.send("shuffle") }
-                        .help(state.smart == true ? "Smart Shuffle: adds songs that fit. Click to turn shuffle off"
-                              : state.shuffle ? "Shuffle is on. Click for Smart Shuffle" : "Shuffle")
+                    HStack(spacing: 14) {
+                        icon("shuffle", active: state.shuffle) { model.send("shuffle") }
+                            .help(state.shuffle ? "Turn Shuffle off" : "Shuffle").accessibilityLabel("Shuffle")
+                        icon("sparkles", active: state.smart == true) { model.smartShuffle() }
+                            .help(state.smart == true ? "Turn Smart Shuffle off" : "Smart Shuffle: every few songs it adds one that fits")
+                            .accessibilityLabel("Smart Shuffle")
+                    }
                     icon("backward.fill") { model.send("prev") }
                     Button { model.send("toggle") } label: {
                         Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
@@ -71,8 +75,11 @@ struct PlayerBar: View {
                     }
                     .buttonStyle(.plain)
                     icon("forward.fill") { model.send("next") }
-                    icon(state.repeatMode == .one ? "repeat.1" : "repeat", active: state.repeatMode != .off) {
-                        model.send("repeat")
+                    HStack(spacing: 14) {
+                        icon(state.repeatMode == .one ? "repeat.1" : "repeat", active: state.repeatMode != .off) {
+                            model.send("repeat")
+                        }
+                        icon("sparkles") {}.hidden().accessibilityHidden(true)           // Play stays in the middle
                     }
                 }
                 ScrubBar(duration: track?.duration ?? 0, position: { session.livePosition },

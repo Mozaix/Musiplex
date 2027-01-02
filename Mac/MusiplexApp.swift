@@ -133,6 +133,11 @@ final class AppModel {
         server.http.onJamCommand = { c in session.perform(c) }
         server.http.onBlendExport = { [weak self] in self?.blendExport() ?? Data() }
         server.http.onStats = { [weak self] in self?.recommender.statsJSON(library.tracks) ?? Data() }
+        server.http.onSuggested = { [weak self] internet in
+            guard let self else { return Data("{}".utf8) }
+            if internet { self.discover.suggestOnce { Discover.Taste(library.tracks, self.recommender) } }
+            return self.discover.json(library: self.recommender.suggested(library.tracks).map(\.id), internet: internet)
+        }
         server.http.onBlendImport = { [weak self] data in self?.blendImport(data) }
         server.onEditTrack = { id, edit in library.edit(id, edit) }
         library.onChange = { [weak self] in
@@ -315,6 +320,10 @@ final class AppModel {
 
     /// A button or a media key: it acts on the song that's shown.
     func control(_ c: Command) {
+        if c.action == "shuffle", c.value == nil {
+            shownState.shufflePressed.forEach(control)
+            return
+        }
         guard onlineHere, ["toggle", "pause", "resume", "next", "prev", "seek", "volume", "shuffle", "repeat"].contains(c.action)
         else { session.perform(c); return }
         if c.action == "volume", let v = c.value { online.live.setVolume(v) } else { online.live.send(c.action, value: c.value) }
@@ -352,6 +361,15 @@ final class AppModel {
     func play(_ tracks: [Track], at index: Int = 0) {
         session.perform(Command(action: "play", ids: tracks.map(\.id), index: index))
     }
+
+    /// Play and Shuffle at the top of Songs (4.6): all of these, in this order or mixed.
+    func playAll(_ tracks: [Track], shuffled: Bool) {
+        guard !tracks.isEmpty else { return }
+        if session.state.shuffle != shuffled { session.state.shuffle(to: shuffled ? 1 : 0).forEach(session.perform) }
+        play(tracks, at: shuffled ? Int.random(in: tracks.indices) : 0)
+    }
+
+    func smartShuffle() { shownState.smartPressed.forEach(control) }
 
     func send(_ action: String, value: Double? = nil, text: String? = nil) {
         control(Command(action: action, value: value, text: text))
@@ -649,7 +667,7 @@ final class AppModel {
 
     /// Rebuilds Guess when the hour changes (or the library first loads).
     func refreshGuess(force: Bool = false) {
-        let hour = Calendar.current.component(.hour, from: Date())
+        let hour = Int((Date().timeIntervalSince1970 + Double(TimeZone.current.secondsFromGMT())) / 3600)     // of any day
         guard force || hour != guessHour || library.forYou.isEmpty else { return }
         if hour != guessHour { learnSongs() }          // songs added since
         guessHour = hour

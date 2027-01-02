@@ -262,7 +262,8 @@ struct NotchMusic: View {
 
     private func controls(_ state: SessionState) -> some View {
         HStack(spacing: 22) {
-            icon("shuffle", active: state.shuffle) { model.send("shuffle") }
+            icon("shuffle", active: state.shuffle) { model.send("shuffle") }.accessibilityLabel("Shuffle")
+            icon("sparkles", active: state.smart == true) { model.smartShuffle() }.help("Smart Shuffle").accessibilityLabel("Smart Shuffle")
             icon("backward.fill", size: 17) { model.send("prev") }
             Button { model.send("toggle") } label: {
                 Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")

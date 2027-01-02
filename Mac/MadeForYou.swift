@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Made for You: a mix per favourite genre, Discover Weekly, moods, Forgotten Favorites, and Blend.
+/// Made for You: a mix per favourite genre, Discover, moods, Forgotten Favorites, and Blend.
 struct MadeForYouView: View {
     @Environment(AppModel.self) private var model
     @State private var note = ""
@@ -11,7 +11,7 @@ struct MadeForYouView: View {
         VStack(alignment: .leading, spacing: 22) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Made for You").pageTitle()
-                Text("New every day from what you play. Discover Weekly changes on Mondays.")
+                Text("New every day from what you play.")
                     .font(.callout).foregroundStyle(Theme.dim)
             }
             if mixes.isEmpty {

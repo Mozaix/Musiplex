@@ -355,12 +355,10 @@ struct PhoneRoot: View {
             }
         case .songs:
             DuplicatesRow()
-            HStack {
-                Spacer()
-                SortFilterMenu(sort: $songSort, genre: $songGenre, genres: model.recommender.taste(model.songs).map(\.genre))
-            }
-            .padding(.horizontal, 16).padding(.bottom, 4)
-            let tracks = SongSort.list(model.songs.filter(matches), sort: songSort, genre: songGenre, model.recommender)
+            let genres = model.recommender.genreList(model.songs), genre = genres.contains(songGenre) ? songGenre : ""
+            let tracks = SongSort.list(model.songs.filter(matches), sort: songSort, genre: genre, model.recommender)
+            SongsBar(sort: $songSort, genre: $songGenre, genres: genres, count: tracks.count, edge: 16) { model.playAll(tracks, shuffled: $0) }
+                .padding(.bottom, 8)
             if tracks.isEmpty { EmptyState(tab: tab) }
             TrackRows(tracks: tracks)
         case .albums:
@@ -1268,6 +1266,12 @@ struct PhoneHome: View {
         switch part {
         case .surprise: ForYouCards().padding(.bottom, 6)
         case .mixes: MadeForYouRow().padding(.bottom, 6)
+        case .suggested: songs("Suggested from your library", model.recommender.suggested(model.songs))
+        case .internet:
+            SuggestedRow(discover: model.discover, playing: model.session.state.isPlaying, edge: 16, ready: model.isLinked) {
+                Discover.Taste(model.songs, model.recommender)
+            } quiet: { model.quietForPreview() }
+            .padding(.bottom, 22)
         case .albums:
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                 ForEach(albums.prefix(6)) { album in
@@ -1382,7 +1386,7 @@ struct HomeLayoutSheet: View {
     }
 }
 
-/// Daily Mixes, Discover Weekly, moods and Forgotten Favorites, then Blend, in one swipeable row.
+/// Daily Mixes, Discover, moods and Forgotten Favorites, then Blend, in one swipeable row.
 struct MadeForYouRow: View {
     @Environment(PhoneModel.self) private var model
     @State private var importing = false
@@ -1606,7 +1610,7 @@ struct NowPlayingView: View {
     private var stage: some View {
         let session = model.session, state = session.state, track = model.currentTrack
         return StagePlayer(track: track, state: state, position: { session.livePosition },
-                           send: { model.send($0, value: $1) }, close: close, top: 8) {
+                           send: { $0 == "smart" ? model.smartShuffle() : model.send($0, value: $1) }, close: close, top: 8) {
             RecordView(id: track?.id, playing: state.isPlaying)
                 .matchedGeometryEffect(id: "art", in: space)
                 .aspectRatio(1, contentMode: .fit)
@@ -1790,22 +1794,26 @@ struct NowPlayingView: View {
                     VisualizerView(playing: state.isPlaying).frame(height: 40)
                 }
 
-                HStack {
-                    control(state.smart == true ? "sparkles" : "shuffle", size: 20, active: state.shuffle) { model.send("shuffle") }
-                        .accessibilityLabel(state.smart == true ? "Smart Shuffle" : "Shuffle")
-                    Spacer()
+                HStack(spacing: 6) {
+                    // Shuffle and Smart Shuffle side by side (4.6); Play stays in the middle.
+                    HStack(spacing: 0) {
+                        side("shuffle", "Shuffle", on: state.shuffle) { model.send("shuffle") }
+                        side("sparkles", "Smart Shuffle", on: state.smart == true) { model.smartShuffle() }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity)
                     control("backward.fill", size: 28) { model.send("prev") }
-                    Spacer()
                     Button { model.send("toggle") } label: {
                         Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 28, weight: .bold)).foregroundStyle(Theme.playInk)
                             .frame(width: 72, height: 72).background(Theme.play, in: Theme.round(72))
                     }
-                    Spacer()
                     control("forward.fill", size: 28) { model.send("next") }
-                    Spacer()
-                    control(state.repeatMode == .one ? "repeat.1" : "repeat", size: 20,
-                            active: state.repeatMode != .off) { model.send("repeat") }
+                    HStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        side(state.repeatMode == .one ? "repeat.1" : "repeat", "Repeat", on: state.repeatMode != .off) { model.send("repeat") }
+                    }
+                    .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.plain)
 
@@ -1832,6 +1840,17 @@ struct NowPlayingView: View {
                 .foregroundStyle(active ? Theme.accent : Theme.text)
                 .frame(width: 48, height: 48).contentShape(Rectangle())
         }
+    }
+
+    /// The smaller buttons beside Back and Next.
+    private func side(_ name: String, _ label: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: name).font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(on ? Theme.accent : Theme.text)
+                .frame(minWidth: 30, maxWidth: 46).frame(height: 48).contentShape(Rectangle())
+        }
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func chip(_ device: DeviceInfo, selected: Bool, action: @escaping () -> Void) -> some View {

@@ -21,6 +21,8 @@ struct SongLyrics: Codable, Equatable, Sendable {
     var instrumental = false
     /// When this was looked up (a "not found" is tried again after a few days).
     var at = Date()
+    /// Words without times were looked for again with times (4.6).
+    var searched: Bool? = nil
 
     var isEmpty: Bool { (synced ?? "").isEmpty && (plain ?? "").isEmpty && !instrumental }
 
@@ -121,8 +123,16 @@ final class LyricsStore {
             let saved = await Task.detached(priority: .utility) { Self.readSaved(track.id) }.value
             guard !Task.isCancelled, let self else { return }
             // A saved "not found" is trusted for 3 days.
-            if let saved, !saved.isEmpty || Date().timeIntervalSince(saved.at) < 3 * 86400 {
+            // So are words without times, once a search for timed ones came up empty too; that's tried again monthly.
+            if let saved, saved.isEmpty ? Date().timeIntervalSince(saved.at) < 3 * 86400
+                : saved.timed || saved.instrumental || saved.searched == true && Date().timeIntervalSince(saved.at) < 30 * 86400 {
                 return self.show(saved, for: track.id)
+            }
+            if let saved, !saved.isEmpty {
+                self.show(saved, for: track.id)
+                guard wifi, let found = await Self.fetch(track), !Task.isCancelled, !found.isEmpty else { return }
+                Task.detached(priority: .background) { Self.save(found, track.id) }
+                return self.show(found, for: track.id)
             }
             guard wifi else {
                 self.pending = track
@@ -185,22 +195,29 @@ final class LyricsStore {
         var exact = URLComponents(string: "https://lrclib.net/api/get")!
         exact.queryItems = [.init(name: "track_name", value: title), .init(name: "artist_name", value: artist),
                             .init(name: "album_name", value: t.album), .init(name: "duration", value: String(Int(t.duration.rounded())))]
+        var untimed: SongLyrics?
         switch await get(exact.url!) {
         case .failure: return nil
         case .success(let data?):
-            if let one = try? JSONDecoder().decode(Hit.self, from: data), one.useful { return one.lyrics }
+            if let one = try? JSONDecoder().decode(Hit.self, from: data), one.useful {
+                if one.timed || one.instrumental == true { return one.lyrics }
+                untimed = one.lyrics                    // only the words: someone may have timed them elsewhere (4.6)
+            }
         case .success(nil): break
         }
         var search = URLComponents(string: "https://lrclib.net/api/search")!
         search.queryItems = [.init(name: "track_name", value: title), .init(name: "artist_name", value: artist)]
         switch await get(search.url!) {
-        case .failure: return nil
+        case .failure: return untimed
         case .success(let data):
             let hits = (data.flatMap { try? JSONDecoder().decode([Hit].self, from: $0) } ?? []).filter(\.useful)
-            // Same length (within a few seconds), timed lyrics first.
-            let close = hits.filter { t.duration <= 0 || abs(($0.duration ?? 0) - t.duration) <= 4 }
-            let best = close.first { !($0.syncedLyrics ?? "").isEmpty } ?? close.first
-            return best?.lyrics ?? SongLyrics()
+            // Same length (within a few seconds), timed lyrics first, the nearest length before the others.
+            func off(_ h: Hit) -> Double { t.duration <= 0 ? 0 : abs((h.duration ?? 0) - t.duration) }
+            let close = hits.filter { off($0) <= 4 }
+            let nearest = close.filter(\.timed).enumerated().min { (off($0.element), $0.offset) < (off($1.element), $1.offset) }?.element
+            var best = nearest?.lyrics ?? untimed ?? close.first?.lyrics ?? SongLyrics()
+            if !best.timed { best.searched = true }
+            return best
         }
     }
 
@@ -209,6 +226,7 @@ final class LyricsStore {
         var instrumental: Bool?
         var plainLyrics: String?
         var syncedLyrics: String?
+        var timed: Bool { !(syncedLyrics ?? "").isEmpty }
         var useful: Bool { !(syncedLyrics ?? "").isEmpty || !(plainLyrics ?? "").isEmpty || instrumental == true }
         var lyrics: SongLyrics { SongLyrics(synced: syncedLyrics, plain: plainLyrics, instrumental: instrumental ?? false) }
     }
@@ -246,6 +264,8 @@ struct LyricsView: View {
     var calm = false
     var rate = 1.0
     @State private var line: Int?
+    /// You're scrolling through the words yourself: they stay where you put them for a few seconds.
+    @State private var browsed = Date.distantPast
     private var store: LyricsStore { .shared }
 
     var body: some View {
@@ -284,9 +304,13 @@ struct LyricsView: View {
     private func page(_ proxy: ScrollViewProxy, _ now: Int?) -> some View {
         let all = store.lines
         return ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: fontSize * 0.7) {
+            VStack(alignment: .leading, spacing: 0) {
                 if store.lyrics?.instrumental == true && all.isEmpty {
                     Text("Instrumental").font(.system(size: fontSize, weight: .bold)).foregroundStyle(Theme.dim)
+                }
+                if store.lyrics?.timed == false, !all.isEmpty {
+                    Label("No one has timed these lyrics yet, so they can't follow the song.", systemImage: "clock.badge.questionmark")
+                        .font(.caption.weight(.semibold)).foregroundStyle(Theme.dim).padding(.bottom, fontSize * 0.7)
                 }
                 ForEach(Array(all.enumerated()), id: \.offset) { i, line in
                     Text(line.text.isEmpty ? "♪" : line.text)
@@ -295,19 +319,25 @@ struct LyricsView: View {
                         .scaleEffect(i == now ? 1.03 : 1, anchor: .leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, fontSize * 0.35)               // the space between lines can be tapped too
                         .contentShape(Rectangle())
-                        .onTapGesture { if line.time >= 0 { onSeek(line.time) } }
+                        .onTapGesture {
+                            guard line.time >= 0 else { return }
+                            browsed = .distantPast
+                            onSeek(line.time)
+                        }
                         .id(i)
                 }
             }
             .padding(.vertical, 80)
             .animation(.easeOut(duration: 0.25), value: now)
         }
+        .modifier(Browsing(browsed: $browsed))
         .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12),
                                      .init(color: .black, location: 0.85), .init(color: .clear, location: 1)],
                              startPoint: .top, endPoint: .bottom))
         .onChange(of: now) { _, i in
-            guard let i else { return }
+            guard let i, Date().timeIntervalSince(browsed) > 4 else { return }
             withAnimation(.easeInOut(duration: 0.45)) { proxy.scrollTo(i, anchor: UnitPoint(x: 0, y: 0.35)) }
         }
         // Opening the notch (or the player) again lands on the line being sung, not the top.
@@ -334,5 +364,21 @@ struct LyricsView: View {
         }
         .foregroundStyle(Theme.dim)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Notes when someone scrolls the lyrics by hand. They used to jump back to the line being sung at every new line,
+/// right from under the finger that was about to tap one (4.6).
+private struct Browsing: ViewModifier {
+    @Binding var browsed: Date
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18, macOS 15, *) {
+            content.onScrollPhaseChange { _, phase in
+                if phase == .tracking || phase == .interacting || phase == .decelerating { browsed = Date() }
+            }
+        } else {
+            content.simultaneousGesture(DragGesture(minimumDistance: 6).onChanged { _ in browsed = Date() })
+        }
     }
 }

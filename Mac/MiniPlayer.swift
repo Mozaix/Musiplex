@@ -34,7 +34,8 @@ struct MiniPlayerView: View {
                          onSeek: { model.send("seek", value: $0) }, playing: state.isPlaying)
 
                 HStack(spacing: 0) {
-                    small(state.shuffle ? "shuffle" : "shuffle", active: state.shuffle) { model.send("shuffle") }
+                    small("shuffle", active: state.shuffle) { model.send("shuffle") }
+                    small("sparkles", active: state.smart == true, help: "Smart Shuffle") { model.smartShuffle() }
                     Spacer()
                     big("backward.fill") { model.send("prev") }
                     Spacer()

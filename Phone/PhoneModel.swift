@@ -180,6 +180,9 @@ final class PhoneModel {
             listenedOffline()
         }
         session.durationOf = { [unowned self] in track($0)?.duration ?? 0 }
+        session.onBehind = { [unowned self] at in
+            if isLinked { transmit(Message(type: "command", command: Command(action: "seek", value: at))) }
+        }
         nowPlaying = NowPlayingBridge { [unowned self] in tapped($0) }
         LiveControl.handler = { [unowned self] in tapped(Command(action: $0)) }
         SoundTuning.shared.pauseMusic = { [unowned self] in send(Command(action: "pause")) }
@@ -1044,7 +1047,7 @@ final class PhoneModel {
             guard Date().timeIntervalSince(reloadedAt) > 15 else { return }
             reloadedAt = Date()
             let at = session.core.position
-            if session.reload(), at > 0, abs(session.livePosition - at) > 3 {
+            if session.reload(), at > 0, abs(session.serverPosition - at) > 3 {
                 transmit(Message(type: "command", command: Command(action: "seek", value: at)))
             }
         } else {
@@ -1262,7 +1265,7 @@ final class PhoneModel {
     /// Mac's. Worked out once a day, or when the downloads change.
     @ObservationIgnored private var mixCache: (key: String, lists: [Playlist])?
     private func offlineMixes(_ local: [Track]) -> [Playlist] {
-        let key = "\(Int(Date().timeIntervalSince1970 / 86400))|\(local.count)"
+        let key = "\(Recommender.day())|\(local.count)"
         if let c = mixCache, c.key == key { return c.lists }
         let lists = recommender.mixes(tracks: local).map {
             Playlist(id: $0.id, name: $0.name, subtitle: "auto · " + $0.subtitle, trackIDs: $0.trackIDs)
@@ -1281,7 +1284,7 @@ final class PhoneModel {
         guard !listed.contains(where: { $0.id.hasPrefix("auto-mix-") }), !rawCatalog.tracks.isEmpty else { return [] }
         let have = Set(listed.map(\.id))
         let tagged = rawCatalog.tracks.reduce(0) { $0 + ($1.genre == nil ? 0 : 1) }
-        let key = "\(Int(Date().timeIntervalSince1970 / 86400))|\(catalogCount)|\(rawCatalog.tracks.count)|\(tagged)|\(artistGenres.count)|\(have.sorted().joined(separator: ","))"
+        let key = "\(Recommender.day())|\(catalogCount)|\(rawCatalog.tracks.count)|\(tagged)|\(artistGenres.count)|\(have.sorted().joined(separator: ","))"
         if let c = linkedMixCache, c.key == key { return c.lists }
         let tracks = rawCatalog.tracks.map { t -> Track in
             guard t.genre?.isEmpty ?? true, let g = artistGenres[t.artist.lowercased()] else { return t }
@@ -1294,6 +1297,24 @@ final class PhoneModel {
         }
         linkedMixCache = (key, lists)
         return lists
+    }
+
+    /// The mixes change every day (4.6). The ones a server got from your Mac stay the same while that Mac is off or
+    /// asleep: after a day of the same ones, this device makes its own.
+    @ObservationIgnored private var mixesPrint: (count: Int, print: String)?
+    private func isOld(_ mixes: [Playlist]) -> Bool {
+        guard !mixes.isEmpty else { return false }
+        if mixesPrint?.count != catalogCount {
+            var sum: UInt64 = 14_695_981_039_346_656_037
+            for b in mixes.map({ $0.id + $0.trackIDs.joined() }).joined().utf8 { sum = (sum ^ UInt64(b)) &* 1_099_511_628_211 }
+            mixesPrint = (catalogCount, String(sum))
+        }
+        let kept = UserDefaults.standard, print = mixesPrint?.print, now = Date().timeIntervalSince1970
+        if kept.string(forKey: "mixesSeen") != print {
+            kept.set(print, forKey: "mixesSeen")
+            kept.set(now, forKey: "mixesSeenAt")
+        }
+        return now - kept.double(forKey: "mixesSeenAt") > 86400
     }
 
     /// Remembers each artist's genre from songs that have one (your Mac's list, or songs downloaded from it).
@@ -1311,9 +1332,11 @@ final class PhoneModel {
     var forYou: [Playlist] {
         _ = catalogCount
         if isLinked {
-            let listed = rawCatalog.playlists.filter { $0.subtitle?.hasPrefix("auto") == true }
+            var listed = rawCatalog.playlists.filter { $0.subtitle?.hasPrefix("auto") == true }
+            let mixes = listed.filter { $0.id != "auto-surprise" && $0.id != "auto-guess" }
+            if isOld(mixes) { listed.removeAll { l in mixes.contains { $0.id == l.id } } }
             let made = mixesMadeHere(besides: listed)
-            guard !made.isEmpty else { return listed }
+            guard !made.isEmpty else { return listed.contains { $0.id != "auto-surprise" && $0.id != "auto-guess" } ? listed : listed + mixes }
             // In the same order as on the Mac.
             let order = ["auto-surprise", "auto-guess", "auto-mix-", "auto-discover", "auto-mood-", "auto-forgotten"]
             func place(_ p: Playlist) -> Int { order.firstIndex { p.id.hasPrefix($0) } ?? order.count }
@@ -1603,6 +1626,10 @@ final class PhoneModel {
 
     /// Sends a command to the Mac when linked; otherwise plays locally.
     func send(_ command: Command) {
+        if command.action == "shuffle", command.value == nil {
+            session.state.shufflePressed.forEach(send)
+            return
+        }
         if isLinked {
             var command = command
             if command.action == "prev", let back = session.heard.back(session.state, position: session.livePosition) { command = back }
@@ -1615,17 +1642,17 @@ final class PhoneModel {
                 case "resume": true
                 default: nil
                 }
-                if let playing {
-                    session.state.isPlaying = playing
-                    session.core.setPlaying(playing && !session.held)
-                }
+                if let playing { session.setPlayingHere(playing) }
             }
+            if command.action == "seek", let to = command.value { session.jumpHere(to: to) }
         } else {
             // (Pausing for a call isn't asking for the sound.)
             if command.action != "pause" { activateAudio() }
             session.perform(command)
         }
     }
+
+    func smartShuffle() { session.state.smartPressed.forEach(send) }
 
     func send(_ action: String, value: Double? = nil, text: String? = nil) {
         tapped(Command(action: action, value: value, text: text))
@@ -1644,7 +1671,23 @@ final class PhoneModel {
         }
     }
 
+    /// Play and Shuffle at the top of Songs (4.6): all of these, in this order or mixed. Without a connection, the
+    /// ones on this device.
+    func playAll(_ tracks: [Track], shuffled: Bool) {
+        let all = isLinked ? tracks : tracks.filter { isDownloaded($0.id) }
+        guard !all.isEmpty else { return }
+        if session.state.shuffle != shuffled { session.state.shuffle(to: shuffled ? 1 : 0).forEach(send) }
+        play(all, at: shuffled ? Int.random(in: all.indices) : 0)
+    }
+
     private func activateAudio() { audio.activate(wanted: true) }
+
+    /// 30 seconds of a suggested song (4.6): what's playing stops first.
+    let discover = Discover()
+    func quietForPreview() {
+        if session.state.isPlaying { send("pause") }
+        activateAudio()
+    }
 
     // MARK: Playlists (saved on the Mac)
 

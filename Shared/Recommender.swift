@@ -14,6 +14,7 @@ import Foundation
 /// - **Guess** builds a playlist for right now: the songs and genres you play
 ///   at this time of day on this kind of day.
 final class Recommender {
+    private var suggestedCache: (key: String, ids: [String])?
     struct Stat: Codable {
         var p = 0                               // plays (heard most of it)
         var k = 0                               // skips
@@ -308,6 +309,14 @@ final class Recommender {
         return weight.map { ($0.key, max($0.value, 0) / total) }.filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }
     }
 
+    /// Every genre that has songs: the ones you play most first, then the rest by how many there are (4.6).
+    func genreList(_ tracks: [Track]) -> [String] {
+        let liked = taste(tracks).map(\.genre)
+        var counts: [String: Int] = [:]
+        for g in genres(tracks).values { counts[g, default: 0] += 1 }
+        return liked + counts.filter { !liked.contains($0.key) }.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map(\.key)
+    }
+
     // MARK: Picking
 
     /// How much you like a song in general (plays vs skips, softened).
@@ -317,11 +326,37 @@ final class Recommender {
         return log1p(plays) - 1.5 * skips / (plays + skips + 1)
     }
 
+    /// Home's "Suggested from your library" (4.6): songs you've never or hardly played that fit what you do play,
+    /// other ones every day.
+    func suggested(_ tracks: [Track], _ n: Int = 20) -> [Track] {
+        let key = "\(Self.day())|\(tracks.count)|\(tracks.reduce(0) { $0 + ($1.genre == nil ? 0 : 1) })|\(n)"
+        let byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        if let c = suggestedCache, c.key == key { return c.ids.compactMap { byID[$0] } }
+        let map = genres(tracks), heard = heard(tracks)
+        let share = Dictionary(taste(tracks).map { ($0.genre, $0.share) }, uniquingKeysWith: { a, _ in a })
+        let fans = Set(favoriteArtists(tracks, 15).map { SongName.primary($0.name) })
+        var rng = SeededRandom(seed: UInt64(Self.day()) &* 13 &+ 5)
+        let scored = songs(tracks).compactMap { t -> (String, Double)? in
+            let luck = Double.random(in: 0...1.5, using: &rng), h = heard[nameKey(t)]
+            guard (h?.plays ?? 0) <= 2, (h?.skips ?? 0) <= (h?.plays ?? 0) else { return nil }
+            let fits = (map[t.id].flatMap { share[$0] } ?? 0) * 3 + (fans.contains(SongName.primary(t.artist)) ? 0.5 : 0)
+            return (t.id, fits + luck + (h == nil ? 0.3 : 0))
+        }
+        let ids = Self.spread(scored, count: n, byID: byID, perArtist: 2)
+        suggestedCache = (key, ids)
+        return ids.compactMap { byID[$0] }
+    }
+
+    /// Which day it is here, for everything that's new each day.
+    static func day(_ date: Date = Date()) -> Int {
+        Int((date.timeIntervalSince1970 + Double(TimeZone.current.secondsFromGMT(for: date))) / 86400)
+    }
+
     /// Songs you haven't played yet that fit the genres you play most.
     func discover(tracks: [Track], count: Int = 12) -> [String] {
         let map = genres(tracks)
         let share = Dictionary(taste(tracks).map { ($0.genre, $0.share) }, uniquingKeysWith: { a, _ in a })
-        var rng = SeededRandom(seed: UInt64(Date().timeIntervalSince1970 / 86400))
+        var rng = SeededRandom(seed: UInt64(Self.day()))
         let heard = heard(tracks)
         return songs(tracks).filter { heard[nameKey($0)] == nil }
             .map { ($0.id, (map[$0.id].flatMap { share[$0] } ?? 0) * 4 + Double.random(in: 0...1, using: &rng)) }

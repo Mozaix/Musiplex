@@ -36,6 +36,7 @@ final class HTTPServer: @unchecked Sendable {
     var onBlendExport: (() -> Data)?
     /// Your listening, for the web player's Your Stats (main thread).
     var onStats: (() -> Data)?
+    var onSuggested: ((Bool) -> Data)?
     var onBlendImport: ((Data) -> String?)?
 
     /// A paired iPhone is on this Wi‑Fi: its ID and address (any thread).
@@ -290,6 +291,9 @@ final class HTTPServer: @unchecked Sendable {
             sendFile(conn, file, type: Self.mime((file as NSString).pathExtension), range: range, headOnly: method == "HEAD")
         } else if path == "/stats" {              // Your Stats and "Play again" in the web player (4.2)
             respond(conn, 200, "OK", type: "application/json", body: DispatchQueue.main.sync { onStats?() } ?? Data("{}".utf8))
+        } else if path == "/suggested" {          // Home's suggestions in the web player (4.6)
+            let internet = comps.queryItems?.contains { $0.name == "internet" } == true
+            respond(conn, 200, "OK", type: "application/json", body: DispatchQueue.main.sync { onSuggested?(internet) } ?? Data("{}".utf8))
         } else if path == "/blend/mine" {
             let data = DispatchQueue.main.sync { onBlendExport?() } ?? Data()
             respond(conn, 200, "OK", type: "application/json", body: data,

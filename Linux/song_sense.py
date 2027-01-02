@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 import hashlib
 import json
 import math
@@ -222,7 +223,7 @@ def mix_name(f: str) -> str:
 
 
 def mixes(tracks: list[dict], stats: dict, at: float | None = None) -> list[dict]:
-    """Made for You, the same for a day (Discover Weekly for a week): [{"id", "name", "subtitle", "trackIDs"}].
+    """Made for You, new every day (4.6: Discover too): [{"id", "name", "subtitle", "trackIDs"}].
     One that can't be filled with songs that fit isn't made."""
     at = at or time.time()
     one = songs(tracks, stats)
@@ -232,7 +233,7 @@ def mixes(tracks: list[dict], stats: dict, at: float | None = None) -> list[dict
     keys = {t["id"]: key(t) for t in one}
     plays = lambda t: played.get(keys[t["id"]], {}).get("p", 0)
     roomy = len(one) >= 150              # a small library can't fill seven mixes without sharing songs
-    day, week = time.strftime("%Y%m%d", time.localtime(at)), time.strftime("%G%V", time.localtime(at))
+    day, date = time.strftime("%Y%m%d", time.localtime(at)), datetime.date.fromtimestamp(at).toordinal()
     taken: set[str] = set()
     made: dict[str, dict] = {}
 
@@ -240,11 +241,12 @@ def mixes(tracks: list[dict], stats: dict, at: float | None = None) -> list[dict
         h = played.get(keys[t["id"]])
         return math.log1p(h["p"]) - 1.5 * h["s"] / (h["p"] + h["s"] + 1) if h else 0.0
 
-    def fill(mid, name, line, count, score, least=10, chance=1.4, seed=day):
-        r = random.Random(f"{mid} {seed}")
+    def fill(mid, name, line, count, score, least=10, chance=2.0):
+        r = random.Random(f"{mid} {day}")
         scored = []
         for t in one:
-            x = r.random() * chance
+            # Songs take turns, one day on and one day off, so tomorrow's mix isn't today's again (4.6).
+            x = r.random() * chance + (1.8 if chance and (sum(t["id"].encode()) + date) % 2 else 0)
             s = score(t) if t["id"] not in taken else None
             if s is not None:
                 scored.append((s + x, t))
@@ -260,11 +262,11 @@ def mixes(tracks: list[dict], stats: dict, at: float | None = None) -> list[dict
 
     def forgotten(t):
         h = played.get(keys[t["id"]])
-        return float(h["p"]) if h and h["p"] >= 3 and 0 < h["last"] < at - 45 * 86400 else None
+        return math.log1p(h["p"]) if h and h["p"] >= 3 and 0 < h["last"] < at - 45 * 86400 else None
 
     mood = lambda fit, w: lambda t: None if (x := fit(t, genre.get(t["id"]))) is None else x * 3 + max(like(t), 0) * w
     # The pickiest first, so they get the songs that fit them best.
-    fill("auto-forgotten", "Forgotten Favorites", "You loved these. It's been a while", 30, forgotten, least=6, chance=0.01)
+    fill("auto-forgotten", "Forgotten Favorites", "You loved these. It's been a while", 30, forgotten, least=6, chance=1.6)
     fill("auto-mood-focus", "Focus", "Few words, steady flow", 30, mood(sound.focus, 0.5))
     fill("auto-mood-chill", "Chill", "Slow down", 30, mood(sound.chill, 0.8))
     fill("auto-mood-energy", "Energy", "Turn it up", 30, mood(sound.energy, 0.8))
@@ -281,7 +283,7 @@ def mixes(tracks: list[dict], stats: dict, at: float | None = None) -> list[dict
         if n >= 3 or not share[g]:
             break
         fill(f"auto-mix-{n + 1}", mix_name(g), None, 25,
-             lambda t: like(t) * 1.4 + (0 if plays(t) else 0.5) if genre.get(t["id"]) == g else None, chance=1.2)
+             lambda t: like(t) * 1.4 + (0 if plays(t) else 0.5) if genre.get(t["id"]) == g else None, chance=2.2)
         n += f"auto-mix-{n + 1}" in made
     # Songs you own and have never played (any copy). Each genre gets places by how much you like it, not by how
     # many songs it has, so it isn't all one genre.
@@ -289,16 +291,41 @@ def mixes(tracks: list[dict], stats: dict, at: float | None = None) -> list[dict
     many: dict[str | None, int] = {}
     for t in new:
         many[genre.get(t["id"])] = many.get(genre.get(t["id"]), 0) + 1
-    r = random.Random(f"auto-discover {week}")
+    r = random.Random(f"auto-discover draw {day}")
     draw = {}
     for t in one:
         g, x = genre.get(t["id"]), 1 - r.random()
         if g in many:
             draw[t["id"]] = math.log(x) * many[g] / math.sqrt(max(share.get(g, 0), 0.002))
-    fill("auto-discover", "Discover Weekly", "Songs you have but haven't played yet", 30,
-         lambda t: draw.get(t["id"]) if keys[t["id"]] not in played else None, chance=0, seed=week)
+    fill("auto-discover", "Discover", "Songs you have but haven't played yet", 30,
+         lambda t: draw.get(t["id"]) if keys[t["id"]] not in played else None, chance=0)
     order = ("auto-mix-1", "auto-mix-2", "auto-mix-3", "auto-discover", "auto-mood-chill", "auto-mood-energy", "auto-mood-focus", "auto-forgotten")
     return [made[i] for i in order if i in made]
+
+
+def suggested(tracks: list[dict], stats: dict, count: int = 20, at: float | None = None) -> list[str]:
+    """Home's "Suggested from your library" (4.6): songs you've never or hardly played that fit what you do play, other
+    ones every day."""
+    one = songs(tracks, stats)
+    genre, played = families(tracks), heard(tracks, stats)
+    weight: dict[str, float] = {}
+    fans: dict[str, int] = {}
+    for t in one:
+        h = played.get(key(t), {})
+        fans[primary(t["artist"])] = fans.get(primary(t["artist"]), 0) + h.get("p", 0)
+        if (g := genre.get(t["id"])):
+            weight[g] = weight.get(g, 0) + 1 + 3 * h.get("p", 0) - h.get("s", 0)
+    total = sum(max(v, 0) for v in weight.values()) or 1
+    top = {a for a in sorted(fans, key=lambda a: (-fans[a], a))[:15] if fans[a]}
+    r = random.Random("suggested " + time.strftime("%Y%m%d", time.localtime(at or time.time())))
+    scored = []
+    for t in one:
+        luck, h = r.random() * 1.5, played.get(key(t))
+        if h and (h["p"] > 2 or h["s"] > h["p"]):
+            continue
+        fits = max(weight.get(genre.get(t["id"]), 0), 0) / total * 3 + (0.5 if primary(t["artist"]) in top else 0)
+        scored.append((fits + luck + (0 if h else 0.3), t))
+    return [t["id"] for t in spread(scored, count, 2)]
 
 
 # ---- finding genres

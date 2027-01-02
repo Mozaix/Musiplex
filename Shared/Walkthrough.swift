@@ -15,7 +15,7 @@ struct WalkthroughPage: Identifiable {
 /// don't go unnoticed) and any time from Help (Mac), the sidebar (iPhone) or the ? button (iPad).
 enum Walkthrough {
     /// Bump when the tour changes enough to show it again.
-    static let version = "4.5"
+    static let version = "4.6"
     private static let key = "walkthroughSeen"
 
     static var isDue: Bool { UserDefaults.standard.string(forKey: key) != version }
@@ -32,11 +32,13 @@ enum Walkthrough {
                         text: "Your music library and player, and the server your iPhone, iPad, Android and Apple Watch play from. Here's a quick look around.",
                         points: ["Drag music onto the window, or use Import Files or Folder… (⌘O).",
                                  "Songs saved to Documents → Songs → Floaters show up by themselves. File them into playlists from Settings → Floating."]),
-        WalkthroughPage(symbol: "musiplex", title: "New in 4.5", isNew: true,
-                        text: "The music pauses when you've really left, and not when the Wi‑Fi drops.",
-                        points: ["Leave home with your iPhone, and this Mac pauses its music about four minutes later. A short Wi‑Fi drop does nothing.",
-                                 "Renewing the iPhone app installs the newest Musiplex, even when this Mac hasn't been updated yet.",
-                                 "Settings › Security shows who tried to get in to your online server, and turns on two-step sign-in."]),
+        WalkthroughPage(symbol: "musiplex", title: "New in 4.6", isNew: true,
+                        text: "Play all your songs or one genre, and get new suggestions every day.",
+                        points: ["Songs has Play and Shuffle at the top, and a row of genres: pick one to hear only that.",
+                                 "Home suggests songs from your library, and new ones from the internet that you can hear for 30 seconds. Hide either one with Edit Home.",
+                                 "All the Made for You mixes change every day, Discover too.",
+                                 "Smart Shuffle (✨) has its own button, next to Shuffle.",
+                                 "Click a line in the lyrics and the song goes there at once. More songs have lyrics that follow along."]),
         WalkthroughPage(symbol: "sparkles", title: "For You",
                         text: "Musiplex learns what you play, on every device.",
                         points: ["Surprise (in the sidebar) picks the next song as it plays.",
@@ -99,17 +101,19 @@ enum Walkthrough {
                             points: ["It finds your Mac by itself: home Wi‑Fi, Bluetooth when there's no Wi‑Fi, or a USB cable to the Mac.",
                                      "Away from home, turn on Tailscale on both and it still connects.",
                                      "The pill at the top shows how you're connected. Tap it to pair or change Mac."]),
-            WalkthroughPage(symbol: "musiplex", title: "New in 4.5", isNew: true,
-                            text: phone ? "StandBy: charge your iPhone on its side, and Musiplex becomes a clock, a cover and your lyrics."
-                                        : "StandBy: a clock, the cover and your lyrics across the whole screen.",
+            WalkthroughPage(symbol: "musiplex", title: "New in 4.6", isNew: true,
+                            text: "Play all your songs or one genre, and get new suggestions every day.",
+                            points: ["Songs has Play and Shuffle at the top, and a row of genres: pick one to hear only that.",
+                                     "Home suggests songs from your library, and new ones from the internet that you can hear for 30 seconds. Hide either one with Edit Home.",
+                                     "All the Made for You mixes change every day, Discover too, even while your Mac is off.",
+                                     "Smart Shuffle (✨) has its own button, next to Shuffle.",
+                                     "Tap a line in the lyrics and the song goes there at once. More songs have lyrics that follow along."]),
+            WalkthroughPage(symbol: "platter.filled.bottom.iphone", title: "StandBy",
+                            text: phone ? "Charge your iPhone on its side, and Musiplex becomes a clock, a cover and your lyrics."
+                                        : "A clock, the cover and your lyrics across the whole screen.",
                             points: [phone ? "Not charging? The StandBy button in the player, next to lyrics, and in the menu opens it too."
                                            : "Tap the StandBy button at the top, or in the player. It also opens by itself when your iPad charges and nobody touches it for a minute.",
-                                     "Two sides, each with its own stack: swipe up or down on one for the clock, the calendar, notifications and more. Settings › StandBy picks what's in them.",
-                                     "It goes easy on the battery: a black background, a dimmer screen when it isn't touched, and less talking to your server.",
-                                     "Out of Wi‑Fi's reach, the song goes on, and Musiplex finds your server again by itself.",
-                                     "After a call the music comes back, in the car and on headphones too.",
-                                     "Settings › Security shows who tried to get in to your online server, and turns on two-step sign-in.",
-                                     "Fixed: Musiplex could close by itself when the connection came and went."]),
+                                     "Two sides, each with its own stack: swipe up or down on one for the clock, the calendar, notifications and more. Settings › StandBy picks what's in them."]),
             WalkthroughPage(symbol: phone ? "sidebar.left" : "rectangle.split.3x1.fill", title: "Finding your way",
                             text: phone ? "Everything is in the new sidebar. Tap the menu button at the top left, or swipe in from the left edge."
                                         : "The tabs at the top take you around.",

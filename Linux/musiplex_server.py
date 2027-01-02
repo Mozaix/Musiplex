@@ -61,7 +61,7 @@ except ImportError:  # Bonjour is optional (Tailscale / typed address still work
 
 AUDIO = {".mp3", ".m4a", ".mp4", ".aac", ".wav", ".aif", ".aiff", ".flac", ".ogg", ".opus", ".caf"}
 WINDOWS = os.name == "nt"
-VERSION = "4.5"
+VERSION = "4.6"
 RELEASES = "https://api.github.com/repos/Mozaix/Musiplex/releases/latest"
 # MUSIPLEX_CONFIG: Musiplex Online gives everyone's server a folder of its own. On Windows they all kept their
 # things in %APPDATA% before 4.4, where Musiplex Online didn't find their keys: sign-in worked, music didn't.
@@ -176,6 +176,12 @@ CHART_GENRES = {"pop": 14, "rock": 21, "hip-hop/rap": 18, "hip hop": 18, "rap": 
                 "jazz": 11, "classical": 5, "latin": 12, "reggae": 24, "metal": 1153, "hard rock": 1152,
                 "blues": 2, "folk": 10, "singer/songwriter": 10, "k-pop": 51, "soundtrack": 16, "christian": 22,
                 "gospel": 22, "afrobeats": 1232, "house": 1050, "techno": 1050}
+
+
+def found_song(title, artist, album, preview, art, url) -> dict:
+    """A song found on the internet, with a cover big enough for a card."""
+    return {"title": title, "artist": artist, "album": album or "", "preview": preview or "",
+            "art": re.sub(r"/\d+x\d+bb", "/300x300bb", art or ""), "url": url or ""}
 
 
 class Stats:
@@ -990,6 +996,12 @@ class Session:
                 s["radio"] = "radio"
                 self.on_change()
             return
+        elif action == "shuffle" and c.get("value") in (0, 1, 2):
+            # 0 off, 1 Shuffle, 2 Smart Shuffle (4.6). Without a value, as older apps send it: the next of the three.
+            step = (2 if s.get("smart") else 1) if s["shuffle"] else 0
+            for _ in range((int(c["value"]) - step) % 3):
+                self.perform({"action": "shuffle"})
+            return
         elif action == "shuffle" and s["shuffle"] and not s.get("smart"):
             s["smart"] = True          # third setting: Smart Shuffle
         elif action == "shuffle":
@@ -1452,13 +1464,14 @@ class Server:
 
     def made_for_you(self, own: list[dict]) -> list[dict]:
         """The mixes your Mac made (4.1): it knows genres and plays this server doesn't, and then every
-        device shows the same ones. After a week without that Mac, the ones made here come first again."""
+        device shows the same ones. They're new every day, so after a day without that Mac the ones made here come
+        first again (4.6; a week before)."""
         sent = [{**m, "trackIDs": [i for i in m.get("trackIDs") or [] if i in self.library.by_id]}
                 for m in self.sent_mixes.get("lists") or []]
         sent = [m for m in sent if len(m["trackIDs"]) >= 5]
         if not sent:
             return own
-        if now() - self.sent_mixes.get("at", 0) < 7 * 86400:
+        if now() - self.sent_mixes.get("at", 0) < 26 * 3600:
             return sent
         have = {m["id"] for m in own}
         return own + [m for m in sent if m["id"] not in have]
@@ -1579,6 +1592,93 @@ class Server:
         if self.for_leader(request):
             return await self.proxy(request)
         return web.json_response(listening(self.library.tracks, self.stats.songs), headers={"Cache-Control": "no-store"})
+
+    async def suggestions(self, request):
+        """Home's suggestions (4.6): songs of yours you hardly play, and songs you don't have from Apple's free search
+        and charts (only artist and genre names are sent, and only while a Home shows that part). New every day."""
+        if not self.authorized(request):
+            return web.Response(status=401)
+        if self.for_leader(request):
+            return await self.proxy(request)
+        day, tracks, looking = time.strftime("%Y%m%d"), self.library.tracks, False
+        out = {"library": song_sense.suggested(tracks, self.stats.songs)}
+        if request.query.get("internet"):
+            kept = self.suggest = getattr(self, "suggest", None) or Library._load(CONFIG / "suggested.json", {})
+            task = getattr(self, "suggest_task", None)
+            if kept.get("day") != day and not (task and not task.done()) and now() - getattr(self, "suggest_tried", 0) > 300:
+                self.suggest_tried = now()
+                task = self.suggest_task = asyncio.ensure_future(self.find_suggestions(day, list(tracks)))
+            looking = bool(task and not task.done())
+            out["internet"] = kept.get("songs") or []
+        return web.json_response({**out, "looking": looking}, headers={"Cache-Control": "no-store"})
+
+    async def find_suggestions(self, day, tracks):
+        """Half by artists you play, half by others from the charts of the genres you play most."""
+        r, plays = random.Random(f"internet {day}"), {}
+        for t in tracks:
+            if t["artist"] and t["artist"] != "Unknown Artist":
+                plays[t["artist"]] = plays.get(t["artist"], 0) + 1 + 3 * self.stats.songs.get(t["id"], {}).get("p", 0)
+        artists = sorted(plays, key=lambda a: (-plays[a], a))
+        known, weight = {song_sense.primary(a) for a in artists}, {}
+        for t in tracks:
+            if (g := (t.get("genre") or "").strip().lower()) in CHART_GENRES:
+                weight[CHART_GENRES[g]] = weight.get(CHART_GENRES[g], 0) + 1 + 3 * self.stats.songs.get(t["id"], {}).get("p", 0)
+        some = artists[:24]
+        r.shuffle(some)
+        mine, others = [], []
+        for a in some[:8]:
+            mine += [s for s in await self.apple_songs(a, 25, artistTerm=True) if song_sense.primary(s["artist"]) == song_sense.primary(a)]
+            await asyncio.sleep(0.4)
+        for gid in sorted(weight, key=lambda g: (-weight[g], g))[:3] or [14, 18]:          # no genres: pop and hip-hop
+            others += [s for s in await self.apple_chart(gid, 100) if song_sense.primary(s["artist"]) not in known]
+        r.shuffle(mine)
+        r.shuffle(others)
+        have, per, out = {song_sense.key(t) for t in tracks}, {}, []
+        have |= {song_sense.key(s) for s in self.suggest.get("songs") or []}          # nor yesterday's
+        rows = [iter(mine), iter(others)]
+        while len(out) < 24 and rows:
+            for row in list(rows):
+                for s in row:
+                    k, who = song_sense.key(s), song_sense.primary(s["artist"])
+                    if k not in have and per.get(who, 0) < 2:
+                        have.add(k)
+                        per[who] = per.get(who, 0) + 1
+                        out.append(s)
+                        break
+                else:
+                    rows.remove(row)
+        if len(out) >= 5:                    # fewer: no internet, and yesterday's stay
+            self.suggest = {"day": day, "songs": out[:24]}
+            Library._save(CONFIG / "suggested.json", self.suggest)
+
+    async def apple_songs(self, term, limit, artistTerm=False):
+        """Songs from Apple's free music search: [{"title", "artist", "album", "preview", "art", "url"}]."""
+        try:
+            async with self.client.get("https://itunes.apple.com/search", timeout=ClientTimeout(total=12), params={
+                    "term": term, "media": "music", "entity": "song", "limit": str(limit), **({"attribute": "artistTerm"} if artistTerm else {})}) as r:
+                data = json.loads(await r.text())
+            return [found_song(x.get("trackName"), x.get("artistName"), x.get("collectionName"), x.get("previewUrl"),
+                               x.get("artworkUrl100"), x.get("trackViewUrl")) for x in data.get("results", []) if x.get("trackName") and x.get("artistName")]
+        except Exception:
+            return []
+
+    async def apple_chart(self, gid, limit=50):
+        """A genre's current top songs."""
+        try:
+            async with self.client.get(f"https://itunes.apple.com/us/rss/topsongs/limit={limit}/genre={gid}/json", timeout=ClientTimeout(total=12)) as r:
+                data = json.loads(await r.text())
+            out = []
+            for e in data.get("feed", {}).get("entry", []):
+                links = e.get("link") or []
+                preview = next((l["attributes"]["href"] for l in links if isinstance(l, dict)
+                                and l.get("attributes", {}).get("im:assetType") == "preview"), "")
+                title, artist = e.get("im:name", {}).get("label"), e.get("im:artist", {}).get("label")
+                if title and artist:
+                    out.append(found_song(title, artist, e.get("im:collection", {}).get("im:name", {}).get("label"), preview,
+                                          (e.get("im:image") or [{}])[-1].get("label", ""), e.get("id", {}).get("label")))
+            return out
+        except Exception:
+            return []
 
     async def file(self, request):
         if not self.authorized(request):
@@ -2112,45 +2212,22 @@ class Server:
                 artists[t["artist"]] = artists.get(t["artist"], 0) + 1 + self.stats.songs.get(t["id"], {}).get("p", 0)
         found, per_artist = [], {}
 
-        def add(title, artist, album, preview, art, url):
-            k = song_key(title, artist)
-            if not title or not artist or k in have or per_artist.get(artist.lower(), 0) >= 2:
-                return
-            have.add(k)
-            per_artist[artist.lower()] = per_artist.get(artist.lower(), 0) + 1
-            found.append({"title": title, "artist": artist, "album": album or "", "preview": preview or "",
-                          "art": (art or "").replace("100x100", "300x300"), "url": url or ""})
-
-        async def search(term, limit):
-            try:
-                async with self.client.get("https://itunes.apple.com/search",
-                                           params={"term": term, "media": "music", "entity": "song", "limit": str(limit)}) as r:
-                    data = json.loads(await r.text())
-                for x in data.get("results", []):
-                    add(x.get("trackName"), x.get("artistName"), x.get("collectionName"), x.get("previewUrl"),
-                        x.get("artworkUrl100"), x.get("trackViewUrl"))
-            except Exception:
-                pass
+        def add(songs):
+            for s in songs:
+                k = song_key(s["title"], s["artist"])
+                if k in have or per_artist.get(s["artist"].lower(), 0) >= 2:
+                    continue
+                have.add(k)
+                per_artist[s["artist"].lower()] = per_artist.get(s["artist"].lower(), 0) + 1
+                found.append(s)
 
         gid = CHART_GENRES.get(genre.lower())
         if gid:
-            try:
-                async with self.client.get(f"https://itunes.apple.com/us/rss/topsongs/limit=50/genre={gid}/json") as r:
-                    data = json.loads(await r.text())
-                for e in data.get("feed", {}).get("entry", []):
-                    links = e.get("link") or []
-                    preview = next((l["attributes"]["href"] for l in links if isinstance(l, dict)
-                                    and l.get("attributes", {}).get("im:assetType") == "preview"), "")
-                    art = (e.get("im:image") or [{}])[-1].get("label", "")
-                    add(e.get("im:name", {}).get("label"), e.get("im:artist", {}).get("label"),
-                        e.get("im:collection", {}).get("im:name", {}).get("label"), preview, art,
-                        e.get("id", {}).get("label"))
-            except Exception:
-                pass
+            add(await self.apple_chart(gid))
         for artist, _ in sorted(artists.items(), key=lambda kv: -kv[1])[:4]:
-            await search(artist, 15)
+            add(await self.apple_songs(artist, 15))
         if len(found) < 20:
-            await search(genre, 50)
+            add(await self.apple_songs(genre, 50))
         random.shuffle(found)
         return web.json_response(found[:40])
 
@@ -3027,6 +3104,7 @@ class Server:
         http.router.add_get("/catalog", self.catalog)
         http.router.add_get("/art/{id}", self.art)
         http.router.add_get("/stats", self.listening)
+        http.router.add_get("/suggested", self.suggestions)
         http.router.add_get("/file/{name}", self.file)
         http.router.add_get("/pair", self.pair)
         http.router.add_get("/focus", self.focus_state)

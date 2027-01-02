@@ -74,7 +74,7 @@ GOOGLE_AUTH = os.environ.get("MUSIPLEX_GOOGLE_AUTH_URL", "https://accounts.googl
 GOOGLE_TOKEN = os.environ.get("MUSIPLEX_GOOGLE_TOKEN_URL", "https://oauth2.googleapis.com/token")
 GOOGLE_ISSUERS = ("accounts.google.com", "https://accounts.google.com")
 ONLINE_WINDOW = 150     # seconds: a device that asked anything this recently counts as on
-PASSED = ("/catalog", "/art/", "/file/", "/stats", "/floaters/add", "/library/files", "/library/add", "/library/playlists")
+PASSED = ("/catalog", "/art/", "/file/", "/stats", "/suggested", "/floaters/add", "/library/files", "/library/add", "/library/playlists")
 CORS = {"Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Headers": "Content-Type, Authorization, Range, X-Musiplex",
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",

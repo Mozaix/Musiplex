@@ -11,7 +11,7 @@ struct FullPlayer: View {
         let track = model.shownTrack
         HStack(spacing: 0) {
             StagePlayer(track: track, state: state, position: { model.shownPosition },
-                        send: { model.send($0, value: $1) }, close: close, top: 10) {
+                        send: { $0 == "smart" ? model.smartShuffle() : model.send($0, value: $1) }, close: close, top: 10) {
                 Group {
                     if model.onlineHere { OnlineRecord(live: model.online.live) }
                     else { RecordView(id: track?.id, playing: state.isPlaying) }

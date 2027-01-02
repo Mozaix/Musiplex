@@ -11,7 +11,7 @@ struct Mix: Identifiable {
 }
 
 extension Recommender {
-    /// Everything for the Made for You page, stable for a day (Discover Weekly for a week).
+    /// Everything for the Made for You page, new every day (4.6: Discover too).
     ///
     /// Each song counts once however many copies there are, is in one mix at most, and only in a mix it
     /// fits (4.1.1): by its own genre, how it sounds (`energy`) and what its title says. A mix that can't
@@ -21,7 +21,7 @@ extension Recommender {
         guard songs.count >= 20 else { return [] }
         let map = genres(tracks), heard = heard(tracks)
         let byID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let day = UInt64(date.timeIntervalSince1970 / 86400)
+        let day = UInt64(Self.day(date))
         let sound = MoodSound(songs)
         let roomy = songs.count >= 150          // a small library can't fill seven mixes without sharing songs
         var taken = Set<String>()
@@ -33,10 +33,12 @@ extension Recommender {
         }
         /// Fills a mix with the best-scoring songs that aren't in one yet (nil = doesn't belong).
         func fill(_ id: String, _ name: String, _ line: String?, _ symbol: String, seed: UInt64, count: Int, least: Int = 10,
-                  random: Double = 1.4, _ score: (Track) -> Double?) {
+                  random: Double = 2, _ score: (Track) -> Double?) {
             var rng = SeededRandom(seed: seed)
             let scored = songs.compactMap { t -> (String, Double)? in
-                let r = Double.random(in: 0...random, using: &rng)
+                // Songs take turns, one day on and one day off, so tomorrow's mix isn't today's again (4.6).
+                let turn = random > 0 && (t.id.utf8.reduce(day) { $0 &+ UInt64($1) }) % 2 == 1 ? 1.8 : 0
+                let r = Double.random(in: 0...random, using: &rng) + turn
                 guard !taken.contains(t.id), let s = score(t) else { return nil }
                 return (t.id, s + r)
             }
@@ -49,9 +51,9 @@ extension Recommender {
         // The pickiest first, so they get the songs that fit them best.
         let cutoff = date.timeIntervalSince1970 - 45 * 86400
         fill("auto-forgotten", "Forgotten Favorites", "You loved these. It's been a while", "clock.arrow.circlepath",
-             seed: day, count: 30, least: 6, random: 0.01) { t in
+             seed: day, count: 30, least: 6, random: 1.6) { t in
             guard let h = heard[nameKey(t)], h.plays >= 3, h.last > 0, h.last < cutoff else { return nil }
-            return Double(h.plays)
+            return log1p(Double(h.plays))
         }
         fill("auto-mood-focus", "Focus", "Few words, steady flow", "brain.head.profile", seed: day &* 17 &+ 102, count: 30) { t in
             sound.focus(t, map[t.id]).map { $0 * 3 + max(like(t), 0) * 0.5 }
@@ -68,25 +70,24 @@ extension Recommender {
         var n = 0
         for g in taste where n < 3 {
             let id = "auto-mix-\(n + 1)"
-            fill(id, Self.mixName(g.genre), nil, "music.note.list", seed: day &* 31 &+ UInt64(n), count: 25, random: 1.2) { t in
+            fill(id, Self.mixName(g.genre), nil, "music.note.list", seed: day &* 31 &+ UInt64(n), count: 25, random: 2.2) { t in
                 map[t.id] == g.genre ? like(t) * 1.4 + (plays(t) == 0 ? 0.5 : 0) : nil
             }
             if made[id] != nil { n += 1 }
         }
 
-        // Discover Weekly: songs you own and have never played (any copy). Each genre gets places by how much
+        // Discover: songs you own and have never played (any copy). Each genre gets places by how much
         // you like it, not by how many songs it has, so it isn't all one genre.
         let share = Dictionary(taste.map { ($0.genre, $0.share) }, uniquingKeysWith: { a, _ in a })
-        let week = UInt64(date.timeIntervalSince1970 / (7 * 86400)) &+ 7
         let new = songs.filter { heard[nameKey($0)] == nil }
         let many = Dictionary(new.map { (map[$0.id] ?? "", 1.0) }, uniquingKeysWith: +)
-        var rng = SeededRandom(seed: week), draw: [String: Double] = [:]
+        var rng = SeededRandom(seed: day &* 7 &+ 7), draw: [String: Double] = [:]
         for t in songs {
             let x = Double.random(in: 1e-9...1, using: &rng), g = map[t.id] ?? ""
             if let n = many[g] { draw[t.id] = log(x) * n / max(share[g] ?? 0, 0.002).squareRoot() }
         }
-        fill("auto-discover", "Discover Weekly", "Songs you have but haven't played yet", "binoculars.fill",
-             seed: week, count: 30, random: 0) { heard[nameKey($0)] == nil ? draw[$0.id] : nil }
+        fill("auto-discover", "Discover", "Songs you have but haven't played yet", "binoculars.fill",
+             seed: day, count: 30, random: 0) { heard[nameKey($0)] == nil ? draw[$0.id] : nil }
         return ["auto-mix-1", "auto-mix-2", "auto-mix-3", "auto-discover", "auto-mood-chill", "auto-mood-energy",
                 "auto-mood-focus", "auto-forgotten"].compactMap { made[$0] }
     }

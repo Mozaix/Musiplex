@@ -38,7 +38,13 @@ final class PlayerCore {
     /// Songs loaded in either player (for the Sound tab to switch its effects on or off).
     var items: [AVPlayerItem] { players.compactMap(\.currentItem) }
 
+    /// A jump in the song that's still on its way: streamed, it can take a second or two. Until the sound is there
+    /// the player gives the old position, which went to every other device and moved them back (4.6).
+    private var jump: (to: Double, asked: Date, number: Int)?
+    private var jumps = 0
+
     var position: Double {
+        if let jump, Date().timeIntervalSince(jump.asked) < 8 { return jump.to }
         let t = player.currentTime().seconds
         return t.isFinite ? max(0, t) : 0
     }
@@ -79,6 +85,7 @@ final class PlayerCore {
               gainDB: Double = 0) {
         loadedID = id
         loadedOn = Date()
+        jump = nil
         gain = Float(pow(10, min(gainDB, 0) / 20))
         let outgoing = player
         let crossfading = fade > 0 && playing && outgoing.currentItem != nil && outgoing.rate > 0
@@ -178,7 +185,14 @@ final class PlayerCore {
     }
 
     func seek(_ t: Double) {
-        player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        jumps += 1
+        let number = jumps, near = CMTime(seconds: 0.05, preferredTimescale: 600)
+        jump = (max(0, t), Date(), number)
+        player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: near, toleranceAfter: near) { [weak self] _ in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { if self?.jump?.number == number { self?.jump = nil } }
+            }
+        }
     }
 
     func setPlaying(_ on: Bool) {
@@ -238,6 +252,22 @@ struct Heard {
     }
 }
 
+extension SessionState {
+    /// 0 off, 1 Shuffle, 2 Smart Shuffle.
+    var shuffleStep: Int { shuffle ? (smart == true ? 2 : 1) : 0 }
+
+    /// The Shuffle and Smart Shuffle buttons (4.6), each on or off by itself. A server from before 4.6 doesn't know
+    /// the value and goes one further for each "shuffle", so it gets as many as it takes. A newer one is there after
+    /// the first and ignores the rest.
+    func shuffle(to: Int) -> [Command] {
+        Array(repeating: Command(action: "shuffle", value: Double(to)), count: (to - shuffleStep + 3) % 3)
+    }
+    /// What pressing Shuffle does.
+    var shufflePressed: [Command] { shuffle(to: shuffle ? 0 : 1) }
+    /// What pressing Smart Shuffle does: off again leaves Shuffle on.
+    var smartPressed: [Command] { shuffle(to: smart == true ? 1 : 2) }
+}
+
 /// Runs a playback session. In authoritative mode (the Mac, or the phone when
 /// offline) it applies commands and owns the timeline. In follower mode (the
 /// phone while connected) it mirrors the state it is sent.
@@ -267,6 +297,11 @@ final class SessionController {
     @ObservationIgnored private var anchorPos = 0.0
     @ObservationIgnored private var anchorAt = Date()
     @ObservationIgnored private var loadedAt = Date.distantPast
+    /// A jump made on this device that the server hasn't confirmed yet (`jumpHere`).
+    @ObservationIgnored private var jumped: (song: String, to: Double, at: Date)?
+    /// The sound here fell behind after a jump, because the song had to load: tells the server where it really is.
+    @ObservationIgnored var onBehind: ((Double) -> Void)?
+    @ObservationIgnored private var mayReport = false
 
     init(device: String) {
         self.device = device
@@ -295,10 +330,38 @@ final class SessionController {
     /// Whether a song can play right now. Without a connection, one that can't is passed over.
     @ObservationIgnored var canPlay: (String) -> Bool = { _ in true }
 
-    /// Best current estimate of the playhead, for UI.
+    /// Best current estimate of the playhead, for UI. Where the sound is here, it's what you hear (4.6): by the
+    /// server's clock, lyrics ran ahead of a song that was still loading.
     var livePosition: Double {
-        guard isFollower else { return core.position }
-        return anchorPos + (state.isPlaying ? Date().timeIntervalSince(anchorAt) * (state.rate ?? 1) : 0)
+        guard isFollower, !(isAudibleHere && core.loadedID != nil && core.loadedID == state.currentID) else { return core.position }
+        return serverPosition
+    }
+
+    /// Where the server says the song is.
+    var serverPosition: Double {
+        anchorPos + (state.isPlaying ? Date().timeIntervalSince(anchorAt) * (state.rate ?? 1) : 0)
+    }
+
+    /// A tap on a lyric, or the progress bar let go: this device jumps at once (4.6). It used to wait for the
+    /// server's answer, and then only moved the sound when it was more than four seconds off, and not at all in a
+    /// song's first seconds, while the lyrics did move.
+    func jumpHere(to t: Double) {
+        guard isFollower, let id = state.currentID else { return }
+        let to = max(0, t)
+        anchorPos = to
+        anchorAt = Date()
+        jumped = (id, to, Date())
+        mayReport = true
+        if isAudibleHere, core.loadedID == id { core.seek(to) }
+        onApplied?()
+    }
+
+    /// Play or pause pressed on this device, before the server answers.
+    func setPlayingHere(_ playing: Bool) {
+        anchorPos = serverPosition
+        anchorAt = Date()
+        state.isPlaying = playing
+        core.setPlaying(sounds)
     }
 
     /// State with a fresh position, for sending to followers.
@@ -391,12 +454,12 @@ final class SessionController {
             guard let d = c.text, !d.isEmpty else { return }
             state.activeDevice = d
         case "shuffle":
-            // Off → Shuffle → Smart Shuffle → off.
-            if state.shuffle, state.smart != true {
-                state.smart = true
-                break
-            }
-            state.smart = nil
+            // With a value: 0 off, 1 Shuffle, 2 Smart Shuffle (4.6). Without one, as older apps send it: the next of
+            // the three.
+            let to = c.value.map { min(max(Int($0), 0), 2) } ?? (state.shuffleStep + 1) % 3
+            guard to != state.shuffleStep else { return }
+            state.smart = to == 2 ? true : nil
+            guard state.shuffle != (to > 0) else { break }
             state.shuffle.toggle()
             if state.shuffle {
                 unshuffled = state.queue
@@ -494,11 +557,14 @@ final class SessionController {
     // MARK: Follower
 
     func follow(_ s: SessionState) {
+        // Someone jumped in the song (here or on another device), however little: the sound goes there too.
+        let same = isFollower && s.currentID == state.currentID && s.isPlaying == state.isPlaying
+        let moved = same && jumped == nil && abs(s.position - serverPosition) > 1.5
         isFollower = true
         carrying = false
         if state != s { state = s }
         heard.saw(s.currentID)
-        sync(position: s.position)
+        sync(position: s.position, moved: moved)
     }
 
     func tick(position: Double, isPlaying: Bool) {
@@ -507,13 +573,27 @@ final class SessionController {
         sync(position: position)
     }
 
-    private func sync(position: Double) {
-        anchorPos = position
-        anchorAt = Date()
+    /// True while the server still talks about the time before a jump made here.
+    private func before(_ position: Double) -> Bool {
+        guard let j = jumped else { return false }
+        let since = Date().timeIntervalSince(j.at)
+        let expected = j.to + (state.isPlaying ? since * (state.rate ?? 1) : 0)
+        if j.song == state.currentID, since < 4, abs(position - expected) > 1.5 { return true }
+        jumped = nil
+        return false
+    }
+
+    private func sync(position: Double, moved: Bool = false) {
+        let late = before(position)
+        if !late {
+            anchorPos = position
+            anchorAt = Date()
+        }
         // The session's volume, so the Mac's slider sets it on the phone that's playing too (3.3.8),
         // like the Android app. Under the phone's own volume, which no app can change.
         core.volume = isAudibleHere ? Float(min(max(state.volume, 0), 1)) : 0
         defer { onApplied?() }
+        if late { core.setPlaying(sounds); return }
         guard let id = state.currentID, let url = resolveURL(id) else {
             core.unload()
             return
@@ -530,8 +610,19 @@ final class SessionController {
             // Muted mirrors stay tight; the device you're listening on only
             // jumps if it's well out (a small drift isn't worth an audible skip).
             let limit = isAudibleHere ? 4.0 : 2.0
-            if !core.isBuffering, Date().timeIntervalSince(loadedAt) > 5, abs(core.position - position) > limit {
-                core.seek(position)
+            let off = abs(core.position - position)
+            if moved {
+                if off > 0.5 { core.seek(position) }
+            } else if !core.isBuffering, Date().timeIntervalSince(loadedAt) > 5, off > limit {
+                if isAudibleHere, mayReport, core.position < position, off < 30, let onBehind {
+                    // Loading after the jump took this long. Skipping ahead would only make it load again.
+                    mayReport = false
+                    anchorPos = core.position
+                    jumped = state.currentID.map { ($0, core.position, Date()) }
+                    onBehind(core.position)
+                } else {
+                    core.seek(position)
+                }
             }
             core.setPlaying(sounds)
         }

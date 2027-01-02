@@ -67,7 +67,7 @@ final class LibraryStore {
         guessMoment = moment
         onChange?()
     }
-    /// Daily Mixes, Discover Weekly, moods and Forgotten Favorites (Made for You).
+    /// Daily Mixes, Discover, moods and Forgotten Favorites (Made for You).
     private(set) var mixes: [Mix] = []
 
     // MARK: Edited song info and volume leveling

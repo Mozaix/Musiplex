@@ -84,6 +84,7 @@ final class OnlineLive {
             return localID(song).flatMap(localFile) ?? fileURL(song)
         }
         player.durationOf = { [unowned self] id in songs[id]?.duration ?? 0 }
+        player.onBehind = { [unowned self] at in transmit(Message(type: "command", command: Command(action: "seek", value: at))) }
     }
 
     /// The song another device is playing (or paused on) through Musiplex Online, with where.
@@ -150,12 +151,27 @@ final class OnlineLive {
         if ["toggle", "pause", "resume"].contains(action), let s = state, isAudibleHere, mirror == nil {
             player.tick(position: player.core.position, isPlaying: action == "toggle" ? s.isPlaying : action == "resume")
         }
+        if action == "seek", let value {                // at once, in the sound and the lyrics (4.6)
+            position = value
+            positionAt = Date()
+            jumped = (state?.currentID, value, Date())
+            if isAudibleHere, mirror == nil { player.jumpHere(to: value) }
+        }
         var command = Command(action: action, value: value, text: text)
         if action == "prev", let s = state, let back = heard.back(s, position: livePosition) { command = back }
         transmit(Message(type: "command", command: command))
         expectAnswer()
     }
     @ObservationIgnored private var heard = Heard()
+    @ObservationIgnored private var jumped: (song: String?, to: Double, at: Date)?
+    /// True while the server still talks about the time before a jump made here.
+    private func late(_ at: Double, _ song: String?) -> Bool {
+        guard let j = jumped else { return false }
+        let since = Date().timeIntervalSince(j.at)
+        if j.song == song, since < 4, abs(at - j.to - (isPlaying ? since * (state?.rate ?? 1) : 0)) > 1.5 { return true }
+        jumped = nil
+        return false
+    }
     @ObservationIgnored private var heardFrom = Date()              // the server's last word
     @ObservationIgnored private var checking: Task<Void, Never>?
 
@@ -418,8 +434,10 @@ final class OnlineLive {
                 if let id = m.state?.currentID, songs[id] == nil { await loadSongs() }
                 if let s = m.state { take(s) }
             case "tick":
-                position = m.position ?? position
-                positionAt = Date()
+                if let at = m.position, !late(at, state?.currentID) {
+                    position = at
+                    positionAt = Date()
+                }
                 if let playing = m.isPlaying, var s = state, s.isPlaying != playing { s.isPlaying = playing; state = s }
                 if isAudibleHere { player.tick(position: m.position ?? 0, isPlaying: m.isPlaying ?? false) }
             case "devices":
@@ -449,8 +467,10 @@ final class OnlineLive {
         if mirror == nil, adopt(s) { shareJam(); return }
         let wasHere = isAudibleHere
         state = s
-        position = s.position
-        positionAt = Date()
+        if !late(s.position, s.currentID) {
+            position = s.position
+            positionAt = Date()
+        }
         if s.activeDevice == deviceID {
             if !wasHere {
                 attached = true
