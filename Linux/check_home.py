@@ -4,7 +4,9 @@ and sign-in keys aren't readable on the disk. Starts one of its own, on other po
 import asyncio
 import json
 import os
+import signal
 import subprocess
+import time
 import sys
 import tempfile
 from pathlib import Path
@@ -42,18 +44,26 @@ async def main(tmp: Path):
 
     print("A server of its own")
     log = open(tmp / "log", "w")
-    server = subprocess.Popen([sys.executable, str(HERE / "musiplex_server.py"), "--music", str(tmp / "music"), "--port-offset", str(OFFSET)], stdout=log, stderr=log)
+    server = subprocess.Popen([sys.executable, "-X", "faulthandler", str(HERE / "musiplex_server.py"), "--music", str(tmp / "music"), "--port-offset", str(OFFSET)], stdout=log, stderr=log)
     at, ws = f"http://127.0.0.1:{7860 + OFFSET}", f"ws://127.0.0.1:{7861 + OFFSET}/"
     try:
         async with ClientSession() as http:
-            for _ in range(80):
+            started = time.time()
+            while True:
                 try:
                     async with http.get(at + "/ping") as r:
                         if r.status == 200:
                             break
                 except OSError:
                     pass
+                if server.poll() is not None or time.time() - started > 60:
+                    if server.poll() is None and os.name != "nt":
+                        server.send_signal(signal.SIGABRT)            # says where it hangs
+                    await asyncio.sleep(1)
+                    print((tmp / "log").read_text()[-4000:])
+                    raise SystemExit(f"  WRONG: the server {'stopped' if server.poll() is not None else 'did not answer'} ({time.time() - started:.0f} s)")
                 await asyncio.sleep(0.25)
+            print(f"  (it answered after {time.time() - started:.1f} s)", flush=True)
             async with http.get(at + "/local/token") as r:
                 me = await r.json()
             for origin, want in ((None, True), ("null", True), ("http://192.168.1.9:7860", True), ("https://evil.example", False)):
