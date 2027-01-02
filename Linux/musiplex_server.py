@@ -1137,7 +1137,7 @@ class Session:
         return out
 
     def mixes(self) -> list[dict]:
-        """Made for You: a mix per favourite genre, Discover Weekly, moods, Forgotten Favorites (song_sense.py)."""
+        """Made for You: a mix per favourite genre, Discover, moods, Forgotten Favorites (song_sense.py)."""
         return song_sense.mixes(self.lib.tracks, self.stats.songs)
 
     def _smart_and_autoplay(self):
@@ -2986,13 +2986,22 @@ class Server:
         ip = self.lan_ip()
         if not ip:
             return None
-        info = ServiceInfo("_musiplex._tcp.local.", f"{self.name}._musiplex._tcp.local.",
-                           addresses=[socket.inet_aton(ip)], port=self.ws_port,
-                           properties={"ip": ip, "http": str(self.http_port), "ws": str(self.ws_port)},
-                           server=f"{socket.gethostname()}.local.")
-        zc = AsyncZeroconf(ip_version=IPVersion.V4Only)
-        await zc.async_register_service(info)
-        return zc
+        # A name on the network has room for 63 bytes, and some computers' names are longer (4.5).
+        short = lambda text: text.encode()[:63].decode(errors="ignore").strip()
+        zc = None
+        try:
+            info = ServiceInfo("_musiplex._tcp.local.", f"{short(self.name) or 'Musiplex'}._musiplex._tcp.local.",
+                               addresses=[socket.inet_aton(ip)], port=self.ws_port,
+                               properties={"ip": ip, "http": str(self.http_port), "ws": str(self.ws_port)},
+                               server=f"{short(socket.gethostname().split('.')[0]) or 'musiplex'}.local.")
+            zc = AsyncZeroconf(ip_version=IPVersion.V4Only)
+            await zc.async_register_service(info)
+            return zc
+        except Exception as e:       # devices can still connect by address
+            print(f"  not announced on the network: {type(e).__name__}: {e}", flush=True)
+            if zc:
+                await zc.async_close()
+            return None
 
     async def run(self):
         self.client = ClientSession(timeout=ClientTimeout(total=None, connect=4, sock_read=30))

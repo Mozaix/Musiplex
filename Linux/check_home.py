@@ -44,7 +44,8 @@ async def main(tmp: Path):
 
     print("A server of its own")
     log = open(tmp / "log", "w")
-    server = subprocess.Popen([sys.executable, "-X", "faulthandler", str(HERE / "musiplex_server.py"), "--music", str(tmp / "music"), "--port-offset", str(OFFSET)], stdout=log, stderr=log)
+    server = subprocess.Popen([sys.executable, "-X", "faulthandler", str(HERE / "musiplex_server.py"), "--music", str(tmp / "music"), "--port-offset", str(OFFSET),
+                               "--name", "A computer with a name that is far longer than the network has room for é"], stdout=log, stderr=log)
     at, ws = f"http://127.0.0.1:{7860 + OFFSET}", f"ws://127.0.0.1:{7861 + OFFSET}/"
     try:
         async with ClientSession() as http:
