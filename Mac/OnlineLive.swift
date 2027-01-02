@@ -224,7 +224,7 @@ final class OnlineLive {
     /// The Mac's own music just started: the session pauses if it was playing here, and the player
     /// bar goes back to the Mac's own music.
     func localStarted() {
-        if isAudibleHere, isPlaying, mirror == nil { send("pause") }
+        if isPlaying, mirror == nil { send("pause") }        // also on another device: the last one to play leads (4.6)
         if attached { attached = false }
     }
 
@@ -233,6 +233,8 @@ final class OnlineLive {
     func localChanged(queue: [String], index: Int, describe: (String) -> (title: String, artist: String)?) {
         guard !taking else { return }                                  // the session's own change: nothing to tell it
         let now = localNow()
+        if now.playing, !localWas.playing || localWas.list != queue.first { localSince = Date() }      // (not each next song)
+        localWas = (now.playing, queue.first)
         guard !split, canPlay, task != nil, queue.indices.contains(index) else {
             if now.playing { localStarted() }
             return
@@ -334,7 +336,7 @@ final class OnlineLive {
             var wait: Double = 3
             while !Task.isCancelled {
                 guard let self else { return }
-                if await self.runOnce() { wait = 3 } else { wait = min(wait * 2, 20) }
+                if await self.runOnce() { wait = 3; self.lostAt = self.heardFrom } else { wait = min(wait * 2, 20) }
                 self.clear()
                 if self.split { return }
                 try? await Task.sleep(for: .seconds(wait))
@@ -404,7 +406,17 @@ final class OnlineLive {
                 }
             }
         }
-        defer { alive.cancel() }
+        // On the backup server: to the main one as soon as it answers, where your other devices are (4.6).
+        let home = Task {
+            while at != account.main, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(15))
+                if !Task.isCancelled, await OnlineAccount.mainIsBack(account, token: token, using: at) {
+                    task.cancel(with: .goingAway, reason: nil)
+                    return
+                }
+            }
+        }
+        defer { alive.cancel(); home.cancel() }
         while !Task.isCancelled {
             guard let incoming = try? await task.receive() else { break }
             heardFrom = Date()
@@ -429,7 +441,7 @@ final class OnlineLive {
             case "standby":
                 canPlay = true
                 // The connection came back while the Mac played on: your phone shows its song again.
-                if mirror == nil, localNow().playing, !isPlaying || isAudibleHere { showLocal() }
+                if mirror == nil, localNow().playing, !isPlaying || isAudibleHere || localSince > lostAt { showLocal() }
             case "state", "promoted":
                 if let id = m.state?.currentID, songs[id] == nil { await loadSongs() }
                 if let s = m.state { take(s) }
@@ -466,6 +478,7 @@ final class OnlineLive {
         if let m = mirror, followMirror(m, s) { shareJam(); return }
         if mirror == nil, adopt(s) { shareJam(); return }
         let wasHere = isAudibleHere
+        let starts = started(s)
         state = s
         if !late(s.position, s.currentID) {
             position = s.position
@@ -477,10 +490,30 @@ final class OnlineLive {
                 onAudible()
             }
             player.follow(s)
-        } else if player.core.loadedID != nil {
-            player.follow(SessionState(activeDevice: ""))
+        } else {
+            if player.core.loadedID != nil { player.follow(SessionState(activeDevice: "")) }
+            // Music started on another device (4.6): the last one to play leads, so its song comes into the player
+            // bar, and what this Mac played by itself pauses.
+            if starts, nowPlaying != nil {
+                if localNow().playing { onAudible() }
+                hiddenSong = nil
+                attached = true
+            }
         }
     }
+
+    /// Another device just began to play (not: it's still playing, or went on to the next song).
+    private func started(_ s: SessionState) -> Bool {
+        guard s.isPlaying, s.activeDevice != deviceID, s.currentID != nil else { return false }
+        // Just connected, and this Mac began its own song while there was no connection: then the Mac was last.
+        if fresh, localNow().playing, localSince > lostAt { return false }
+        guard let was = state else { return true }
+        return !was.isPlaying || was.activeDevice != s.activeDevice || was.queue != s.queue
+    }
+    /// When this Mac's own music last began, and when the connection ended.
+    @ObservationIgnored private var localSince = Date.distantPast
+    @ObservationIgnored private var lostAt = Date.distantPast
+    @ObservationIgnored private var localWas: (playing: Bool, list: String?) = (false, nil)
 
     /// The session plays on this Mac, but not (yet) as the Mac's own music: Musiplex was reopened, the
     /// connection came back, or your phone moved the music here. When every song coming up is in this Mac's

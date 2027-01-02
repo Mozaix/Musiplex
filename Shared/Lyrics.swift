@@ -27,9 +27,17 @@ struct SongLyrics: Codable, Equatable, Sendable {
     var isEmpty: Bool { (synced ?? "").isEmpty && (plain ?? "").isEmpty && !instrumental }
 
     var lines: [LyricLine] {
-        if let synced, !synced.isEmpty { return Self.parse(synced) }
-        return (plain ?? "").split(separator: "\n", omittingEmptySubsequences: false)
-            .map { LyricLine(time: -1, text: String($0)) }
+        if let synced, !synced.isEmpty {
+            let timed = Self.parse(synced)
+            if !timed.isEmpty { return timed }
+        }
+        return (plain ?? "").split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            .map { LyricLine(time: -1, text: String($0)) }.filter { !Self.credit($0.text) }
+    }
+
+    /// "作词 : …", "作曲 : …": who wrote it, which some entries carry as lines of the song.
+    static func credit(_ text: String) -> Bool {
+        text.range(of: #"^\s*(作词|作詞|作曲|编曲|編曲|制作人|製作人|混音|母带|录音|监制)[^:：]{0,12}[:：]"#, options: .regularExpression) != nil
     }
 
     var timed: Bool { !(synced ?? "").isEmpty }
@@ -37,8 +45,9 @@ struct SongLyrics: Codable, Equatable, Sendable {
     /// Parses LRC: each line can carry several times ("[00:12.30][01:02.00] words").
     static func parse(_ lrc: String) -> [LyricLine] {
         var out: [LyricLine] = []
-        for raw in lrc.split(separator: "\n") {
-            var rest = Substring(raw)
+        // Any kind of line ending: to Swift "\r\n" is one character, and not "\n".
+        for raw in lrc.split(whereSeparator: \.isNewline) {
+            var rest = raw.drop { $0.isWhitespace || $0 == "\u{FEFF}" }
             var times: [Double] = []
             while rest.hasPrefix("["), let close = rest.firstIndex(of: "]") {
                 let tag = rest[rest.index(after: rest.startIndex)..<close]
@@ -47,6 +56,7 @@ struct SongLyrics: Codable, Equatable, Sendable {
                 rest = rest[rest.index(after: close)...]
             }
             let text = rest.trimmingCharacters(in: .whitespaces)
+            if Self.credit(text) { continue }
             for t in times { out.append(LyricLine(time: t, text: text)) }
         }
         return out.sorted { $0.time < $1.time }
@@ -161,7 +171,7 @@ final class LyricsStore {
 
     /// Index of the line being sung at `time` (nil before the first).
     func lineIndex(at time: Double) -> Int? {
-        guard lyrics?.timed == true, let first = lines.first, time >= first.time - 0.2 else { return nil }
+        guard lyrics?.timed == true, let first = lines.first, first.time >= 0, time >= first.time - 0.2 else { return nil }
         var lo = 0, hi = lines.count - 1
         while lo < hi {
             let mid = (lo + hi + 1) / 2

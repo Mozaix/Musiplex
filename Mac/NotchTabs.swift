@@ -266,7 +266,7 @@ struct NotchMusic: View {
             icon("sparkles", active: state.smart == true) { model.smartShuffle() }.help("Smart Shuffle").accessibilityLabel("Smart Shuffle")
             icon("backward.fill", size: 17) { model.send("prev") }
             Button { model.send("toggle") } label: {
-                Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
+                SwapIcon(state.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 16, weight: .bold)).foregroundStyle(.black)
                     .frame(width: 38, height: 38).background(Theme.accent, in: Circle())
             }
@@ -612,12 +612,8 @@ struct NotchSwitch: ToggleStyle {
             HStack(spacing: 10) {
                 configuration.label
                 Spacer(minLength: 8)
-                ZStack(alignment: configuration.isOn ? .trailing : .leading) {
-                    Capsule().fill(configuration.isOn ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color.white.opacity(0.18)))
-                    Circle().fill(.white).padding(2)
-                }
-                .frame(width: 30, height: 17)
-                .animation(.spring(duration: 0.25), value: configuration.isOn)
+                Toggle("", isOn: configuration.$isOn).toggleStyle(BouncySwitch(bare: true, width: 30, height: 17))
+                    .allowsHitTesting(false)
             }
             .contentShape(Rectangle())
         }

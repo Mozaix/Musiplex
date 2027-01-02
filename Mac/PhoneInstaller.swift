@@ -529,7 +529,7 @@ struct PhoneAppCard: View {
                     .buttonStyle(.link).tint(Theme.accent)
                     .sheet(isPresented: $guide) { PhoneInstallGuide { guide = false } }
                 Toggle("Refresh by itself in the last two days, when the device is near and nothing is playing", isOn: $phone.automatic)
-                    .toggleStyle(.switch)
+                    .toggleStyle(BouncySwitch())
                 Text("Apps you put on an iPhone or iPad with a free Apple account stop opening after 7 days. This renews Musiplex and updates it to the newest version. Your downloads and sign-in stay; Musiplex there closes for a moment. It uses Xcode and the Apple account you signed in to there.")
                     .font(.caption).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
             }

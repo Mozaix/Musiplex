@@ -3,6 +3,7 @@ import SwiftUI
 /// The iPhone's menu: a panel that slides in from the left, with every page in it.
 /// (The iPad has room for tabs, so it keeps them.)
 struct PhoneSidebar: View {
+    @Environment(\.accessibilityReduceMotion) private var still
     static let width: CGFloat = 296
 
     @Environment(PhoneModel.self) private var model
@@ -66,9 +67,9 @@ struct PhoneSidebar: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     section("Library")
-                    ForEach([PhoneTab.home, .songs, .albums, .artists, .playlists, .downloaded, .floaters]) { row($0) }
+                    ForEach(Array([PhoneTab.home, .songs, .albums, .artists, .playlists, .downloaded, .floaters].enumerated()), id: \.element) { i, t in row(t).offset(x: late(i)) }
                     section("Tools").padding(.top, 16)
-                    ForEach([PhoneTab.sound, .focus, .history, .settings]) { row($0) }
+                    ForEach(Array([PhoneTab.sound, .focus, .history, .settings].enumerated()), id: \.element) { i, t in row(t).offset(x: late(i + 7)) }
                     if StandBy.shared.settings.on { actionRow(StandBy.symbol, "StandBy") { StandBy.shared.show() } }
                     actionRow("globe", "Browser", action: showBrowser)
                     // December 1 – January 1 only.
@@ -154,6 +155,9 @@ struct PhoneSidebar: View {
                 .ignoresSafeArea()
         }
     }
+
+    /// Rows further down come in later (4.6). It follows your finger, like the menu itself.
+    private func late(_ i: Int) -> CGFloat { still ? 0 : -CGFloat(i + 1) * 9 * (1 - progress) }
 
     private func section(_ title: String) -> some View {
         Text(title.uppercased()).font(.caption2.weight(.bold)).kerning(0.8).foregroundStyle(Theme.dim)

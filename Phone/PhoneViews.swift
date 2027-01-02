@@ -13,6 +13,7 @@ struct MusiplexPhoneApp: App {
             PhoneRoot()
                 .environment(model)
                 .looked()
+                .toggleStyle(BouncySwitch())
         }
         .onChange(of: phase) { _, new in
             model.setActive(new == .active)
@@ -74,6 +75,8 @@ enum PhoneRoute: Hashable {
 }
 
 struct PhoneRoot: View {
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var searching = false
     @Environment(PhoneModel.self) private var model
     /// The mini player's artwork grows into the full player's (like Apple Music).
     @Namespace private var playerSpace
@@ -186,16 +189,6 @@ struct PhoneRoot: View {
                         .padding(.horizontal, 16).padding(.bottom, 12)
                     }
 
-                    if tab != .playlists, !tab.isTool {
-                        HStack(spacing: 8) {
-                            Image(systemName: "magnifyingglass").foregroundStyle(Theme.dim)
-                            TextField("Search", text: $search).autocorrectionDisabled()
-                        }
-                        .padding(.horizontal, 12).padding(.vertical, 9)
-                        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .padding(.horizontal, 16).padding(.bottom, 10)
-                    }
-
                     if tab != .downloaded, tab != .home, !tab.isTool { DownloadAllBanner() }
 
                     content
@@ -268,11 +261,13 @@ struct PhoneRoot: View {
                             }
                             withAnimation(.spring(duration: 0.35)) { dragDown = 0 }
                         })
-                    .transition(.move(edge: .bottom))
+                    .transition(.genie(to: 0.5, still: still))
                     .zIndex(1)
             }
         }
         .animation(.spring(response: 0.42, dampingFraction: 0.86), value: model.showPlayer)
+        .overlay { ArcLayer() }
+        .edgeGlow(model.link == .connecting || model.link == .searching, corner: UIDevice.current.userInterfaceIdiom == .pad ? 18 : 54)
         .alert("New Playlist", isPresented: Binding(get: { model.newPlaylistIDs != nil }, set: { if !$0 { model.newPlaylistIDs = nil } })) {
             TextField("Playlist name", text: $newPlaylistName)
             Button("Create") {
@@ -494,11 +489,15 @@ struct PhoneRoot: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Menu")
-                Text(tab.label).font(.title.bold()).lineLimit(1).minimumScaleFactor(0.7).layoutPriority(1)
-                Spacer(minLength: 4)
+                if !wideSearch {
+                    MorphText(tab.label).font(.title.bold()).lineLimit(1).minimumScaleFactor(0.7).layoutPriority(1).transition(.opacity)
+                    Spacer(minLength: 4)
+                }
+                if canSearch { SearchPill(text: $search, open: $searching) }
             } else {
                 Text("Musiplex").font(.largeTitle.bold())
                 Spacer()
+                if canSearch { SearchPill(text: $search, open: $searching, widest: 300).padding(.trailing, 4) }
                 if StandBy.shared.settings.on {
                     Button { StandBy.shared.show() } label: {
                         Image(systemName: StandBy.symbol).font(.title3).foregroundStyle(Theme.accent)
@@ -533,15 +532,21 @@ struct PhoneRoot: View {
                     } else {
                         Circle().fill(model.link == .wifi ? Color.green : Color.gray).frame(width: 8, height: 8)
                     }
-                    Text(linkLabel).font(.footnote.weight(.semibold)).lineLimit(1)
+                    if !(PhoneTab.usesSidebar && wideSearch) { MorphText(linkLabel).font(.footnote.weight(.semibold)).lineLimit(1) }     // just the dot beside an open search
                 }
                 .padding(.horizontal, 12).padding(.vertical, 7)
                 .background(Theme.raised, in: Capsule())
                 .foregroundStyle(Theme.text)
             }
+            .accessibilityLabel(linkLabel)
+            .layoutPriority(0.5)            // the name before the empty room beside it
         }
         .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, PhoneTab.usesSidebar ? 10 : 14)
     }
+
+    private var canSearch: Bool { tab != .playlists && !tab.isTool && tab != .settings }
+    /// The search field has the header to itself (4.6).
+    private var wideSearch: Bool { canSearch && (searching || !search.isEmpty) }
 
     private var linkLabel: String {
         switch model.link {
@@ -592,11 +597,7 @@ struct FloatersPanel: View {
                             Text(status(item)).font(.footnote).foregroundStyle(item.status == .failed ? .orange : Theme.dim).lineLimit(1)
                         }
                         Spacer(minLength: 8)
-                        if case .sending(let p) = item.status {
-                            ProgressView(value: p).progressViewStyle(.circular).tint(Theme.accent).frame(width: 22)
-                        } else if item.status == .sent {
-                            Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent)
-                        }
+                        if let p = sending(item) { RingCheck(progress: p, done: item.status == .sent) }
                     }
                     .padding(.horizontal, 16).padding(.vertical, 7)
                 }
@@ -622,6 +623,12 @@ struct FloatersPanel: View {
                 TrackRows(tracks: model.floating)
             }
         }
+    }
+
+    /// How far it is on its way; 1 once it's there.
+    private func sending(_ item: PhoneFloaters.Item) -> Double? {
+        if case .sending(let p) = item.status { return p }
+        return item.status == .sent ? 1 : nil
     }
 
     private func status(_ item: PhoneFloaters.Item) -> String {
@@ -849,7 +856,7 @@ struct DownloadAllBanner: View {
             HStack(spacing: 12) {
                 ProgressView().tint(Theme.text)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Downloading \(busy) song\(busy == 1 ? "" : "s")…").font(.subheadline.weight(.semibold))
+                    Text("Downloading \(busy) song\(busy == 1 ? "" : "s")…").odometer(busy).font(.subheadline.weight(.semibold))
                     Group {
                         if model.link == .nearby {
                             Text("Over Bluetooth — keep the devices close")
@@ -1066,7 +1073,7 @@ struct PhoneRow: View {
         let progress = model.downloads.progress[track.id]
         let playable = downloaded || model.isLinked
         HStack(spacing: 12) {
-            ArtworkView(id: track.id, radius: 6).frame(width: 48, height: 48)
+            ArtworkView(id: track.id, radius: 6).frame(width: 48, height: 48).arcStart(track.id)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     if current, playing {
@@ -1079,16 +1086,8 @@ struct PhoneRow: View {
             }
             Spacer(minLength: 8)
             Group {
-                if downloaded {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent)
-                } else if let progress {
-                    ZStack {
-                        Circle().stroke(Theme.text.opacity(0.15), lineWidth: 3)
-                        Circle().trim(from: 0, to: max(0.03, progress))
-                            .stroke(Theme.accent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                    }
-                    .frame(width: 20, height: 20)
+                if downloaded || progress != nil {
+                    RingCheck(progress: progress ?? 1, done: downloaded)
                 } else if model.isLinked {
                     Button { model.download(track) } label: {
                         Image(systemName: "arrow.down.circle").foregroundStyle(Theme.dim)
@@ -1100,6 +1099,7 @@ struct PhoneRow: View {
             .frame(width: 32, height: 32)
         }
         .padding(.horizontal, 16).padding(.vertical, 7)
+        .geometryGroup()                // a new download ring moves along with its row
         .opacity(playable ? 1 : 0.4)
         .contextMenu {
             if downloaded {
@@ -1108,8 +1108,8 @@ struct PhoneRow: View {
                 Button("Download", systemImage: "arrow.down.circle") { model.download(track) }
             }
             if model.isLinked {
-                Button("Play Next", systemImage: "text.insert") { model.send(Command(action: "playNext", ids: [track.id])) }
-                Button("Add to Queue", systemImage: "text.append") { model.send(Command(action: "enqueue", ids: [track.id])) }
+                Button("Play Next", systemImage: "text.insert") { model.send(Command(action: "playNext", ids: [track.id])); Arc.shared.fly(track.id) }
+                Button("Add to Queue", systemImage: "text.append") { model.send(Command(action: "enqueue", ids: [track.id])); Arc.shared.fly(track.id) }
                 Button("Start Song Radio", systemImage: "dot.radiowaves.left.and.right") { model.startRadio(song: track.id) }
                 Button("Artist Radio", systemImage: "music.mic") { model.startRadio(artist: track.artist) }
             }
@@ -1139,15 +1139,16 @@ struct MiniPlayer: View {
             RecordView(id: track?.id, playing: state.isPlaying, small: true)
                 .matchedGeometryEffect(id: "art", in: space)
                 .frame(width: 48, height: 48)
+                .arcTarget()
             VStack(alignment: .leading, spacing: 2) {
-                Text(track?.title ?? "").font(.subheadline.weight(.semibold)).lineLimit(1)
+                MorphText(track?.title ?? "").font(.subheadline.weight(.semibold)).lineLimit(1)
                 Label(audible == model.deviceID ? "On this \(model.deviceWord)" : "On \(model.deviceName(audible))",
                       systemImage: audible == "mac" ? "laptopcomputer" : (audible == model.deviceID ? model.kind == "ipad" ? "ipad" : "iphone" : "iphone"))
                     .font(.caption2.weight(.medium)).foregroundStyle(Theme.accent).lineLimit(1)
             }
             Spacer(minLength: 4)
             Button { model.send("toggle") } label: {
-                Image(systemName: state.isPlaying ? "pause.fill" : "play.fill").font(.title3).frame(width: 40, height: 40)
+                SwapIcon(state.isPlaying ? "pause.fill" : "play.fill").font(.title3).frame(width: 40, height: 40)
             }
             Button { model.send("next") } label: {
                 Image(systemName: "forward.fill").frame(width: 36, height: 40)
@@ -1222,6 +1223,7 @@ struct PhoneHome: View {
     @Environment(PhoneModel.self) private var model
     @AppStorage(HomeLayout.key) private var layout = HomeLayout.standard
     @State private var editing = false
+    @State private var open = false
     let openTab: (PhoneTab) -> Void
 
     /// Albums, newest first (by the newest song in each).
@@ -1241,6 +1243,7 @@ struct PhoneHome: View {
         } else {
             Text(PhoneTab.greeting).pageTitle(22).padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 12)
         }
+        Color.clear.frame(height: 0).onAppear { open = true }
         if let ends = AppExpiry.mine, ends.timeIntervalSinceNow < 2 * 86400 {
             // Put on with a free Apple account: it stops opening after 7 days (4.2).
             Label("Musiplex stops opening on \(AppExpiry.line(ends)). On your Mac, open Musiplex and press Refresh.", systemImage: "clock.badge.exclamationmark")
@@ -1252,7 +1255,9 @@ struct PhoneHome: View {
             EmptyState(tab: .songs)
         } else {
             let albums = recentAlbums
-            ForEach(layout.shown) { part($0, albums) }
+            ForEach(Array(layout.shown.enumerated()), id: \.element.id) { i, item in
+                VStack(alignment: .leading, spacing: 0) { part(item, albums) }.stagger(i, open)
+            }
             Button { editing = true } label: {
                 Label("Edit Home", systemImage: "rectangle.3.group").font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 18).padding(.vertical, 11).background(Theme.raised, in: Capsule())
@@ -1655,10 +1660,8 @@ struct NowPlayingView: View {
             .padding(.trailing, 6)
         }
         if let track {
-            if model.isDownloaded(track.id) {
-                Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(Theme.accent)
-            } else if model.downloads.isBusy(track.id) {
-                ProgressView()
+            if model.isDownloaded(track.id) || model.downloads.isBusy(track.id) {
+                RingCheck(progress: model.downloads.progress[track.id], done: model.isDownloaded(track.id), size: 24).id(track.id)
             } else if linked {
                 Button { model.download(track) } label: {
                     Image(systemName: "arrow.down.circle").font(.title2).foregroundStyle(Theme.text)
@@ -1752,8 +1755,8 @@ struct NowPlayingView: View {
                     // Tap the song to see what's coming up.
                     Button { showQueue = true } label: {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(track?.title ?? "—").font(.title2.bold()).lineLimit(1)
-                            Text(track?.artist ?? "").font(.body).foregroundStyle(Theme.dim).lineLimit(1)
+                            MorphText(track?.title ?? "—").font(.title2.bold()).lineLimit(1)
+                            MorphText(track?.artist ?? "").font(.body).foregroundStyle(Theme.dim).lineLimit(1)
                             if let track {
                                 HStack(spacing: 6) {
                                     QualityBadge(track: track)
@@ -1804,7 +1807,7 @@ struct NowPlayingView: View {
                     .frame(maxWidth: .infinity)
                     control("backward.fill", size: 28) { model.send("prev") }
                     Button { model.send("toggle") } label: {
-                        Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
+                        SwapIcon(state.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 28, weight: .bold)).foregroundStyle(Theme.playInk)
                             .frame(width: 72, height: 72).background(Theme.play, in: Theme.round(72))
                     }
@@ -1845,7 +1848,7 @@ struct NowPlayingView: View {
     /// The smaller buttons beside Back and Next.
     private func side(_ name: String, _ label: String, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: name).font(.system(size: 19, weight: .semibold))
+            SwapIcon(name).font(.system(size: 19, weight: .semibold))
                 .foregroundStyle(on ? Theme.accent : Theme.text)
                 .frame(minWidth: 30, maxWidth: 46).frame(height: 48).contentShape(Rectangle())
         }

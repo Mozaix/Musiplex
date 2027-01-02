@@ -604,7 +604,7 @@ struct PosterHero: View {
                 .contentShape(Rectangle()).onTapGesture(perform: open)
             HStack(spacing: 14) {
                 Button(action: toggle) {
-                    Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.ink)
+                    SwapIcon(playing ? "pause.fill" : "play.fill").font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.ink)
                         .frame(width: 54, height: 54).background(Theme.accent, in: Circle())
                 }
                 .accessibilityLabel(playing ? "Pause" : "Play")

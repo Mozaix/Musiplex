@@ -306,7 +306,7 @@ final class Recommender {
             weight[g, default: 0] += 1 + Double(s?.plays ?? 0) * 3 - Double(s?.skips ?? 0)
         }
         let total = max(weight.values.reduce(0) { $0 + max($1, 0) }, 1)
-        return weight.map { ($0.key, max($0.value, 0) / total) }.filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }
+        return weight.map { ($0.key, max($0.value, 0) / total) }.filter { $0.1 > 0 }.sorted { ($1.1, $0.0) < ($0.1, $1.0) }        // (liked the same: by name, so they keep their places)
     }
 
     /// Every genre that has songs: the ones you play most first, then the rest by how many there are (4.6).

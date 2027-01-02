@@ -108,8 +108,8 @@ struct StagePlayer<Cover: View, Bar: View, Buttons: View, Foot: View>: View {
     private var name: some View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 5) {
-                Text(track?.title ?? "Nothing playing").pageTitle(28).lineLimit(2).minimumScaleFactor(0.7)
-                Text(track?.artist ?? "").font(.title3).foregroundStyle(Theme.dim).lineLimit(1)
+                MorphText(track?.title ?? "Nothing playing").pageTitle(28).lineLimit(2).minimumScaleFactor(0.7)
+                MorphText(track?.artist ?? "").font(.title3).foregroundStyle(Theme.dim).lineLimit(1)
                 if let track {
                     HStack(spacing: 6) {
                         QualityBadge(track: track)
@@ -138,7 +138,7 @@ struct StagePlayer<Cover: View, Bar: View, Buttons: View, Foot: View>: View {
                 .frame(maxWidth: .infinity)
                 control("backward.fill", "Previous song", 26) { send("prev", nil) }
                 Button { send("toggle", nil) } label: {
-                    Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
+                    SwapIcon(state.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 26, weight: .bold)).foregroundStyle(Theme.playInk)
                         .frame(width: 66, height: 66).background(Theme.play, in: Theme.round(66))
                 }
@@ -160,7 +160,7 @@ struct StagePlayer<Cover: View, Bar: View, Buttons: View, Foot: View>: View {
 
     private func control(_ symbol: String, _ label: String, _ size: CGFloat, on: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: size, weight: .semibold)).foregroundStyle(on ? Theme.accent : Theme.text)
+            SwapIcon(symbol).font(.system(size: size, weight: .semibold)).foregroundStyle(on ? Theme.accent : Theme.text)
                 .frame(width: 46, height: 46).contentShape(Rectangle())
         }
         .accessibilityLabel(label)

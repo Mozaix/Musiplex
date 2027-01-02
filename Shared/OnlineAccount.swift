@@ -15,8 +15,13 @@ struct OnlineAccount: Codable, Equatable {
     /// apps can switch to the other one when one doesn't answer.
     var servers: [String]? = nil
 
-    /// This address first, then the others.
-    var addresses: [String] { [origin] + (servers ?? []).filter { $0 != origin } }
+    /// The main server first, then its backups: the same order on all your devices, also on one that was signed in
+    /// at the backup's address (4.6). Each server has its own "now playing", so they should all use the same one.
+    var addresses: [String] {
+        if let servers, servers.contains(origin) { return servers }
+        return [origin] + (servers ?? [])
+    }
+    var main: String { addresses[0] }
 
     var name: String { origin.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "") }
 
@@ -115,13 +120,14 @@ struct OnlineAccount: Codable, Equatable {
         }
     }
 
-    /// The first address that answers, the main one preferred (it gets a head start).
-    static func reachable(_ account: OnlineAccount) async -> String? {
-        let list = account.addresses
+    /// The main server when it answers, else the first backup that does. A backup that's quicker has to wait for the
+    /// main one (4.6): with a short head start, a busy main server sent some devices to the backup, where they
+    /// didn't see what the others played.
+    static func reachable(_ account: OnlineAccount, patience: Double = 4) async -> String? {
+        let list = account.addresses, began = Date()
         return await withTaskGroup(of: (Int, Bool).self) { group in
             for (i, origin) in list.enumerated() {
                 group.addTask {
-                    if i > 0 { try? await Task.sleep(for: .milliseconds(700 * i)) }
                     guard let url = URL(string: origin + "/ping") else { return (i, false) }
                     var request = URLRequest(url: url, timeoutInterval: 6)
                     request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -129,12 +135,35 @@ struct OnlineAccount: Codable, Equatable {
                     return (i, String(decoding: data, as: UTF8.self) == "musiplex")
                 }
             }
-            for await (i, up) in group where up {
-                group.cancelAll()
-                return list[i]
+            if list.count > 1 {                          // (-1: that's long enough for the ones before it)
+                group.addTask { try? await Task.sleep(for: .seconds(patience)); return (-1, false) }
+            }
+            var said = [Bool?](repeating: nil, count: list.count)
+            for await (i, up) in group {
+                if i >= 0 { said[i] = up }
+                let late = i < 0 || Date().timeIntervalSince(began) >= patience
+                for (n, answer) in said.enumerated() {
+                    if answer == true { group.cancelAll(); return list[n] }
+                    if answer == nil, !late { break }    // an earlier one may still answer
+                }
+                if !said.contains(nil) { group.cancelAll(); return nil }
             }
             return nil
         }
+    }
+
+    /// On a backup: whether the main server is there again, and knows this sign-in.
+    static func mainIsBack(_ account: OnlineAccount, token: String, using now: String) async -> Bool {
+        guard now != account.main, account.addresses.contains(now), let url = URL(string: account.main + "/account/me") else { return false }
+        for n in 0..<2 {                                  // twice: not one that's only just starting
+            if n > 0 { try? await Task.sleep(for: .seconds(2)) }
+            var request = URLRequest(url: url, timeoutInterval: 4)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            guard let (_, response) = try? await URLSession.shared.data(for: request),
+                  (response as? HTTPURLResponse)?.statusCode == 200 else { return false }
+        }
+        return true
     }
 
     /// Which of the account's servers know this sign-in key (4.1.1): the first that does, main one first, and

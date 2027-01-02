@@ -133,7 +133,7 @@ struct HomeLayoutEditor: View {
                     Text(item.part.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 6)
-                Toggle(item.part.title, isOn: $item.on).labelsHidden().toggleStyle(.switch).tint(Theme.accent)
+                Toggle(item.part.title, isOn: $item.on).toggleStyle(BouncySwitch(bare: true))
             }
             .frame(minHeight: 34)
             .accessibilityElement(children: .combine)

@@ -122,8 +122,22 @@ svg{width:1em;height:1em;fill:currentColor;flex:none}
 .kv code{font:13px ui-monospace,Consolas,monospace;-webkit-user-select:text;user-select:text}
 .toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0;width:100%;text-align:left;font-size:14px}
 .toggle i{width:34px;height:20px;border-radius:999px;background:rgb(var(--w)/.18);position:relative;flex:none;transition:background .2s}
-.toggle i::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .2s}
+/* The knob has some weight (4.6): it widens under your finger and goes a little too far before it settles. */
+.toggle i::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:8px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:left .34s cubic-bezier(.34,1.6,.64,1),width .2s,height .2s,top .2s}
 .toggle.yes i{background:var(--accent)}.toggle.yes i::after{left:16px}
+.toggle:active i::after{width:21px;height:15px;top:2.5px}.toggle.yes:active i::after{left:11px}
+/* Small movements (4.6). Each starts with something you did, or something that finished, and is over in half a second. */
+.rise>*{animation:rise .42s cubic-bezier(.2,.9,.25,1) backwards}@keyframes rise{from{opacity:0;transform:translateY(16px)}}
+#menu.open .nav{animation:slidein .34s cubic-bezier(.2,.9,.25,1) backwards}@keyframes slidein{from{opacity:0;transform:translateX(-18px)}}
+.rise>:nth-child(2),#menu.open .nav:nth-child(3){animation-delay:.04s}.rise>:nth-child(3),#menu.open .nav:nth-child(4){animation-delay:.08s}.rise>:nth-child(4),#menu.open .nav:nth-child(5){animation-delay:.12s}
+.rise>:nth-child(5),#menu.open .nav:nth-child(6){animation-delay:.16s}.rise>:nth-child(6),#menu.open .nav:nth-child(7){animation-delay:.2s}.rise>:nth-child(n+7),#menu.open .nav:nth-child(n+8){animation-delay:.24s}
+.odo{display:inline-block;height:1.1em;line-height:1.1;overflow:hidden;vertical-align:-.18em;font-variant-numeric:tabular-nums}.odo i{display:block;font-style:normal;transition:transform .5s cubic-bezier(.2,.9,.25,1)}.odo b{display:block;font-weight:inherit}
+#edge{position:fixed;inset:0;z-index:60;pointer-events:none;opacity:0;transition:opacity .5s;box-shadow:inset 0 0 0 1.5px var(--accent),inset 0 0 26px var(--accent)}
+#edge.on{opacity:.35;animation:edge 2.2s ease-in-out .5s infinite}@keyframes edge{50%{opacity:.8}}
+.flying{position:fixed;z-index:50;margin:0;pointer-events:none;box-shadow:0 6px 16px rgba(0,0,0,.4)}
+.rcheck{width:20px;height:20px;display:block}.rcheck circle{fill:var(--accent);stroke:var(--accent);stroke-width:2.6;transform-origin:center;animation:rfill .34s cubic-bezier(.34,1.5,.64,1) backwards}@keyframes rfill{from{fill-opacity:0;transform:scale(.85)}}
+.rcheck path{fill:none;stroke:var(--ink);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:14;animation:rdraw .26s ease-out .16s backwards}@keyframes rdraw{from{stroke-dashoffset:14}}
+@media(prefers-reduced-motion:reduce){.rise>*,#menu.open .nav,#edge.on,.rcheck *{animation:none}.odo i,.toggle i::after,.search,.search input{transition:none}}
 .note{font-size:12px;color:var(--dim);margin-top:4px}
 .ring2{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--green)}
 /* ---------------- phone layout ---------------- */
@@ -148,6 +162,12 @@ display:flex;flex-direction:column;gap:2px;overflow-y:auto;transform:translateX(
 .focusdot{width:8px;height:8px;border-radius:50%;background:var(--green);margin-left:auto;flex:none}.gear .focusdot{position:absolute;right:1px;top:1px}
 .search{display:flex;align-items:center;gap:8px;margin:0 16px 10px;background:var(--raised);border-radius:min(10px,var(--rm));padding:0 12px;color:var(--dim)}
 .search input{background:none;padding:9px 0}
+/* A magnifying glass that widens into the field (4.6). */
+.search{position:relative;width:calc(100% - 32px);transition:width .34s cubic-bezier(.2,.9,.25,1);overflow:hidden}.search svg{flex:none}
+.search{height:40px;flex:none;box-sizing:border-box}.search:not(.open){width:40px}.search:not(.open) input{position:absolute;inset:0;opacity:0;cursor:pointer}.search:not(.open):hover{color:var(--text)}
+#phone header .search{margin:0;border-radius:min(21px,var(--rm));flex:none;width:100%;height:40px}#phone header .search:not(.open){width:40px}
+#phone header.searching #ptitle,#phone header.searching .status,#phone header.searching #gear{display:none}#phone header.searching .search{flex:1 1 auto;min-width:0}
+#sidebar .search.open{width:100%}body.top #sidebar .search:not(.open){width:40px;min-width:40px;flex:none}
 #mini{position:fixed;left:10px;right:10px;bottom:calc(8px + env(safe-area-inset-bottom));display:flex;align-items:center;gap:12px;padding:8px 10px;
 background:var(--thin);backdrop-filter:blur(24px) saturate(1.4);-webkit-backdrop-filter:blur(24px) saturate(1.4);border:1px solid var(--edge);border-radius:min(32px,var(--rm));box-shadow:0 10px 30px rgba(0,0,0,.35);z-index:5}
 #mini .disc{width:48px;height:48px}#mini .t{flex:1;min-width:0}#mini .t div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -629,8 +649,38 @@ function start(hh, pin) {
   stop();
   if (hh !== host) { host = hh; if (!local) store.set("host", hh); }
   setMsg("Connecting…");
-  open([hh, ...(alts[hh] || [])], 0, pin);
+  open(serversOf(hh), 0, pin);
   drawStatus();
+}
+// An account's servers, the main one first: each has its own "now playing", so all your devices should be on the same
+// one (4.6). (A browser signed in with a cookie stays on the address it's open at.)
+function serversOf(o) {
+  const all = [o, ...(alts[o] || [])], m = (store.get("mains", {}))[o];
+  return m && m !== o && all.includes(m) && tokens[o] !== COOKIE ? [m, ...all.filter(x => x !== m)] : all;
+}
+function keepServers(o, list) { alts[o] = list.filter(x => x !== o); store.set("alts", alts); store.set("mains", { ...store.get("mains", {}), [o]: list[0] }); }
+// On a backup: back to the main server as soon as it answers and knows this sign-in.
+let toMain = 0;
+setInterval(async () => {
+  const o = host, main = serversOf(o)[0];
+  if (!authed || toMain || !isOnline(o) || wsHost === main) return;
+  if (tokens[o] === COOKIE) return;
+  toMain = 1;
+  const there = () => { const c = new AbortController(); setTimeout(() => c.abort(), 4000); return keyFetch(o, `${main}/account/me`, { signal: c.signal }).then(r => r.status === 200).catch(() => false); };
+  const back = await there() && (await new Promise(r => setTimeout(r, 2000)), await there());
+  toMain = 0;
+  if (back && authed && host === o && wsHost !== main) moveTo(o);
+}, 15000);
+// What plays here goes along: the main server is told, unless it has music on another device.
+let moving = null;
+function moveTo(o) {
+  moving = state && state.isPlaying && here() ? { queue: [...state.queue], index: state.index, at: position(), until: Date.now() + 15000 } : null;
+  stop(); open(serversOf(o), 0);
+}
+function moved(s) {
+  const m = moving; moving = null;
+  if (!m || Date.now() > m.until || !s || (s.isPlaying && s.activeDevice !== deviceID)) return;
+  command("device", { text: deviceID }); command("play", { ids: m.queue, index: m.index }); command("seek", { value: m.at });
 }
 function stop() {
   clearTimeout(retry); retry = null;
@@ -659,7 +709,7 @@ function open(list, i, pin) {
     authed = false; drawStatus(); if (was) drawPlayer();
     if (wantPin) return;
     if (!was) setMsg(isOnline(list[0]) ? "Can't reach it right now. Check the address and your internet." : "Can't reach it. Check the address and that the server is running.");
-    later(list, i + 1, pin);
+    later(list, was ? 0 : i + 1, pin);      // it was fine until now: the same server again first, not its backup (4.6)
   };
 }
 function later(list, i, pin) { clearTimeout(retry); retry = setTimeout(() => open(list, i, pin), 2500); }
@@ -692,7 +742,7 @@ const pendingRemote = [];
 // later (ten, if one of them is off). Until then the link keeps trying each address.
 const refused = {};
 async function keyRefused(o) {
-  const key = tokens[o], since = refused[o] = refused[o] || Date.now(), list = [...new Set([o, ...(alts[o] || [])])];
+  const key = tokens[o], since = refused[o] = refused[o] || Date.now(), list = serversOf(o);
   const says = await Promise.all(list.map(a => {
     const c = new AbortController(); setTimeout(() => c.abort(), 8000);
     return keyFetch(o, `${a}/account/me`, { signal: c.signal }).then(r => r.status).catch(() => 0);
@@ -710,12 +760,12 @@ function handle(m) {
       authed = true; wantPin = false; offline.stop(); delete refused[host];
       tokens[host] = m.token; saveKeys();
       if (m.ticket) newTicket(wsHost, m.ticket, m.ticketUntil);
-      if (m.hosts && m.hosts.length && !local) { alts[host] = m.hosts.filter(x => x !== host); store.set("alts", alts); }
+      if (m.hosts && m.hosts.length && !local) keepServers(host, m.hosts);
       serverName = m.name || host; store.set("serverName", serverName);
       noSpeaker = !!m.noSpeaker || /\((Linux|Windows)\)$/.test(serverName);
       devices = m.devices || [];
       if (sound.enabled) fxProbe(base());
-      setState(m.state); drawStatus(); loadCatalog(); sendFloaters();
+      setState(m.state); moved(m.state); drawStatus(); loadCatalog(); sendFloaters();
       closeSheet("link"); setMsg("");
       if (!local) { send({ type: "focus", text: JSON.stringify(focus) }); focusToPhone(); }   // changed here while offline
       if (local && local.version) fetch("/local/token", { cache: "no-store" }).then(r => r.json()).then(t => { if (t.version && t.version !== local.version) location.reload(); }).catch(() => {});  // updated: load the new version
@@ -826,7 +876,8 @@ function artists() {
 const matches = q => t => !q || `${t.title} ${t.artist} ${t.album}`.toLowerCase().includes(q);
 
 // ======================================================================= downloads (Android)
-const dlQueue = []; let dlBusy = 0;
+const dlQueue = []; let dlBusy = 0; const fresh = new Set();      // just finished: the ring turns into a checkmark
+const ringCheck = () => `<svg class="rcheck" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M7 12.6l3.5 3.5 6.6-7.4"/></svg>`;
 function download(t) {
   if (!t || downloads[t.id] || progress[t.id] !== undefined || !bridge || !linked()) return;
   progress[t.id] = 0; dlQueue.push(t); pump(); refreshRow(t.id);
@@ -838,7 +889,7 @@ function pump() {
   }
 }
 window.onDownload = (id, f) => {
-  if (f >= 1 || f < 0) { delete progress[id]; dlBusy = Math.max(0, dlBusy - 1); pump(); if (f >= 1) loadDownloads(); else toast("A download didn't finish."); }
+  if (f >= 1 || f < 0) { delete progress[id]; dlBusy = Math.max(0, dlBusy - 1); pump(); if (f >= 1) { fresh.add(id); setTimeout(() => fresh.delete(id), 1200); loadDownloads(); } else toast("A download didn't finish."); }
   else progress[id] = f;
   refreshRow(id); if (id === cur()) drawPlayer();
 };
@@ -1245,20 +1296,21 @@ function onWiFi() {
   return !ANDROID;                   // a computer: Wi-Fi or a cable
 }
 const lyricsClean = s => String(s || "").replace(/\s*[(\[][^)\]]*(feat|ft\.|official|video|audio|lyric|remaster|live|explicit|clean)[^)\]]*[)\]]/gi, "").replace(/\s+-\s+.*(remaster|live|version|edit|mix).*$/i, "").trim();
+const LINES = /\r\n|\r|\n/, credit = t => /^\s*(作词|作詞|作曲|编曲|編曲|制作人|製作人|混音|母带|录音|监制)[^:：]{0,12}[:：]/.test(t);      // "作词 : …": who wrote it
 function parseLRC(text) {
   const out = [];
-  for (const raw of String(text || "").split("\n")) {
-    let rest = raw; const times = []; let m;
+  for (const raw of String(text || "").split(LINES)) {
+    let rest = raw.trim(); const times = []; let m;
     while ((m = /^\[(\d+):(\d+(?:\.\d+)?)\]/.exec(rest))) { times.push(+m[1] * 60 + +m[2]); rest = rest.slice(m[0].length); }
-    for (const t of times) out.push({ time: t, text: rest.trim() });
+    if (!credit(rest)) for (const t of times) out.push({ time: t, text: rest.trim() });
   }
   return out.sort((a, b) => a.time - b.time);
 }
 function lyricsShow(id, l) {
   if (id !== lyr.id) return;
   lyr.mem.set(id, l); if (lyr.mem.size > 40) lyr.mem.delete(lyr.mem.keys().next().value);
-  lyr.timed = !!l.synced; lyr.instrumental = !!l.instrumental;
-  lyr.lines = l.synced ? parseLRC(l.synced) : String(l.plain || "").split("\n").map(text => ({ time: -1, text }));
+  const timed = l.synced ? parseLRC(l.synced) : []; lyr.timed = !!timed.length; lyr.instrumental = !!l.instrumental;
+  lyr.lines = timed.length ? timed : String(l.plain || "").split(LINES).filter(t => !credit(t)).map(text => ({ time: -1, text }));
   lyr.status = l.synced || l.plain || l.instrumental ? "found" : "none";
   drawLyrics();
 }
@@ -1726,8 +1778,8 @@ function ask(title, value) { return new Promise(ok => {
 function songMenu(t, playlistID, x, y) {
   const items = [];
   if (linked()) {
-    items.push({ icon: "next1", label: "Play Next", fn: () => command("playNext", { ids: [t.id] }) });
-    items.push({ icon: "queue", label: "Add to Queue", fn: () => command("enqueue", { ids: [t.id] }) });
+    items.push({ icon: "next1", label: "Play Next", fn: () => { command("playNext", { ids: [t.id] }); flyArc(t.id); } });
+    items.push({ icon: "queue", label: "Add to Queue", fn: () => { command("enqueue", { ids: [t.id] }); flyArc(t.id); } });
     items.push({ sep: true }, { head: "Add to playlist" });
     myLists().filter(p => p.id !== playlistID).slice(0, 15).forEach(p => items.push({ icon: "plus", label: p.name, fn: () => { addTo(p.id, [t.id]); toast(`Added to ${p.name}`); } }));
     items.push({ icon: "plus", label: "New Playlist…", fn: async () => { const n = await ask("New playlist", "New Playlist"); if (n) newPlaylist(n, [t.id]); } });
@@ -1777,7 +1829,7 @@ function drawSide(el, t) {
   el.className = "side"; el.onclick = null; el.innerHTML = "";
   if (!t) return;
   if (!ANDROID) { el.innerHTML = icon("plus"); el.title = "More"; el.onclick = e => { e.stopPropagation(); songMenu(t, el.closest("[data-pl]") ? el.closest("[data-pl]").dataset.pl : null, e.clientX, e.clientY); }; return; }
-  if (downloads[t.id]) { el.classList.add("ok"); el.innerHTML = icon("check"); }
+  if (downloads[t.id]) { el.classList.add("ok"); el.innerHTML = fresh.has(t.id) ? ringCheck() : icon("check"); }
   else if (progress[t.id] !== undefined) el.innerHTML = `<div class="ring" style="--p:${Math.max(3, progress[t.id] * 100)}"></div>`;
   else if (linked()) { el.innerHTML = icon("down"); el.onclick = e => { e.stopPropagation(); download(t); }; }
 }
@@ -1821,14 +1873,16 @@ function render() {
   c.innerHTML = "";
   if ($("phone")) {
     const tab = PHONE_TABS.find(t => t[0] === route.v);
-    $("ptitle").textContent = tab ? tab[1] : "Musiplex";
+    setText($("ptitle"), tab ? tab[1] : "Musiplex");
     $("searchbox").classList.toggle("hidden", !["songs", "albums", "artists", "offline"].includes(route.v));
+    if (!query && document.activeElement !== $("search")) { $("searchbox").classList.remove("open"); $("searchbox").parentNode.classList.remove("searching"); }
     document.querySelectorAll("#menu [data-tab]").forEach(x => x.classList.toggle("sel", x.dataset.tab === route.v));
   }
   if (route.v !== "focus") focusBounced = "";
   if (route.v !== "sound" && fx.check) checkStop();   // left the Sound page mid-check: stop the tone
   const q = query.trim().toLowerCase();
   if (wide() && q) return viewSearch(c, q);
+  const page = route.v + (route.id || "") + q; c.classList.toggle("rise", route.v === "home" && page !== render.page && !q); render.page = page;      // its parts come in one after the other
   const V = { home: viewHome, songs: viewSongs, albums: viewAlbums, artists: viewArtists, playlists: viewPlaylists, offline: viewOffline, floaters: viewFloaters,
     history: viewHistory, settings: viewSettings, list: viewList, surprise: viewSurprise, calendar: viewCalendar, sound: viewSound, focus: viewFocus, stats: viewStats }[route.v] || viewSongs;
   V(c, q);
@@ -2092,7 +2146,7 @@ function viewHome(c) {
   const top = h(`<div class="htop">${wide() ? `<h1>${greeting()}</h1>` : `<h2 class="greet">${greeting()}</h2>`}<button class="btn small">${icon("pen")} Edit Home</button></div>`);
   if (look === "poster" && cur() && byId[cur()]) {
     const hero = h(`<div class="hero"><div><h1 class="np-title"></h1><div class="hc"><button class="np-toggle" aria-label="Play or pause"></button><button class="np-next" aria-label="Next song">${icon("next")}</button><span class="np-artist"></span></div></div><div class="art np-art"></div></div>`), t = byId[cur()];
-    hero.querySelector(".np-title").textContent = t.title; hero.querySelector(".np-artist").textContent = t.artist; hero.querySelector(".np-toggle").innerHTML = icon(state && state.isPlaying ? "pause" : "play"); setArt(hero.querySelector(".np-art"), cur());
+    hero.querySelector(".np-title").textContent = t.title; hero.querySelector(".np-artist").textContent = t.artist; setIcon(hero.querySelector(".np-toggle"), state && state.isPlaying ? "pause" : "play"); setArt(hero.querySelector(".np-art"), cur());
     wireControls(hero); c.appendChild(hero); hero.querySelectorAll(".np-title,.np-art").forEach(e => e.onclick = () => expand(true));
   }
   top.querySelector("button").onclick = editHome; c.appendChild(top);
@@ -2190,7 +2244,7 @@ function viewSongs(c, q) {
   if (genre) all = all.filter(t => t.genre === genre);
   const by = { Artist: (a, b) => a.artist.localeCompare(b.artist), Album: (a, b) => a.album.localeCompare(b.album), "Recently Added": (a, b) => (b.addedAt || 0) - (a.addedAt || 0), Length: (a, b) => b.duration - a.duration }[settings.songSort];
   if (by) all = all.slice().sort(by);
-  const ids = all.filter(matches(q)).map(t => t.id);
+  const ids = all.filter(matches(q)).map(t => t.id), count = c.querySelector("h1 small"); if (count) odo(count, "songs", ids.length);
   sf.querySelector("#splay").onclick = () => playAll(ids); sf.querySelector("#sshuffle").onclick = () => shuffleList(ids);
   if (wide() && look === "studio" && ids.length) {
     const was = settings.songSort || "Title", col = (o, cls, n) => `<button data-s="${o}" class="${cls}${was === o ? " on" : ""}">${n || o}${was === o ? " ▾" : ""}</button>`;
@@ -3052,7 +3106,7 @@ function openSignIn(origin, invite, message) {
   const q = id => box.querySelector(id);
   q("#si-other").onclick = () => openSignIn(origin, !invite);
   onlineFetch(origin, "/account/options").then(o => {
-    if (o.servers && o.servers.length > 1 && !local) { alts[origin] = o.servers.filter(x => x !== origin); store.set("alts", alts); }
+    if (o.servers && o.servers.length > 1 && !local) keepServers(origin, o.servers);
     if (!o.google || !googleHere()) return;
     const g = q("#si-google"); g.classList.remove("hidden");
     g.onclick = async () => {
@@ -3110,9 +3164,70 @@ function uploadSongs(files, done) {
   };
   next();
 }
+// ======================================================================= small movements (4.6)
+const calm = matchMedia("(prefers-reduced-motion:reduce)");
+/** Text that melts into the next. The first one just appears. */
+function setText(e, text) {
+  if (e.textContent === text) return;
+  const had = e.dataset.was; e.textContent = text; e.dataset.was = "1";
+  if (had && !calm.matches) e.animate([{ filter: "blur(5px)", opacity: 0 }, { filter: "blur(0)", opacity: 1 }], { duration: 280, easing: "ease-out" });
+}
+/** An icon that goes from blurred to sharp when it changes. */
+function setIcon(e, name) {
+  if (e.dataset.ic === name && e.firstElementChild) return;
+  const had = e.dataset.ic; e.innerHTML = icon(name); e.dataset.ic = name;
+  if (had && !calm.matches) e.firstElementChild.animate([{ filter: "blur(5px)", opacity: 0, transform: "scale(.55)" }, { filter: "blur(0)", opacity: 1, transform: "none" }], { duration: 260, easing: "cubic-bezier(.3,1.3,.6,1)" });
+}
+/** A number whose digits roll from the last one shown under this name. */
+const odoWas = {};
+function odo(e, key, n) {
+  const was = odoWas[key] === undefined || calm.matches ? n : odoWas[key]; odoWas[key] = n;
+  const to = String(n), from = String(was).padStart(to.length, "0").slice(-to.length);
+  e.setAttribute("role", "text"); e.setAttribute("aria-label", to);
+  e.innerHTML = [...to].map((_, i) => `<span class="odo" aria-hidden="true"><i style="transform:translateY(${-10 * from[i]}%)">${[..."0123456789"].map(d => `<b>${d}</b>`).join("")}</i></span>`).join("");
+  if (was !== n) setTimeout(() => e.querySelectorAll("i").forEach((x, i) => x.style.transform = `translateY(${-10 * to[i]}%)`), 30);
+}
+/** The window's edge glows while it connects: not for what's quick, and never on and on. */
+function edge(on) {
+  if (edge.on === on || MODE === "mini" || MODE === "notch") return;
+  edge.on = on; clearTimeout(edge.t);
+  let e = $("edge"); if (!e) { e = document.createElement("div"); e.id = "edge"; document.body.appendChild(e); }
+  if (!on) return e.classList.remove("on");
+  edge.t = setTimeout(() => { e.classList.add("on"); edge.t = setTimeout(() => e.classList.remove("on"), 12000); }, 400);
+}
+/** Play Next and Add to Queue: the cover flies along a curve to the player. */
+function flyArc(id) {
+  if (calm.matches) return;
+  const seen = e => { const r = e && e.getBoundingClientRect(); return r && r.width && r.bottom > 0 && r.top < innerHeight ? r : null; };
+  const src = [...document.querySelectorAll(`.row[data-id="${CSS.escape(id)}"] .art`)].find(seen), to = [$("miniart"), document.querySelector("#barnow .np-art")].find(seen);
+  if (!src || !to) return;
+  const a = seen(src), b = seen(to), f = src.cloneNode(true); f.classList.add("flying");
+  Object.assign(f.style, { left: a.left + "px", top: a.top + "px", width: a.width + "px", height: a.height + "px" }); document.body.appendChild(f);
+  const dx = b.left + b.width / 2 - a.left - a.width / 2, dy = b.top + b.height / 2 - a.top - a.height / 2;
+  const cx = dx * .35 + (Math.abs(dx) < 60 ? 110 : 0), cy = Math.min(0, dy) - 70, end = Math.max(.35, Math.min(1, b.width / a.width));
+  const steps = [...Array(17)].map((_, i) => { const t = i / 16, u = 1 - t, up = Math.sin(t * Math.PI);
+    return { transform: `translate(${2 * u * t * cx + t * t * dx}px,${2 * u * t * cy + t * t * dy}px) scale(${1 + (end - 1) * t + up * .12}) rotate(${up * 8}deg)`, opacity: t > .9 ? (1 - t) * 10 : 1 }; });
+  f.animate(steps, { duration: 620, easing: "cubic-bezier(.45,.05,.55,.95)" }).onfinish = () => { f.remove(); to.animate([{ transform: "scale(1)" }, { transform: "scale(1.14)" }, { transform: "scale(1)" }], { duration: 280, easing: "ease-out" }); };
+}
+/** The full player pours back into the small one: the bottom narrows first, the top follows. */
+function genie(full, to) {
+  if (calm.matches) return;
+  const y = new DOMMatrix(getComputedStyle(full).transform).m42, x = to && to.width ? (to.left + to.width / 2) / innerWidth * 100 : 50, p = v => v.toFixed(1) + "%";
+  full.style.transformOrigin = `${x}% 100%`;
+  full.animate([
+    { transform: `translateY(${y}px)`, clipPath: "polygon(0% 0%,100% 0%,100% 100%,0% 100%)", opacity: 1, easing: "ease-in" },
+    { transform: `translateY(${Math.max(y, innerHeight * .06)}px) scale(.96,.9)`, clipPath: `polygon(0% 0%,100% 0%,${p(x + (100 - x) * .45)} 100%,${p(x * .55)} 100%)`, opacity: 1, offset: .4, easing: "ease-in-out" },
+    { transform: "scale(.5,.1)", clipPath: `polygon(${p(x * .6)} 0%,${p(x + (100 - x) * .4)} 0%,${p(x + (100 - x) * .2)} 100%,${p(x * .8)} 100%)`, opacity: 0 }
+  ], { duration: 430 }).onfinish = () => full.style.transformOrigin = "";
+}
+// The search icon opens into its field, and closes when it's empty and you leave it.
+document.addEventListener("focusin", e => { const b = e.target.closest && e.target.closest(".search"); if (b) { b.classList.add("open"); b.parentNode.classList.add("searching"); } });
+document.addEventListener("focusout", e => { const b = e.target.closest && e.target.closest(".search"); if (b && !e.target.value) { b.classList.remove("open"); b.parentNode.classList.remove("searching"); } });
+
 function drawStatus() {
   const label = authed ? (isOnline(host) && account[host] ? `${serverName} · ${account[host].user}` : serverName) : (isOnline(host) && !tokens[host]) ? "Sign in" : wantPin ? "Enter PIN" : offline.active ? "Offline" : host ? "Connecting…" : "Searching…";
-  document.querySelectorAll(".statuslabel").forEach(e => e.textContent = label);
+  document.querySelectorAll(".statuslabel").forEach(e => setText(e, label));
+  edge(!authed && !!host && !wantPin && !offline.active && !(isOnline(host) && !tokens[host]));
   document.querySelectorAll(".statusdot").forEach(e => e.classList.toggle("on", authed));
 }
 
@@ -3124,10 +3239,10 @@ function drawPlayer() {
   const audible = linked() ? state && state.activeDevice : deviceID;
   const playing = !!(state && state.isPlaying);
   const set = (sel, fn) => document.querySelectorAll(sel).forEach(fn);
-  set(".np-title", e => e.textContent = t ? t.title : (id ? "…" : "Nothing playing"));
-  set(".np-artist", e => e.textContent = t ? t.artist : "");
+  set(".np-title", e => setText(e, t ? t.title : (id ? "…" : "Nothing playing")));
+  set(".np-artist", e => setText(e, t ? t.artist : ""));
   set(".np-art", e => setArt(e, id));
-  set(".np-toggle", e => e.innerHTML = icon(playing ? "pause" : "play"));
+  set(".np-toggle", e => setIcon(e, playing ? "pause" : "play"));
   set(".np-shuffle", e => { e.classList.toggle("on", !!(state && state.shuffle)); e.title = "Shuffle"; });
   set(".np-smart", e => { e.classList.toggle("on", shuffleStep() === 2); e.title = "Smart Shuffle: every few songs it adds one that fits"; });
   set(".np-quality", e => e.textContent = t ? quality(t) : "");
@@ -3144,7 +3259,7 @@ function drawPlayer() {
   const dl = $("dlbtn");
   if (dl) {
     dl.onclick = null; dl.style.color = "var(--text)";
-    if (t && downloads[t.id]) { dl.innerHTML = icon("check"); dl.style.color = "var(--accent)"; }
+    if (t && downloads[t.id]) { dl.innerHTML = fresh.has(t.id) ? ringCheck() : icon("check"); dl.style.color = "var(--accent)"; }
     else if (t && progress[t.id] !== undefined) dl.innerHTML = `<div class="ring" style="--p:${Math.max(3, progress[t.id] * 100)}"></div>`;
     else if (t && linked() && bridge) { dl.innerHTML = icon("down"); dl.onclick = () => download(t); }
     else dl.innerHTML = "";
@@ -3271,8 +3386,7 @@ function buildPhone() {
   document.body.className = "";
   $("root").innerHTML = `
   <div id="phone">
-    <header><button class="gear" id="menubtn" aria-label="Menu">${icon("menu")}<i class="focusdot hidden"></i></button><h1 id="ptitle">Musiplex</h1><button class="status" id="status"><i class="statusdot"></i><span class="statuslabel">Searching…</span></button><button class="gear" id="gear" aria-label="Settings">${icon("gear")}</button></header>
-    <div class="search" id="searchbox">${icon("search")}<input id="search" placeholder="Search" type="search" autocomplete="off"></div>
+    <header><button class="gear" id="menubtn" aria-label="Menu">${icon("menu")}<i class="focusdot hidden"></i></button><h1 id="ptitle">Musiplex</h1><div class="search" id="searchbox">${icon("search")}<input id="search" placeholder="Search" aria-label="Search" type="search" autocomplete="off"></div><button class="status" id="status"><i class="statusdot"></i><span class="statuslabel">Searching…</span></button><button class="gear" id="gear" aria-label="Settings">${icon("gear")}</button></header>
     <div id="content"></div>
   </div>
   <div id="scrim"></div>
@@ -3344,7 +3458,7 @@ function expand(on) {
       const dx = from.left - to.left, dy = from.top - (to.top - innerHeight), s = from.width / to.width;
       art.animate([{ transform: `translate(${dx}px,${dy}px) scale(${s})` }, { transform: "none" }], { duration: 420, easing: "cubic-bezier(.2,.9,.25,1)" });
     }
-  } else { full.classList.remove("open"); full.style.transform = ""; setTimeout(drawPlayer, 380); }
+  } else { genie(full, ($("miniart") || document.querySelector("#barnow .np-art") || full).getBoundingClientRect()); full.classList.remove("open"); full.style.transform = ""; setTimeout(drawPlayer, 380); }
 }
 
 // ======================================================================= desktop layout (Mac app)
@@ -3386,7 +3500,7 @@ function drawTopTabs(s) {
     <div class="search">${icon("search")}<input id="dsearch" placeholder="Search" type="search" autocomplete="off"></div>
     <div class="end"><button class="ib" id="conn" title="Connection"><span class="ring2 statusdot"></span></button><button class="ib${on(route.v === "settings")}" data-v="settings" title="Settings">${icon("gear")}</button></div>`;
   s.querySelectorAll("[data-v]").forEach(b => b.onclick = open({ v: b.dataset.v }));
-  const q = $("dsearch"); q.value = query; q.oninput = e => { query = e.target.value; render(); drawSidebarSel(); };
+  const q = $("dsearch"); q.value = query; if (query) q.parentNode.classList.add("open"); q.oninput = e => { query = e.target.value; render(); drawSidebarSel(); };
   $("conn").onclick = () => local ? go({ v: "settings" }) : openLink();
   $("tfy").onclick = e => { e.stopPropagation(); showMenu([{ icon: "sparkles", label: "Surprise", fn: open({ v: "surprise" }) }, ...(guess ? [{ icon: "wand", label: `Guess · ${moment(guess)}`, fn: open({ v: "list", id: "auto-guess", kind: "Guess" }) }] : []),
     { icon: "chart", label: heard && heard.wrapped ? `Wrapped ${heard.year}` : "Your Stats", fn: open({ v: "stats" }) }, { icon: "stack", label: "Made for You", fn: open({ v: "home" }) }], "For You", ...under(e.currentTarget)); };
@@ -3417,7 +3531,7 @@ function drawSidebar() {
     <button class="fy" id="fym" title="Made for You"><b>${icon("stack")}</b>${mini ? "" : `<div>Made for You<span>Mixes and Blend</span></div>`}</button>
     <div class="sec">${mini ? "" : "PLAYLISTS "}<button id="newpl" title="New Playlist">${icon("plus")}</button></div>
     <div id="pls"></div>`;
-  const q = $("dsearch"); q.value = query; q.oninput = e => { query = e.target.value; render(); drawSidebarSel(); };
+  const q = $("dsearch"); q.value = query; if (query) q.parentNode.classList.add("open"); q.oninput = e => { query = e.target.value; render(); drawSidebarSel(); };
   $("sbfold").onclick = () => { settings.sbMini = !settings.sbMini; saveSettings(); sidebarGrip(); drawSidebar(); };
   $("fyw").onclick = () => { query = ""; go({ v: "stats" }); };
   $("fym").onclick = () => { query = ""; go({ v: "home" }); };
@@ -3959,7 +4073,7 @@ function tourPages() {
       : ["It finds your server by itself on your home Wi‑Fi. Away from home, turn on Tailscale on both.", "The status button at the top shows the connection. Tap it to pair or change server."] });
   P.push({ ic: "shuffle", t: "New in 4.6", isNew: true, d: "Play all your songs or one genre, and get new suggestions every day.",
     p: ["Songs has Play and Shuffle at the top, and a row of genres: pick one to hear only that.", "Home suggests songs from your library, and new ones from the internet that you can hear for 30 seconds. Hide either one with Edit Home.",
-      "All the Made for You mixes change every day, Discover too.", "Smart Shuffle (✨) has its own button, next to Shuffle.", "Click a line in the lyrics and the song goes there at once. More songs have lyrics that follow along."] });
+      "All the Made for You mixes change every day, Discover too.", "Smart Shuffle (✨) has its own button, next to Shuffle.", "Click a line in the lyrics and the song goes there at once. More songs have lyrics that follow along.", "Play a song on one device and all your others show it: the last one to play leads.", "Search is the magnifying glass. It opens into the field, and covers, switches and numbers move more naturally too."] });
   P.push({ ic: "logo", t: "Your look, your logo", d: "Six designs to pick from: Glass, Quiet Dark, Daylight, Studio, Poster and Record Shelf. And three logos.",
     p: ["Change them any time in Settings → Look & Logo. Each device keeps its own.", "Edit Home, at the top of Home, picks what Home shows and in which order.",
       ...(ANDROID ? ["The browser blocks ads, trackers and pop-ups again. The shield at the top turns that off and on.", "Google Assistant: “Hey Google, play … on Musiplex”."] : hasBrowser() ? ["The browser blocks more ads, and pop-ups too."] : [])] });

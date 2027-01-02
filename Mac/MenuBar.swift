@@ -74,7 +74,7 @@ private struct NowPlayingCard: View {
                     big("backward.fill") { model.send("prev") }
                     Spacer()
                     Button { model.send("toggle") } label: {
-                        Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
+                        SwapIcon(state.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 18, weight: .bold)).foregroundStyle(.black)
                             .frame(width: 44, height: 44).background(Theme.accent, in: Circle())
                             .shadow(color: .black.opacity(0.3), radius: 6, y: 3)

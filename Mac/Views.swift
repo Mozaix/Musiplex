@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var still
     private var covered: Bool { model.showPlayer && model.shownTrack != nil }
 
     var body: some View {
@@ -22,9 +23,11 @@ struct RootView: View {
         .foregroundStyle(Theme.text)
         .background(GlowView(id: model.onlineHere ? model.online.live.localArtID : model.session.state.currentID))
         .overlay {
-            if covered { FullPlayer().transition(.move(edge: .bottom)) }
+            if covered { FullPlayer().transition(.genie(to: 0.04, still: still)) }
         }
         .animation(.spring(response: 0.42, dampingFraction: 0.88), value: model.showPlayer)
+        .overlay { ArcLayer() }
+        .edgeGlow(model.library.scanning || model.online.running, corner: 12)
         .ignoresSafeArea()
         .dropDestination(for: URL.self) { urls, _ in
             model.library.add(urls)
@@ -50,7 +53,7 @@ struct RootView: View {
         }
         .overlay(alignment: .bottom) {
             if let toast = model.toast {
-                Text(toast)
+                MorphText(toast)
                     .font(.callout.weight(.semibold))
                     .padding(.horizontal, 16).padding(.vertical, 10)
                     .background(.ultraThinMaterial, in: Capsule())
@@ -504,6 +507,7 @@ struct MainView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("songSort") private var songSort = SongSort.title.rawValue
     @AppStorage("songGenre") private var songGenre = ""
+    @State private var searching = false
 
     var body: some View {
         @Bindable var model = model
@@ -513,22 +517,10 @@ struct MainView: View {
                     if case .album = model.route { back(.albums) }
                     if case .artist = model.route { back(.artists) }
                     if case .playlist = model.route { back(.home) }
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass").foregroundStyle(Theme.dim)
-                        TextField("Search songs, artists, albums", text: $model.search).textFieldStyle(.plain)
-                        if !model.search.isEmpty {
-                            Button { model.search = "" } label: { Image(systemName: "xmark.circle.fill") }
-                                .buttonStyle(.plain).foregroundStyle(Theme.dim)
-                        }
-                    }
-                    .padding(.horizontal, 14).padding(.vertical, 8)
-                    .glass(18)
-                    .frame(maxWidth: 380)
+                    SearchPill(text: $model.search, open: $searching, prompt: "Search songs, artists, albums", size: 34, widest: 380)
                     Spacer()
-                    if model.library.scanning {
-                        ProgressView().controlSize(.small)
-                        Text(model.library.scanStatus).font(.caption).foregroundStyle(Theme.dim)
-                    }
+                    BusyCheck(busy: model.library.scanning)
+                    if model.library.scanning { Text(model.library.scanStatus).font(.caption).foregroundStyle(Theme.dim) }
                 }
                 .padding(.horizontal, 24).padding(.vertical, 14)
 
@@ -580,7 +572,7 @@ struct MainView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(alignment: .firstTextBaseline) {
                         Text("Songs").pageTitle()
-                        Text("\(library.tracks.count)").font(.title3).foregroundStyle(Theme.dim)
+                        Text("\(library.tracks.count)").odometer(library.tracks.count).font(.title3).foregroundStyle(Theme.dim)
                         Spacer()
                         DuplicateButtons()
                     }
@@ -647,6 +639,7 @@ struct HomeView: View {
     @Environment(AppModel.self) private var model
     @AppStorage(HomeLayout.key) private var layout = HomeLayout.standard
     @State private var editing = false
+    @State private var open = false
 
     private var greeting: String {
         switch Calendar.current.component(.hour, from: Date()) {
@@ -676,10 +669,14 @@ struct HomeView: View {
             if model.library.tracks.isEmpty {
                 EmptyLibrary()
             } else {
-                ForEach(layout.shown) { part($0) }
+                ForEach(Array(layout.shown.enumerated()), id: \.element.id) { i, item in
+                    // One view for each part, so it comes in whole.
+                    VStack(alignment: .leading, spacing: 26) { part(item) }.stagger(i, open)
+                }
             }
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.88), value: layout)
+        .onAppear { open = true }
     }
 
     @ViewBuilder private func part(_ part: HomePart) -> some View {
@@ -1142,7 +1139,7 @@ struct TrackRow: View {
             ZStack {
                 if hover {
                     Button { current ? model.send("toggle") : play() } label: {
-                        Image(systemName: current && playing ? "pause.fill" : "play.fill")
+                        SwapIcon(current && playing ? "pause.fill" : "play.fill")
                     }
                     .buttonStyle(.plain)
                 } else if current && playing {
@@ -1153,7 +1150,7 @@ struct TrackRow: View {
             }
             .frame(width: 30)
             let dense = Theme.look == .studio
-            ArtworkView(id: track.id, radius: 4).frame(width: dense ? 28 : 40, height: dense ? 28 : 40)
+            ArtworkView(id: track.id, radius: 4).frame(width: dense ? 28 : 40, height: dense ? 28 : 40).arcStart(track.id)
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.title).foregroundStyle(current ? Theme.accent : Theme.text).lineLimit(1)
                 if !dense { Text(track.artist).font(.caption).foregroundStyle(Theme.dim).lineLimit(1) }
@@ -1173,8 +1170,8 @@ struct TrackRow: View {
         .onTapGesture(count: 2, perform: play)
         .contextMenu {
             Button("Play") { play() }
-            Button("Play Next") { model.session.perform(Command(action: "playNext", ids: [track.id])) }
-            Button("Add to Queue") { model.session.perform(Command(action: "enqueue", ids: [track.id])) }
+            Button("Play Next") { model.session.perform(Command(action: "playNext", ids: [track.id])); Arc.shared.fly(track.id) }
+            Button("Add to Queue") { model.session.perform(Command(action: "enqueue", ids: [track.id])); Arc.shared.fly(track.id) }
             Button("Start Song Radio") { model.startRadio(song: track.id) }
             AddToPlaylistMenu(ids: [track.id])
             if let playlistID {

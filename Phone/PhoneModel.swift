@@ -793,6 +793,7 @@ final class PhoneModel {
             misses = 0
             if quiet { tellQuiet() }
             if macFallback { watchForOnline() }
+            watchForMain()
             refreshDevices()
             ArtCache.shared.resetMisses()
             if let state = m.state { join(state) }
@@ -1119,7 +1120,7 @@ final class PhoneModel {
     private func watchForOnline() {
         Task { [weak self] in
             while let self, self.macFallback, self.active {
-                try? await Task.sleep(for: .seconds(90))
+                try? await Task.sleep(for: .seconds(20))
                 guard self.macFallback, let online = self.online, !self.session.state.isPlaying else { continue }
                 if await OnlineAccount.reachable(online) != nil, self.macFallback, !self.session.state.isPlaying {
                     self.switchServer {}
@@ -1128,6 +1129,26 @@ final class PhoneModel {
             }
         }
     }
+
+    /// On the backup server: goes to the main one as soon as it answers, where your other devices are (4.6). What plays
+    /// here plays on, and the main server hears about it.
+    private func watchForMain() {
+        mainWatch?.cancel()
+        guard isOnline, let host, let account = online, account.addresses.contains(host), host != account.main else { return }
+        mainWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(self?.quiet == true ? 60 : 15))
+                guard let self, !Task.isCancelled, self.isOnline, self.host == host, self.socket != nil else { return }
+                guard self.active || self.playsHere, let online = self.online, let key = self.onlineToken,
+                      await OnlineAccount.mainIsBack(online, token: key, using: host),
+                      !Task.isCancelled, self.host == host, self.socket != nil, self.online == online else { continue }
+                self.dropped()
+                self.reconnect()
+                return
+            }
+        }
+    }
+    @ObservationIgnored private var mainWatch: Task<Void, Never>?
 
     // MARK: Musiplex Online
 

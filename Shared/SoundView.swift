@@ -43,7 +43,7 @@ struct SoundView: View {
                         .font(.caption).foregroundStyle(Theme.dim)
                 }
             }
-            .toggleStyle(.switch)
+            .toggleStyle(BouncySwitch())
             .tint(Theme.accent)
             .padding(16)
             .background(Theme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -61,7 +61,7 @@ struct SoundView: View {
                         .font(.caption).foregroundStyle(Theme.dim)
                 }
             }
-            .toggleStyle(.switch).tint(Theme.accent)
+            .toggleStyle(BouncySwitch())
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Headphones").font(.callout.weight(.semibold))
@@ -85,7 +85,7 @@ struct SoundView: View {
                         .font(.caption).foregroundStyle(Theme.dim)
                 }
             }
-            .toggleStyle(.switch).tint(Theme.accent)
+            .toggleStyle(BouncySwitch())
         }
     }
 
@@ -222,7 +222,7 @@ struct SoundView: View {
                         Text(fixText(s.fix)).font(.caption).foregroundStyle(Theme.dim)
                     }
                 }
-                .toggleStyle(.switch).tint(Theme.accent)
+                .toggleStyle(BouncySwitch())
             }
         }
     }

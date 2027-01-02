@@ -32,8 +32,8 @@ struct PlayerBar: View {
                 HStack(spacing: 12) {
                     RecordView(id: track?.id, playing: state.isPlaying, small: true).frame(width: 62, height: 62)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(track?.title ?? "Nothing playing").font(.callout.weight(.semibold)).lineLimit(1)
-                        Text(track?.artist ?? "Pick a song to start").font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
+                        MorphText(track?.title ?? "Nothing playing").font(.callout.weight(.semibold)).lineLimit(1)
+                        MorphText(track?.artist ?? "Pick a song to start").font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
                         if let track {
                             HStack(spacing: 6) {
                                 QualityBadge(track: track)
@@ -67,7 +67,7 @@ struct PlayerBar: View {
                     }
                     icon("backward.fill") { model.send("prev") }
                     Button { model.send("toggle") } label: {
-                        Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
+                        SwapIcon(state.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 15, weight: .bold))
                             .foregroundStyle(Theme.playInk)
                             .frame(width: 36, height: 36)
@@ -93,6 +93,7 @@ struct PlayerBar: View {
                 icon("list.bullet", active: model.showQueue) {
                     withAnimation(.easeOut(duration: 0.2)) { model.showQueue.toggle() }
                 }
+                .arcTarget()
                 Menu {
                     if let track { AddToPlaylistMenu(ids: [track.id]) }     // 3.3.8
                     PlayerMenuItems(state: state, track: track,
@@ -118,7 +119,7 @@ struct PlayerBar: View {
                 }
                 .buttonStyle(.plain)
                 .popover(isPresented: $showDevices, arrowEdge: .top) { devicePicker }
-                Image(systemName: state.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                SwapIcon(state.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
                     .foregroundStyle(Theme.dim).frame(width: 20)
                 Slider(value: Binding(get: { state.volume }, set: { model.send("volume", value: $0) }))
                     .controlSize(.small)
@@ -146,7 +147,7 @@ struct PlayerBar: View {
 
     private func icon(_ name: String, active: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: name)
+            SwapIcon(name)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(active ? Theme.accent : Theme.dim)
                 .frame(width: 24, height: 24)
@@ -282,7 +283,7 @@ struct OnlinePlayerBar: View {
                     HStack(spacing: 22) {
                         icon("backward.fill", "Previous song") { live.send("prev") }
                         Button { live.send("toggle") } label: {
-                            Image(systemName: live.isPlaying ? "pause.fill" : "play.fill")
+                            SwapIcon(live.isPlaying ? "pause.fill" : "play.fill")
                                 .font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.playInk)
                                 .frame(width: 36, height: 36).background(Theme.play, in: Theme.round(36))
                         }

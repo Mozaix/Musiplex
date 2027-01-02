@@ -40,7 +40,7 @@ struct MiniPlayerView: View {
                     big("backward.fill") { model.send("prev") }
                     Spacer()
                     Button { model.send("toggle") } label: {
-                        Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
+                        SwapIcon(state.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.playInk)
                             .frame(width: 50, height: 50).background(Theme.play, in: Theme.round(50))
                     }

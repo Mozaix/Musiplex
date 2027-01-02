@@ -57,7 +57,7 @@ struct PlaybackCard: View {
             VStack(alignment: .leading, spacing: 8) {
                 Toggle("Autoplay similar songs when the queue ends", isOn: Binding(
                     get: { state.autoplay ?? true }, set: { _ in model.send("autoplay") }))
-                    .toggleStyle(.switch)
+                    .toggleStyle(BouncySwitch())
                 Text("Smart Shuffle is the ✨ button next to Shuffle: every few songs it adds one that isn't in that list but fits. The ⋯ button by the volume has the sleep timer, speed, song radio, Listen Together and the visualizer. Volume leveling, headphone curves and crossfeed are in Sound.")
                     .font(.caption).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
             }
@@ -307,7 +307,7 @@ struct RemoteAccessCard: View {
                 }
                 .font(.callout)
             }
-            .toggleStyle(.switch)
+            .toggleStyle(BouncySwitch())
         }
     }
 
@@ -340,7 +340,7 @@ struct TasteCard: View {
         SettingsCard(title: "Your Taste", symbol: "sparkles") {
             VStack(alignment: .leading, spacing: 12) {
                 @Bindable var lookup = model.genreLookup
-                Toggle("Find genres online", isOn: $lookup.enabled).toggleStyle(.switch)
+                Toggle("Find genres online", isOn: $lookup.enabled).toggleStyle(BouncySwitch())
                 Text(lookup.running
                      ? "Looking up \(lookup.remaining) song\(lookup.remaining == 1 ? "" : "s")… (about 20 a minute, in the background)"
                      : "For songs with no genre in their file, Musiplex can look up each one once on Apple's public music search. Only song titles and artist names are sent, never what you play. Your mixes, Surprise and Guess get better with it, and everything else stays on your devices.")
@@ -931,7 +931,7 @@ struct AppleMusicCard: View {
         SettingsCard(title: "Apple Music", symbol: "applelogo") {
             VStack(alignment: .leading, spacing: 8) {
                 Toggle("Push playlist changes to Apple Music automatically", isOn: $model.autoPushToAppleMusic)
-                    .toggleStyle(.switch)
+                    .toggleStyle(BouncySwitch())
                 Text("When you change one of your Musiplex playlists, it's updated in the Music app a few seconds later, so it reaches your iPhone through iCloud.")
                     .font(.caption).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
             }
@@ -1076,7 +1076,7 @@ struct LyricsCard: View {
     var body: some View {
         SettingsCard(title: "Lyrics", symbol: "music.mic") {
             VStack(alignment: .leading, spacing: 8) {
-                Toggle("Show lyrics in the notch", isOn: $on).toggleStyle(.switch)
+                Toggle("Show lyrics in the notch", isOn: $on).toggleStyle(BouncySwitch())
                 Text("The words scroll line by line beside the cover while a song plays. They come free from LRCLIB (lrclib.net): only the song's name, artist, album and length are sent, and only on Wi-Fi or a cable. Lyrics found are kept on this Mac.")
                     .font(.caption).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
             }
