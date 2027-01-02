@@ -35,6 +35,7 @@ import secrets
 import shutil
 import socket
 import subprocess
+import sys
 import time
 import unicodedata
 import urllib.parse
@@ -1326,7 +1327,15 @@ class Server:
                 found = [line.split()[3].split("/")[0] for line in out.splitlines() if len(line.split()) > 3]
             except Exception:
                 pass
-        if not found:   # Windows (or no `ip`): every adapter's address, plus the one with the default route
+        if not found and sys.platform == "darwin":
+            # A Mac has no `ip`. Looking up its own name instead can take half a minute on some networks, and
+            # everything waits for it (4.5).
+            try:
+                out = subprocess.run(["/sbin/ifconfig"], capture_output=True, text=True, timeout=5).stdout
+                found = re.findall(r"^\s+inet (\d+\.\d+\.\d+\.\d+)", out, re.M)
+            except Exception:
+                pass
+        if not found:   # Windows (or none of these): every adapter's address, plus the one with the default route
             try:
                 found = [a[4][0] for a in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)]
             except OSError:
