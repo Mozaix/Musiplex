@@ -101,9 +101,19 @@ jobs:
 
   linux-server:
     # The Linux server download (Musiplex-…-Linux-Server.run): installs for real, as someone would.
+    # Once as it comes, and once with port 443 taken by another program, so Musiplex uses 444.
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        port: ["443", "443 taken"]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - name: Another program has port 443
+        if: matrix.port == '443 taken'
+        run: |
+          sudo systemd-run --unit=has-443 python3 -m http.server 443 --bind 127.0.0.3
+          for i in $(seq 1 20); do curl -fsS -o /dev/null http://127.0.0.3:443/ && exit 0; sleep 0.5; done; exit 1
       - name: Install a home server with the download
         run: |
           set -eux
@@ -153,6 +163,7 @@ jobs:
       - name: The guard blocks every unused port from the internet, and only from there (4.1)
         run: |
           set -eux
+          read -r h s < /etc/musiplex-online/ports               # 444 when something else here has 443
           sudo musiplex-firewall status
           systemctl is-active musiplex-firewall.timer
           sudo nft list table inet musiplex_guard
@@ -174,7 +185,7 @@ jobs:
             echo "$1: $got"; [ "$got" = "$4" ]
           }
           sudo musiplex-firewall status        # learns this home's IPv6 network
-          is "internet, Musiplex"      198.51.100.9   https://10.77.0.1/          open
+          is "internet, Musiplex"      198.51.100.9   "https://10.77.0.1:$s/"     open
           is "internet, other program" 198.51.100.9   http://10.77.0.1:9999/      blocked
           is "IPv6 internet, other"    2001:db8:5::9  "http://[2001:db8:77::1]:9999/" blocked
           is "home, other program"     10.77.0.50     http://10.77.0.1:9999/      open
@@ -185,7 +196,7 @@ jobs:
           is "opened"   198.51.100.9 http://10.77.0.1:9999/ open
           sudo musiplex-firewall close 9999
           is "closed"   198.51.100.9 http://10.77.0.1:9999/ blocked
-          ! sudo musiplex-firewall close 443
+          ! sudo musiplex-firewall close "$s"
           sudo musiplex-firewall off
           is "off"      198.51.100.9 http://10.77.0.1:9999/ open
           sudo musiplex-firewall on
@@ -207,11 +218,12 @@ jobs:
       - name: A backup joins it for real (HTTPS by name, as at home) and copies the accounts
         run: |
           set -eux
+          read -r h s < /etc/musiplex-online/ports
           ca=/var/lib/musiplex-caddy/caddy/pki/authorities/local/root.crt
           for i in $(seq 1 30); do sudo test -f "$ca" && break; sleep 1; done
           sudo cp "$ca" /tmp/ca.crt && sudo chmod 644 /tmp/ca.crt
           # Caddy answers a connection that doesn't name the address too (an older backup's way).
-          echo | openssl s_client -connect 127.0.0.1:443 -noservername 2>/dev/null | openssl x509 -noout -ext subjectAltName | grep ci-music.duckdns.org
+          echo | openssl s_client -connect "127.0.0.1:$s" -noservername 2>/dev/null | openssl x509 -noout -ext subjectAltName | grep ci-music.duckdns.org
           code=$(sudo musiplex-cloud pair | grep -oE '[0-9A-Z]{4}(-[0-9A-Z]{4}){3}')
           # Typed as people do (lower case, O for zero, no dashes); a typo is caught as a typo.
           ! python3 -c "import sys; sys.path.insert(0, '/opt/musiplex/Linux/cloud'); import pair_code; pair_code.read('${code:0:5}' + ('A' if '${code:5:1}' != 'A' else 'B') + '${code:6}', '10.0.0.2')" 2> /tmp/typo.txt
